@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     "apps.notifications",
     "apps.loans",
     "apps.storage",
+    "apps.dashboard",
 ]
 
 AUTH_USER_MODEL = "accounts.User"

@@ -7,6 +7,7 @@ from apps.accounts.api import PermissionCatalogueView, ProfileView, RoleViewSet,
 from apps.audit.api import AuditViewSet
 from apps.catalog.api import CommitteeViewSet, ConditionViewSet, LocationViewSet
 from apps.core.api import PublicSettingsView, SiteSettingsView
+from apps.dashboard.api import DashboardView
 from apps.inventory.api import ItemViewSet
 from apps.loans.api import LoanViewSet
 from apps.notifications.api import EmailMessageViewSet, NotificationPreferencesView
@@ -32,6 +33,7 @@ urlpatterns = [
     path("permissions/", PermissionCatalogueView.as_view(), name="permissions"),
     path("settings/", SiteSettingsView.as_view(), name="settings"),
     path("settings/public/", PublicSettingsView.as_view(), name="settings-public"),
+    path("dashboard/", DashboardView.as_view(), name="dashboard"),
     path("storage/items/", StoredItemsView.as_view(), name="storage-items"),
     path("", include(router.urls)),
 ]
