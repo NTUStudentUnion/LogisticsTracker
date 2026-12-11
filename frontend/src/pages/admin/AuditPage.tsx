@@ -1,0 +1,170 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Search } from "lucide-react";
+import { Fragment, useState } from "react";
+import { api, call } from "@/api/client";
+import { PAGE_SIZE } from "@/api/types";
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorNote,
+  Input,
+  PageHeader,
+  Pagination,
+  Select,
+  Spinner,
+  Table,
+  Td,
+  Th,
+} from "@/components/ui";
+import { formatDateTime } from "@/lib/format";
+import { useUrlState } from "@/lib/urlState";
+
+const ENTITY_TYPES = [
+  ["loan", "Loans"],
+  ["storage", "Storage"],
+  ["item", "Inventory"],
+  ["user", "Users"],
+  ["role", "Roles"],
+  ["committee", "Committees"],
+  ["location", "Locations"],
+  ["condition", "Conditions"],
+  ["settings", "Settings"],
+] as const;
+
+/** "from → to" for each changed field, so a row can be expanded to show exactly what changed. */
+function ChangeList({ changes }: { changes: unknown }) {
+  if (!changes || typeof changes !== "object" || Object.keys(changes).length === 0) {
+    return <p className="text-[13px] text-ink-500">No field-level details were recorded.</p>;
+  }
+  const show = (value: unknown) =>
+    value === null || value === undefined || value === "" ? "(empty)" : typeof value === "object" ? JSON.stringify(value) : String(value);
+  return (
+    <dl className="grid gap-x-4 gap-y-1 text-[13px] sm:grid-cols-[10rem_1fr]">
+      {Object.entries(changes as Record<string, unknown>).map(([field, change]) => {
+        const pair = Array.isArray(change) && change.length === 2 ? change : null;
+        return (
+          <Fragment key={field}>
+            <dt className="font-medium text-ink-500">{field.replaceAll("_", " ")}</dt>
+            <dd>{pair ? `${show(pair[0])} → ${show(pair[1])}` : show(change)}</dd>
+          </Fragment>
+        );
+      })}
+    </dl>
+  );
+}
+
+export function AuditPage() {
+  const [state, set, page] = useUrlState({ q: "", entity: "", after: "", before: "" });
+  const [open, setOpen] = useState<number | null>(null);
+
+  const entries = useQuery({
+    queryKey: ["audit", state.q, state.entity, state.after, state.before, page],
+    queryFn: () =>
+      call(
+        api.GET("/api/v1/audit/", {
+          params: {
+            query: {
+              search: state.q || undefined,
+              entity_type: state.entity || undefined,
+              after: state.after || undefined,
+              before: state.before || undefined,
+              page,
+            },
+          },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+
+  return (
+    <>
+      <PageHeader title="Audit log" subtitle="Who changed what, and when. Entries cannot be edited or removed." />
+      <Card padded={false}>
+        <div className="flex flex-wrap items-end gap-3 border-b border-line p-4">
+          <div className="relative min-w-56 flex-1">
+            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-300" aria-hidden />
+            <Input
+              type="search"
+              aria-label="Search the audit log"
+              placeholder="Search by person or what happened"
+              className="pl-9"
+              value={state.q}
+              onChange={(event) => set({ q: event.target.value })}
+            />
+          </div>
+          <Select aria-label="Kind" className="w-44" value={state.entity} onChange={(event) => set({ entity: event.target.value })}>
+            <option value="">Everything</option>
+            {ENTITY_TYPES.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </Select>
+          <label className="text-[13px] text-ink-500">
+            From
+            <Input type="date" className="mt-0.5 w-40" value={state.after} onChange={(event) => set({ after: event.target.value })} />
+          </label>
+          <label className="text-[13px] text-ink-500">
+            To
+            <Input type="date" className="mt-0.5 w-40" value={state.before} onChange={(event) => set({ before: event.target.value })} />
+          </label>
+        </div>
+
+        {entries.isPending && <Spinner />}
+        {entries.isError && (
+          <div className="p-4">
+            <ErrorNote error={entries.error} />
+          </div>
+        )}
+        {entries.data && entries.data.results.length === 0 && <EmptyState title="Nothing recorded for those filters" />}
+        {entries.data && entries.data.results.length > 0 && (
+          <>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>When</Th>
+                  <Th>Who</Th>
+                  <Th>What happened</Th>
+                  <Th />
+                </tr>
+              </thead>
+              <tbody>
+                {entries.data.results.map((entry) => (
+                  <Fragment key={entry.id}>
+                    <tr className="hover:bg-blue-50">
+                      <Td className="whitespace-nowrap">{formatDateTime(entry.created_at)}</Td>
+                      <Td>{entry.actor_label || "System"}</Td>
+                      <Td>
+                        {entry.summary}
+                        <span className="block text-xs text-ink-500">{entry.action}</span>
+                      </Td>
+                      <Td align="right">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-expanded={open === entry.id}
+                          onClick={() => setOpen(open === entry.id ? null : entry.id)}
+                        >
+                          {open === entry.id ? "Hide" : "Details"}
+                        </Button>
+                      </Td>
+                    </tr>
+                    {open === entry.id && (
+                      <tr className="bg-page">
+                        <Td className="px-5 py-3" colSpan={4}>
+                          <ChangeList changes={entry.changes} />
+                        </Td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </Table>
+            <Pagination page={page} count={entries.data.count} pageSize={PAGE_SIZE} onPage={(next) => set({ page: String(next) })} />
+          </>
+        )}
+      </Card>
+    </>
+  );
+}

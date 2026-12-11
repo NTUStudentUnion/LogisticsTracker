@@ -1,0 +1,335 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Search } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { ApiError, api, call } from "@/api/client";
+import { useApiMutation, useCommittees } from "@/api/hooks";
+import { PAGE_SIZE, type User } from "@/api/types";
+import { useAuth } from "@/auth/AuthContext";
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  ConfirmDialog,
+  EmptyState,
+  ErrorNote,
+  Field,
+  Input,
+  Modal,
+  PageHeader,
+  Pagination,
+  Select,
+  Spinner,
+  Table,
+  Td,
+  Th,
+} from "@/components/ui";
+import { formatDateTime } from "@/lib/format";
+import { useUrlState } from "@/lib/urlState";
+
+const USER_KEYS = [["users"]];
+
+function useRoles() {
+  return useQuery({
+    queryKey: ["roles"],
+    queryFn: () => call(api.GET("/api/v1/roles/")),
+    staleTime: 60_000,
+  });
+}
+
+function UserDialog({ user, onClose }: { user: User | null; onClose: () => void }) {
+  const roles = useRoles();
+  const committees = useCommittees();
+  const { user: me } = useAuth();
+  const [fields, setFields] = useState({
+    email: user?.email ?? "",
+    display_name: user?.display_name ?? "",
+    phone: user?.phone ?? "",
+    role: user ? String(user.role) : "",
+    committees: user?.committees ?? [],
+    is_active: user?.is_active ?? true,
+  });
+  const set = <K extends keyof typeof fields>(key: K, value: (typeof fields)[K]) =>
+    setFields({ ...fields, [key]: value });
+  const toggleCommittee = (id: number) =>
+    set("committees", fields.committees.includes(id) ? fields.committees.filter((c) => c !== id) : [...fields.committees, id]);
+
+  const save = useApiMutation(
+    () => {
+      const body = {
+        email: fields.email,
+        display_name: fields.display_name,
+        phone: fields.phone,
+        role: Number(fields.role),
+        committees: fields.committees,
+        is_active: fields.is_active,
+      };
+      return user
+        ? call(api.PATCH("/api/v1/users/{id}/", { params: { path: { id: user.id } }, body }))
+        : call(api.POST("/api/v1/users/", { body }));
+    },
+    {
+      invalidate: USER_KEYS,
+      toastError: false,
+      success: user ? "User updated." : "Invitation sent.",
+      onSuccess: onClose,
+    },
+  );
+  const fieldError = (name: string) => (save.error instanceof ApiError ? save.error.fields[name] : undefined);
+
+  return (
+    <Modal
+      wide
+      open
+      onOpenChange={(next) => !next && onClose()}
+      title={user ? `Edit ${user.display_name}` : "Invite someone"}
+      description={
+        user
+          ? undefined
+          : "They are emailed a link. Only people invited here can sign in, using their Microsoft account."
+      }
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="user-form" loading={save.isPending}>
+            {user ? "Save changes" : "Send invitation"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="user-form"
+        className="space-y-4"
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault();
+          save.mutate();
+        }}
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Email" required hint="Their Microsoft (school) email address." error={fieldError("email")}>
+            <Input
+              type="email"
+              value={fields.email}
+              onChange={(event) => set("email", event.target.value)}
+              required
+              disabled={!!user && !user.invitation_pending}
+            />
+          </Field>
+          <Field label="Name" error={fieldError("display_name")}>
+            <Input value={fields.display_name} onChange={(event) => set("display_name", event.target.value)} />
+          </Field>
+          <Field label="Role" required error={fieldError("role")}>
+            <Select value={fields.role} onChange={(event) => set("role", event.target.value)} required>
+              <option value="">Choose a role…</option>
+              {roles.data?.map((role) => (
+                <option key={role.id} value={role.id}>
+                  {role.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Phone" error={fieldError("phone")}>
+            <Input type="tel" value={fields.phone} onChange={(event) => set("phone", event.target.value)} />
+          </Field>
+        </div>
+        <fieldset>
+          <legend className="mb-1 text-[13px] font-medium">Committees</legend>
+          <p className="mb-2 text-[13px] text-ink-500">
+            People see loans and storage for their own committees, unless their role lets them see everyone's.
+          </p>
+          <div className="grid max-h-48 grid-cols-2 gap-x-4 gap-y-1 overflow-y-auto rounded-lg border border-line p-3 sm:grid-cols-3">
+            {committees.data
+              ?.filter((committee) => committee.is_active || fields.committees.includes(committee.id))
+              .map((committee) => (
+                <label key={committee.id} className="flex cursor-pointer items-center gap-2 py-0.5">
+                  <input
+                    type="checkbox"
+                    className="accent-primary-blue"
+                    checked={fields.committees.includes(committee.id)}
+                    onChange={() => toggleCommittee(committee.id)}
+                  />
+                  {committee.name}
+                </label>
+              ))}
+          </div>
+          <ErrorNote error={fieldError("committees")} />
+        </fieldset>
+        {user && (
+          <Checkbox
+            label="Can sign in"
+            description={
+              user.id === me?.id
+                ? "You cannot deactivate yourself."
+                : "Untick to stop this person signing in. Their history is kept."
+            }
+            checked={fields.is_active}
+            disabled={user.id === me?.id}
+            onChange={(event) => set("is_active", event.target.checked)}
+          />
+        )}
+        <ErrorNote error={save.error} />
+      </form>
+    </Modal>
+  );
+}
+
+export function UsersPage() {
+  const { user: me } = useAuth();
+  const [state, set, page] = useUrlState({ q: "", role: "", show: "active" });
+  const roles = useRoles();
+  const committees = useCommittees();
+  const committeeNames = (user: User) =>
+    (user.committees ?? [])
+      .map((id) => committees.data?.find((committee) => committee.id === id)?.name)
+      .filter(Boolean)
+      .join(", ") || "–";
+  const [editing, setEditing] = useState<User | "new" | null>(null);
+  const [withdrawing, setWithdrawing] = useState<User | null>(null);
+
+  const users = useQuery({
+    queryKey: ["users", state.q, state.role, state.show, page],
+    queryFn: () =>
+      call(
+        api.GET("/api/v1/users/", {
+          params: {
+            query: {
+              search: state.q || undefined,
+              role: state.role ? Number(state.role) : undefined,
+              is_active: state.show === "inactive" ? false : state.show === "active" ? true : undefined,
+              page,
+            },
+          },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+
+  const resend = useApiMutation(
+    (user: User) => call(api.POST("/api/v1/users/{id}/resend-invite/", { params: { path: { id: user.id } } })),
+    { invalidate: USER_KEYS, success: "Invitation sent again." },
+  );
+
+  const remove = useApiMutation(
+    (user: User) => call(api.DELETE("/api/v1/users/{id}/", { params: { path: { id: user.id } } })),
+    { invalidate: USER_KEYS, toastError: false, success: "Invitation withdrawn.", onSuccess: () => setWithdrawing(null) },
+  );
+
+  return (
+    <>
+      <PageHeader
+        title="Users"
+        subtitle="Only people listed here can sign in."
+        actions={<Button onClick={() => setEditing("new")}>Invite someone</Button>}
+      />
+      <Card padded={false}>
+        <div className="flex flex-wrap gap-3 border-b border-line p-4">
+          <div className="relative min-w-56 flex-1">
+            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-300" aria-hidden />
+            <Input
+              type="search"
+              aria-label="Search users"
+              placeholder="Search by name or email"
+              className="pl-9"
+              value={state.q}
+              onChange={(event) => set({ q: event.target.value })}
+            />
+          </div>
+          <Select aria-label="Role" className="w-48" value={state.role} onChange={(event) => set({ role: event.target.value })}>
+            <option value="">All roles</option>
+            {roles.data?.map((role) => (
+              <option key={role.id} value={role.id}>
+                {role.name}
+              </option>
+            ))}
+          </Select>
+          <Select aria-label="Status" className="w-40" value={state.show} onChange={(event) => set({ show: event.target.value })}>
+            <option value="active">Can sign in</option>
+            <option value="inactive">Deactivated</option>
+            <option value="all">Everyone</option>
+          </Select>
+        </div>
+
+        {users.isPending && <Spinner />}
+        {users.isError && (
+          <div className="p-4">
+            <ErrorNote error={users.error} />
+          </div>
+        )}
+        {users.data && users.data.results.length === 0 && <EmptyState title="No users found" />}
+        {users.data && users.data.results.length > 0 && (
+          <>
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Name</Th>
+                  <Th>Role</Th>
+                  <Th>Committees</Th>
+                  <Th>Last sign-in</Th>
+                  <Th />
+                </tr>
+              </thead>
+              <tbody>
+                {users.data.results.map((user) => (
+                  <tr key={user.id} className="hover:bg-blue-50">
+                    <Td>
+                      <span className="font-medium">{user.display_name}</span>
+                      {user.id === me?.id && <span className="ml-1 text-xs text-ink-500">(you)</span>}
+                      <span className="block text-[13px] text-ink-500">{user.email}</span>
+                    </Td>
+                    <Td>{user.role_name}</Td>
+                    <Td className="max-w-56">{committeeNames(user)}</Td>
+                    <Td className="whitespace-nowrap">
+                      {!user.is_active ? (
+                        <Badge tone="neutral">Deactivated</Badge>
+                      ) : user.invitation_pending ? (
+                        <Badge tone="yellow">Invited</Badge>
+                      ) : user.last_login ? (
+                        formatDateTime(user.last_login)
+                      ) : (
+                        "–"
+                      )}
+                    </Td>
+                    <Td align="right" className="whitespace-nowrap">
+                      {user.invitation_pending && user.is_active && (
+                        <Button variant="ghost" size="sm" onClick={() => resend.mutate(user)} loading={resend.isPending && resend.variables?.id === user.id}>
+                          Resend invite
+                        </Button>
+                      )}
+                      <Button variant="ghost" size="sm" onClick={() => setEditing(user)}>
+                        Edit
+                      </Button>
+                      {user.invitation_pending && user.id !== me?.id && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setWithdrawing(user)}
+                        >
+                          Withdraw
+                        </Button>
+                      )}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+            <Pagination page={page} count={users.data.count} pageSize={PAGE_SIZE} onPage={(next) => set({ page: String(next) })} />
+          </>
+        )}
+      </Card>
+      {editing && <UserDialog user={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
+      {withdrawing && (
+        <ConfirmDialog
+          title="Withdraw this invitation"
+          description={`${withdrawing.email} has not signed in yet. They will no longer be able to, unless you invite them again.`}
+          confirmLabel="Withdraw invitation"
+          loading={remove.isPending}
+          error={remove.error}
+          onConfirm={() => remove.mutate(withdrawing)}
+          onClose={() => setWithdrawing(null)}
+        />
+      )}
+    </>
+  );
+}
