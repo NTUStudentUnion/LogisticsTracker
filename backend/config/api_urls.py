@@ -3,11 +3,12 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from apps.accounts.api import PermissionCatalogueView, RoleViewSet, UserViewSet
+from apps.accounts.api import PermissionCatalogueView, ProfileView, RoleViewSet, UserViewSet
 from apps.audit.api import AuditViewSet
 from apps.catalog.api import CommitteeViewSet, ConditionViewSet, LocationViewSet
 from apps.core.api import PublicSettingsView, SiteSettingsView
 from apps.inventory.api import ItemViewSet
+from apps.notifications.api import EmailMessageViewSet, NotificationPreferencesView
 
 router = DefaultRouter()
 router.include_root_view = False
@@ -19,8 +20,11 @@ router.register("committees", CommitteeViewSet, basename="committee")
 router.register("locations", LocationViewSet, basename="location")
 router.register("conditions", ConditionViewSet, basename="condition")
 router.register("items", ItemViewSet, basename="item")
+router.register("emails", EmailMessageViewSet, basename="email")
 
 urlpatterns = [
+    path("me/", ProfileView.as_view(), name="profile"),
+    path("me/notifications/", NotificationPreferencesView.as_view(), name="my-notifications"),
     path("permissions/", PermissionCatalogueView.as_view(), name="permissions"),
     path("settings/", SiteSettingsView.as_view(), name="settings"),
     path("settings/public/", PublicSettingsView.as_view(), name="settings-public"),

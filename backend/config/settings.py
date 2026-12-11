@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     "apps.accounts",
     "apps.audit",
     "apps.inventory",
+    "apps.notifications",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
@@ -194,6 +195,22 @@ SMTP_PASSWORD = env("SMTP_PASSWORD", default="")
 SMTP_USE_TLS = env("SMTP_USE_TLS")
 # Graph uses the MS_* app registration with the Mail.Send application permission.
 WORKER_POLL_SECONDS = env("WORKER_POLL_SECONDS")
+
+# Django 6.1 "mailers": the SMTP connection used by the `smtp` transport (apps/notifications).
+# During tests Django swaps this for an in-memory mailbox automatically (`mail.outbox`).
+MAILERS = {
+    "default": {
+        "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        "OPTIONS": {
+            "host": SMTP_HOST,
+            "port": SMTP_PORT,
+            "username": SMTP_USER or None,
+            "password": SMTP_PASSWORD or None,
+            "use_tls": SMTP_USE_TLS,
+            "timeout": 20,
+        },
+    }
+}
 
 LOGGING = {
     "version": 1,

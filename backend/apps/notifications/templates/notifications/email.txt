@@ -1,0 +1,15 @@
+{% autoescape off %}{{ content.heading }}
+{% for paragraph in content.paragraphs %}
+{{ paragraph }}
+{% endfor %}{% if content.details %}
+{% for label, value in content.details %}{{ label }}: {{ value }}
+{% endfor %}{% endif %}{% for note in content.notes %}
+{{ note }}
+{% endfor %}{% if content.action_url %}
+{{ content.action_label }}: {{ content.action_url }}
+{% endif %}
+--
+{{ organisation }} - Logistics Tracker{% if operations_email %}
+Questions? Contact the Operations Committee: {{ operations_email }}{% endif %}{% if show_preferences %}
+Change which emails you receive: {{ settings_url }}{% endif %}
+{% endautoescape %}

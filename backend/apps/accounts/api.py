@@ -2,18 +2,21 @@
 
 from django.db.models import Count
 from drf_spectacular.utils import extend_schema
-from rest_framework import serializers
+from rest_framework import generics, serializers
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps import audit
 from apps.catalog.models import Committee
 from apps.core.exceptions import Conflict
 from apps.core.permissions import RolePermission
 from apps.core.viewsets import AuditedModelViewSet
 
+from .emails import send_invitation
 from .models import Role, User
 from .permissions import PERMISSION_CODES
-from .serializers import PermissionDefSerializer, permission_catalogue
+from .serializers import MeSerializer, PermissionDefSerializer, permission_catalogue
 
 
 def _other_active_admins(exclude: User):
@@ -95,11 +98,26 @@ class UserViewSet(AuditedModelViewSet):
     search_fields = ["email", "display_name"]
     ordering_fields = ["display_name", "email", "last_login", "created_at"]
     permission_map = dict.fromkeys(
-        ["list", "retrieve", "create", "update", "partial_update", "destroy"], "users.manage"
+        ["list", "retrieve", "create", "update", "partial_update", "destroy", "resend_invite"],
+        "users.manage",
     )
 
     def audit_label(self, obj) -> str:
         return obj.email
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        send_invitation(serializer.instance, self.request.user)
+
+    @extend_schema(request=None, responses={204: None})
+    @action(detail=True, methods=["post"], url_path="resend-invite")
+    def resend_invite(self, request, pk=None):
+        user = self.get_object()
+        if not user.invitation_pending or not user.is_active:
+            raise Conflict("Only pending invitations can be resent.", code="not_pending")
+        send_invitation(user, request.user)
+        audit.record(request.user, "user.invite_resent", user, f"Resent invitation to {user.email}")
+        return Response(status=204)
 
     def perform_destroy(self, instance):
         if instance.pk == self.request.user.pk:
@@ -175,6 +193,28 @@ class RoleViewSet(AuditedModelViewSet):
         if instance.is_system:
             raise Conflict("Built-in roles cannot be deleted.", code="system_role")
         super().perform_destroy(instance)
+
+
+class ProfileSerializer(MeSerializer):
+    """The signed-in user's own profile: only name and phone are theirs to change."""
+
+    class Meta(MeSerializer.Meta):
+        read_only_fields = ["id", "email", "role", "committees", "permissions"]
+
+
+class ProfileView(generics.RetrieveUpdateAPIView):
+    """`/me/`: read your profile, change your display name and phone number."""
+
+    serializer_class = ProfileSerializer
+    permission_classes = [RolePermission]
+    permission_map = {"get": (), "put": (), "patch": ()}
+
+    def get_object(self):
+        return self.request.user
+
+    def perform_update(self, serializer):
+        serializer.save()
+        audit.record(self.request.user, "profile.updated", self.request.user, "Updated profile")
 
 
 class PermissionCatalogueView(APIView):

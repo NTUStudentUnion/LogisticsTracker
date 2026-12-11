@@ -1,0 +1,207 @@
+from datetime import timedelta
+
+import pytest
+from django.core import mail
+from django.utils import timezone
+
+from apps.notifications import service
+from apps.notifications.catalog import CATEGORIES, category_for
+from apps.notifications.content import EmailContent
+from apps.notifications.models import EmailMessage
+from apps.notifications.transports import TransportError
+
+CONTENT = EmailContent(
+    subject="Your loan was approved",
+    heading="Loan approved",
+    paragraphs=["Collect it from the store room."],
+    details=[("Item", "Stanchion x 4")],
+    action_label="Open loan",
+    action_url="http://localhost:5173/loans/1",
+)
+
+
+def queue(recipients, category="loan_updates", **kwargs):
+    return service.send(category, recipients, CONTENT, event="loan.approved", **kwargs)
+
+
+# --- Categories and preferences ----------------------------------------------------------------
+def test_category_keys_are_unique_and_lookups_fail_loudly():
+    assert len({c.key for c in CATEGORIES}) == len(CATEGORIES)
+    with pytest.raises(KeyError):
+        category_for("typo")
+
+
+@pytest.mark.django_db
+def test_members_are_offered_only_requester_categories(make_user):
+    member = make_user("m@example.com")
+    staff = make_user("s@example.com", role="OSC Staff")
+    assert set(service.preference_map(member)) == {
+        "loan_updates",
+        "loan_reminders",
+        "storage_updates",
+        "storage_reminders",
+    }
+    assert {"ops_requests", "ops_alerts", "ops_digest"} <= set(service.preference_map(staff))
+
+
+@pytest.mark.django_db
+def test_preferences_default_on_and_can_be_switched_off(make_user):
+    member = make_user("m@example.com")
+    assert service.preference_map(member)["loan_reminders"] is True
+    service.set_preferences(member, {"loan_reminders": False})
+    assert service.preference_map(member)["loan_reminders"] is False
+    service.set_preferences(member, {"loan_reminders": True})
+    assert service.preference_map(member)["loan_reminders"] is True
+
+
+@pytest.mark.django_db
+def test_cannot_set_a_category_you_are_not_entitled_to(make_user):
+    member = make_user("m@example.com")
+    with pytest.raises(ValueError, match="ops_digest"):
+        service.set_preferences(member, {"ops_digest": True})
+
+
+# --- Recipients ----------------------------------------------------------------------------------
+@pytest.mark.django_db
+def test_recipients_are_deduplicated_and_linked_to_accounts(make_user):
+    user = make_user("m@example.com")
+    result = service.recipients_for(user, "M@Example.com", "outsider@example.org", None, "  ")
+    assert [r.email for r in result] == ["m@example.com", "outsider@example.org"]
+    assert result[0].user == user
+    assert result[1].user is None
+
+
+@pytest.mark.django_db
+def test_inactive_users_receive_nothing(make_user):
+    user = make_user("gone@example.com", is_active=False)
+    assert service.recipients_for(user, "gone@example.com") == [
+        service.Recipient(email="gone@example.com")
+    ]
+
+
+@pytest.mark.django_db
+def test_ops_recipients_are_users_with_the_ops_permission(make_user):
+    make_user("m@example.com")
+    staff = make_user("s@example.com", role="OSC Staff")
+    admin = make_user("a@example.com", role="Admin")
+    assert {r.user for r in service.ops_recipients()} == {staff, admin}
+
+
+# --- Queueing ------------------------------------------------------------------------------------
+@pytest.mark.django_db
+def test_send_queues_one_rendered_row_per_recipient(make_user):
+    user = make_user("m@example.com")
+    created = queue(service.recipients_for(user, "outsider@example.org"), related=("loan", 7))
+    assert len(created) == 2
+    row = EmailMessage.objects.get(to_email="m@example.com")
+    assert row.status == EmailMessage.Status.PENDING
+    assert (row.category, row.event, row.related_type, row.related_id) == (
+        "loan_updates",
+        "loan.approved",
+        "loan",
+        7,
+    )
+    assert "Loan approved" in row.body_html and "Stanchion x 4" in row.body_text
+    # Account holders can change preferences; outside contacts cannot.
+    assert "notification settings" in row.body_html
+    assert (
+        "notification settings"
+        not in EmailMessage.objects.get(to_email="outsider@example.org").body_html
+    )
+
+
+@pytest.mark.django_db
+def test_opted_out_users_are_skipped_but_outside_contacts_still_get_mail(make_user):
+    user = make_user("m@example.com")
+    service.set_preferences(user, {"loan_updates": False})
+    queue(service.recipients_for(user, "outsider@example.org"))
+    assert list(EmailMessage.objects.values_list("to_email", flat=True)) == ["outsider@example.org"]
+
+
+@pytest.mark.django_db
+def test_transactional_mail_ignores_preferences(make_user):
+    user = make_user("m@example.com")
+    service.set_preferences(user, {"loan_updates": False})
+    created = service.send(None, service.recipients_for(user), CONTENT, event="account.invited")
+    assert len(created) == 1
+
+
+@pytest.mark.django_db
+def test_dedupe_key_makes_sends_idempotent_per_recipient(make_user):
+    user = make_user("m@example.com")
+    people = service.recipients_for(user, "outsider@example.org")
+    assert len(queue(people, dedupe_key="loan-due:1:2026-12-20")) == 2
+    assert queue(people, dedupe_key="loan-due:1:2026-12-20") == []
+    assert len(queue(people, dedupe_key="loan-due:1:2026-12-27")) == 2  # a new due date re-arms it
+    assert EmailMessage.objects.count() == 4
+
+
+@pytest.mark.django_db
+def test_html_output_is_escaped(make_user):
+    nasty = EmailContent(subject="s", heading="<script>alert(1)</script>", paragraphs=["a & b"])
+    service.send(None, service.recipients_for("x@example.org"), nasty, event="x")
+    html = EmailMessage.objects.get().body_html
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;" in html and "a &amp; b" in html
+
+
+# --- Delivery ----------------------------------------------------------------------------------
+@pytest.fixture
+def smtp(settings):
+    settings.EMAIL_TRANSPORT = "smtp"
+    settings.SMTP_HOST = "smtp.example.org"
+    return settings
+
+
+@pytest.mark.django_db
+def test_delivery_sends_and_marks_sent(smtp, make_user):
+    queue(service.recipients_for("outsider@example.org"))
+    assert service.deliver_pending() == 1
+    row = EmailMessage.objects.get()
+    assert row.status == EmailMessage.Status.SENT and row.sent_at and row.attempts == 1
+    assert len(mail.outbox) == 1
+    sent = mail.outbox[0]
+    assert sent.to == ["outsider@example.org"] and sent.subject == "Your loan was approved"
+    assert sent.alternatives[0][1] == "text/html"
+
+
+@pytest.mark.django_db
+def test_failures_back_off_and_eventually_fail_permanently(settings, monkeypatch):
+    queue(service.recipients_for("outsider@example.org"))
+
+    class Broken:
+        def send(self, message):
+            raise TransportError("boom")
+
+    monkeypatch.setattr(service, "get_transport", lambda: Broken())
+    assert service.deliver_pending() == 1
+    row = EmailMessage.objects.get()
+    assert row.status == EmailMessage.Status.PENDING and row.attempts == 1
+    assert row.last_error == "boom" and row.next_attempt_at > timezone.now()
+    assert service.deliver_pending() == 0  # not due yet: no hot retry loop
+
+    for _ in range(service.MAX_ATTEMPTS - 1):
+        EmailMessage.objects.update(next_attempt_at=timezone.now() - timedelta(seconds=1))
+        service.deliver_pending()
+    row.refresh_from_db()
+    assert row.status == EmailMessage.Status.FAILED and row.attempts == service.MAX_ATTEMPTS
+
+
+@pytest.mark.django_db
+def test_console_transport_logs_instead_of_sending(settings, caplog):
+    settings.EMAIL_TRANSPORT = "console"
+    queue(service.recipients_for("outsider@example.org"))
+    with caplog.at_level("INFO"):
+        service.deliver_pending()
+    assert "outsider@example.org" in caplog.text
+    assert EmailMessage.objects.get().status == EmailMessage.Status.SENT
+    assert mail.outbox == []
+
+
+@pytest.mark.django_db
+def test_unknown_transport_is_a_retryable_error_not_a_crash(settings):
+    settings.EMAIL_TRANSPORT = "carrier-pigeon"
+    queue(service.recipients_for("outsider@example.org"))
+    service.deliver_pending()
+    row = EmailMessage.objects.get()
+    assert row.status == EmailMessage.Status.PENDING and "carrier-pigeon" in row.last_error
