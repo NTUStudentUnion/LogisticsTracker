@@ -1,0 +1,105 @@
+@import "tailwindcss";
+@import "@fontsource/poppins/latin-300.css";
+@import "@fontsource/poppins/latin-400.css";
+@import "@fontsource/poppins/latin-500.css";
+@import "@fontsource/poppins/latin-600.css";
+@import "@fontsource/poppins/latin-700.css";
+@import "@fontsource/poppins/latin-900.css";
+
+/*
+ * NTUSU brand tokens (https://claude.ai/artifact/Q2sfb6jdRiz8etantp7dVF).
+ * Primary blue and red carry the identity; the secondary colours are accents and status colours.
+ * Formal pairing 2: Garet headings, Poppins body. Garet is optional (see src/fonts/garet/README.md).
+ */
+@theme {
+  --color-primary-blue: #171b60;
+  --color-primary-red: #86090f;
+  --color-secondary-yellow: #ffba08;
+  --color-secondary-coral: #f15a42;
+  --color-secondary-light-blue: #6bbaec;
+  --color-secondary-teal: #4ecdc4;
+  --color-neutral-dark: #232222;
+  --color-neutral-light: #ffffff;
+
+  /* Tints for surfaces and status chips, derived from the brand colours. */
+  --color-blue-50: #f3f4fa;
+  --color-blue-100: #e4e6f4;
+  --color-blue-200: #c5c9e6;
+  --color-blue-700: #232a8a;
+  --color-red-50: #fbeeee;
+  --color-red-100: #f4d5d6;
+  --color-yellow-100: #fff1c7;
+  --color-yellow-800: #7a5800;
+  --color-teal-100: #d5f4f1;
+  --color-teal-800: #14625c;
+  --color-sky-100: #dff0fb;
+  --color-sky-800: #1c5d86;
+  --color-ink-500: #5d5b5b;
+  --color-ink-300: #a8a6a6;
+  --color-line: #e2e3ec;
+  --color-page: #f7f7fb;
+
+  --font-heading: Garet, Poppins, sans-serif;
+  --font-sans: Poppins, ui-sans-serif, system-ui, sans-serif;
+
+  --radius-card: 0.75rem;
+  --shadow-card: 0 1px 2px rgb(23 27 96 / 0.06), 0 1px 3px rgb(23 27 96 / 0.08);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--color-neutral-dark);
+    background: var(--color-page);
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    min-height: 100vh;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-heading);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-primary-blue);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  [role="button"],
+  select {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  /* Brand "Title": Garet Black, upper case, kept short. */
+  .page-title {
+    font-family: var(--font-heading);
+    font-weight: 900;
+    font-size: 1.75rem;
+    line-height: 1.1;
+    letter-spacing: 0.01em;
+    text-transform: uppercase;
+    color: var(--color-primary-blue);
+  }
+  /* Brand "Heading": Garet Bold. */
+  .section-title {
+    font-family: var(--font-heading);
+    font-weight: 700;
+    font-size: 1.25rem;
+    line-height: 1.2;
+    color: var(--color-primary-blue);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
