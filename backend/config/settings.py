@@ -1,0 +1,200 @@
+"""Django settings for LogisticsTracker.
+
+All deployment-specific values come from environment variables (see `.env.example` at the
+repository root). Nothing secret has a usable default outside DEBUG.
+"""
+
+from pathlib import Path
+
+import environ
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+env = environ.Env(
+    DEBUG=(bool, False),
+    ALLOWED_HOSTS=(list, ["localhost", "127.0.0.1"]),
+    CSRF_TRUSTED_ORIGINS=(list, []),
+    ENABLE_ADMIN=(bool, False),
+    DEV_LOGIN_ENABLED=(bool, False),
+    SECURE_COOKIES=(bool, False),
+    EMAIL_TRANSPORT=(str, "console"),
+    SMTP_PORT=(int, 587),
+    SMTP_USE_TLS=(bool, True),
+    EMAIL_FROM_NAME=(str, "NTUSU LogisticsTracker"),
+    WORKER_POLL_SECONDS=(int, 15),
+)
+
+DEBUG = env("DEBUG")
+
+SECRET_KEY = env("SECRET_KEY", default="insecure-dev-key-change-me" if DEBUG else None)
+
+# Loopback is always allowed so the container health check works whatever ALLOWED_HOSTS says.
+ALLOWED_HOSTS = sorted({*env("ALLOWED_HOSTS"), "localhost", "127.0.0.1"})
+CSRF_TRUSTED_ORIGINS = env("CSRF_TRUSTED_ORIGINS")
+
+# Public origin of the site as users see it, with no trailing slash. It is used to build the
+# Microsoft redirect URI and links inside emails, so it must be right behind a reverse proxy.
+PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", default="http://localhost:5173").rstrip("/")
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "whitenoise.runserver_nostatic",
+    "django.contrib.staticfiles",
+    "rest_framework",
+    "django_filters",
+    "drf_spectacular",
+    "apps.core",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+WSGI_APPLICATION = "config.wsgi.application"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [BASE_DIR / "templates"],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+DATABASES = {
+    "default": env.db("DATABASE_URL", default="postgres://tracker:tracker@db:5432/tracker"),
+}
+DATABASES["default"]["CONN_MAX_AGE"] = 60
+DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+]
+
+# British English, Singapore time (NTU). Storage is always UTC.
+LANGUAGE_CODE = "en-gb"
+TIME_ZONE = "Asia/Singapore"
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
+if DEBUG:
+    STORAGES["staticfiles"] = {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"}
+
+# --- Sessions, cookies and transport security -------------------------------------------------
+# The SPA is served from the same origin as the API (a reverse proxy in production, the Vite dev
+# proxy in development), so cookies stay first-party and no CORS configuration is needed.
+SESSION_COOKIE_NAME = "logistics_session"
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_AGE = 60 * 60 * 12  # 12 hours
+CSRF_COOKIE_SAMESITE = "Lax"
+# The SPA reads this cookie and echoes it in the X-CSRFToken header.
+CSRF_COOKIE_HTTPONLY = False
+SECURE_COOKIES = env("SECURE_COOKIES")
+SESSION_COOKIE_SECURE = SECURE_COOKIES
+CSRF_COOKIE_SECURE = SECURE_COOKIES
+if SECURE_COOKIES:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 30
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = False
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+X_FRAME_OPTIONS = "DENY"
+USE_X_FORWARDED_HOST = True
+
+# --- Django REST Framework --------------------------------------------------------------------
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",
+        "rest_framework.filters.SearchFilter",
+        "rest_framework.filters.OrderingFilter",
+    ],
+    "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.StandardPagination",
+    "PAGE_SIZE": 25,
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "EXCEPTION_HANDLER": "apps.core.exceptions.api_exception_handler",
+    "DATETIME_FORMAT": "iso-8601",
+    "TEST_REQUEST_DEFAULT_FORMAT": "json",
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "NTUSU LogisticsTracker API",
+    "DESCRIPTION": "Internal store-room logistics tracker for the NTU Students' Union.",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SCHEMA_PATH_PREFIX": r"/api/v1",
+    "ENUM_NAME_OVERRIDES": {},
+}
+
+# --- Features ---------------------------------------------------------------------------------
+ENABLE_ADMIN = env("ENABLE_ADMIN")
+# Lets a developer sign in without Microsoft. Refused outright when DEBUG is off.
+DEV_LOGIN_ENABLED = env("DEV_LOGIN_ENABLED") and DEBUG
+# Email of the first administrator. `seed_defaults` creates (invites) it so that the very first
+# Microsoft sign-in is possible on an empty database.
+INITIAL_ADMIN_EMAIL = env("INITIAL_ADMIN_EMAIL", default="")
+
+# --- Microsoft Entra ID (OAuth 2.0 authorization code flow) -----------------------------------
+MS_TENANT_ID = env("MS_TENANT_ID", default="")
+MS_CLIENT_ID = env("MS_CLIENT_ID", default="")
+MS_CLIENT_SECRET = env("MS_CLIENT_SECRET", default="")
+
+# --- Email -------------------------------------------------------------------------------------
+# console: print to the log | smtp: generic SMTP | graph: Microsoft Graph sendMail
+EMAIL_TRANSPORT = env("EMAIL_TRANSPORT")
+EMAIL_FROM_NAME = env("EMAIL_FROM_NAME")
+# Address mail is sent from (SMTP envelope sender, or the Graph shared mailbox).
+EMAIL_FROM_ADDRESS = env("EMAIL_FROM_ADDRESS", default="noreply@localhost")
+SMTP_HOST = env("SMTP_HOST", default="mailpit")
+SMTP_PORT = env("SMTP_PORT")
+SMTP_USER = env("SMTP_USER", default="")
+SMTP_PASSWORD = env("SMTP_PASSWORD", default="")
+SMTP_USE_TLS = env("SMTP_USE_TLS")
+# Graph uses the MS_* app registration with the Mail.Send application permission.
+WORKER_POLL_SECONDS = env("WORKER_POLL_SECONDS")
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"},
+    },
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "root": {"handlers": ["console"], "level": "INFO"},
+    "loggers": {
+        "django.request": {"level": "WARNING"},
+        "apps": {"level": "DEBUG" if DEBUG else "INFO"},
+    },
+}
