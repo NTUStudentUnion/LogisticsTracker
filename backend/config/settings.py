@@ -49,7 +49,10 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "apps.core",
     "apps.catalog",
+    "apps.accounts",
 ]
+
+AUTH_USER_MODEL = "accounts.User"
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
