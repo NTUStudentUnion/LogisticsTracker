@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     "apps.inventory",
     "apps.notifications",
     "apps.loans",
+    "apps.storage",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
@@ -171,6 +172,7 @@ SPECTACULAR_SETTINGS = {
     "ENUM_NAME_OVERRIDES": {
         "LoanStatusEnum": "apps.loans.models.LoanStatus",
         "EmailStatusEnum": "apps.notifications.models.EmailMessage.Status",
+        "StorageStatusEnum": "apps.storage.models.StorageStatus",
     },
 }
 

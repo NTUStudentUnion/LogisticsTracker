@@ -10,6 +10,7 @@ from apps.core.api import PublicSettingsView, SiteSettingsView
 from apps.inventory.api import ItemViewSet
 from apps.loans.api import LoanViewSet
 from apps.notifications.api import EmailMessageViewSet, NotificationPreferencesView
+from apps.storage.api import StorageEntryViewSet, StoredItemsView
 
 router = DefaultRouter()
 router.include_root_view = False
@@ -22,6 +23,7 @@ router.register("locations", LocationViewSet, basename="location")
 router.register("conditions", ConditionViewSet, basename="condition")
 router.register("items", ItemViewSet, basename="item")
 router.register("loans", LoanViewSet, basename="loan")
+router.register("storage/entries", StorageEntryViewSet, basename="storage-entry")
 router.register("emails", EmailMessageViewSet, basename="email")
 
 urlpatterns = [
@@ -30,5 +32,6 @@ urlpatterns = [
     path("permissions/", PermissionCatalogueView.as_view(), name="permissions"),
     path("settings/", SiteSettingsView.as_view(), name="settings"),
     path("settings/public/", PublicSettingsView.as_view(), name="settings-public"),
+    path("storage/items/", StoredItemsView.as_view(), name="storage-items"),
     path("", include(router.urls)),
 ]
