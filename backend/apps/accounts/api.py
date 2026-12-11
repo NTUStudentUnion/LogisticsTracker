@@ -132,6 +132,8 @@ class UserViewSet(AuditedModelViewSet):
 
 class RoleSerializer(serializers.ModelSerializer):
     user_count = serializers.IntegerField(read_only=True, default=0)
+    # Stored as JSON; declared here so the OpenAPI schema (and the SPA's types) say list of codes.
+    permissions = serializers.ListField(child=serializers.CharField(), required=False)
 
     class Meta:
         model = Role
