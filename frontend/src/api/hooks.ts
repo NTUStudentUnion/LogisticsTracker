@@ -1,0 +1,83 @@
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
+import { useToast } from "@/components/ui";
+import { api, call, errorMessage } from "./client";
+
+/** Everything a loan change can make stale. */
+export const LOAN_KEYS: QueryKey[] = [["loans"], ["loan"], ["items"], ["dashboard"]];
+export const STORAGE_KEYS: QueryKey[] = [["storage-entries"], ["storage-entry"], ["storage-items"], ["dashboard"]];
+
+interface MutationOptions<R, V> {
+  /** Query keys to refetch after success. */
+  invalidate?: QueryKey[];
+  /** Toast shown on success. */
+  success?: string;
+  /** Toast the error. Turn off when the form shows `mutation.error` itself. */
+  toastError?: boolean;
+  onSuccess?: (result: R, variables: V) => void;
+}
+
+/** A mutation that refreshes the listed queries and reports the outcome. */
+export function useApiMutation<R, V = void>(
+  action: (variables: V) => Promise<R>,
+  { invalidate = [], success, toastError = true, onSuccess }: MutationOptions<R, V> = {},
+) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  return useMutation({
+    mutationFn: action,
+    onSuccess: async (result, variables) => {
+      await Promise.all(invalidate.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+      if (success) toast.success(success);
+      onSuccess?.(result, variables);
+    },
+    onError: (error) => {
+      if (toastError) toast.error(errorMessage(error));
+    },
+  });
+}
+
+// --- Reference data (the dropdowns) -----------------------------------------------------------------
+// Small lists that rarely change, so they are cached for a while.
+const REFERENCE_STALE = 5 * 60 * 1000;
+
+export function useCommittees() {
+  return useQuery({
+    queryKey: ["committees"],
+    queryFn: () => call(api.GET("/api/v1/committees/")),
+    staleTime: REFERENCE_STALE,
+  });
+}
+
+export function useLocations() {
+  return useQuery({
+    queryKey: ["locations"],
+    queryFn: () => call(api.GET("/api/v1/locations/")),
+    staleTime: REFERENCE_STALE,
+  });
+}
+
+export function useConditions() {
+  return useQuery({
+    queryKey: ["conditions"],
+    queryFn: () => call(api.GET("/api/v1/conditions/")),
+    staleTime: REFERENCE_STALE,
+  });
+}
+
+/** Every active item, for pickers. (The inventory is hundreds of rows at most.) */
+export function useItemOptions(enabled = true) {
+  return useQuery({
+    queryKey: ["items", "options"],
+    queryFn: () =>
+      call(api.GET("/api/v1/items/", { params: { query: { is_active: true, page_size: 200 } } })),
+    enabled,
+    select: (page) => page.results,
+    placeholderData: keepPreviousData,
+  });
+}
