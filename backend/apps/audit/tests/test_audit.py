@@ -32,7 +32,7 @@ def test_audit_api_requires_the_audit_permission(make_user, api_client):
     manager = make_user("mgr@example.com", role="OSC Manager")
 
     assert api_client(member).get("/api/v1/audit/").status_code == 403
-    assert api_client().get("/api/v1/audit/").status_code == 403
+    assert api_client().get("/api/v1/audit/").status_code == 401
 
     response = api_client(manager).get("/api/v1/audit/?action=x")
     assert response.status_code == 200

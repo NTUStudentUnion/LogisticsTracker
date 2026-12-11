@@ -9,6 +9,17 @@ from apps.catalog.models import Committee
 from apps.catalog.seed import seed_catalog
 
 
+@pytest.fixture(autouse=True)
+def isolate_environment(settings):
+    """Tests must not depend on the container's environment: pin the settings that vary."""
+    settings.DEV_LOGIN_ENABLED = False
+    settings.MS_TENANT_ID = ""
+    settings.MS_CLIENT_ID = ""
+    settings.MS_CLIENT_SECRET = ""
+    settings.INITIAL_ADMIN_EMAIL = ""
+    settings.EMAIL_TRANSPORT = "console"
+
+
 @pytest.fixture
 def seeded(db):
     """Default roles, committees, locations and conditions, as a fresh install has them."""

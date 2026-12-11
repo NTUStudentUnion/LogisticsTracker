@@ -35,7 +35,10 @@ DJANGO_SETTINGS_MODULE = "config.settings"
 python_files = ["test_*.py"]
 addopts = "-ra --strict-markers"
 testpaths = ["apps"]
-filterwarnings = ["error::RuntimeWarning"]
+filterwarnings = [
+    "error::RuntimeWarning",
+    "ignore:No directory at.*staticfiles:UserWarning",
+]
 
 [tool.ruff]
 line-length = 100

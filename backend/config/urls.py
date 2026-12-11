@@ -25,6 +25,7 @@ urlpatterns = [
         SpectacularAPIView.as_view(permission_classes=schema_permissions),
         name="schema",
     ),
+    path("api/auth/", include("apps.accounts.auth_urls")),
     path("api/v1/", include("config.api_urls")),
 ]
 
