@@ -1,0 +1,188 @@
+"""Administration API: users (invitations), roles and the permission catalogue."""
+
+from django.db.models import Count
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.catalog.models import Committee
+from apps.core.exceptions import Conflict
+from apps.core.permissions import RolePermission
+from apps.core.viewsets import AuditedModelViewSet
+
+from .models import Role, User
+from .permissions import PERMISSION_CODES
+from .serializers import PermissionDefSerializer, permission_catalogue
+
+
+def _other_active_admins(exclude: User):
+    return User.objects.filter(is_active=True, role__grants_all=True).exclude(pk=exclude.pk)
+
+
+class UserSerializer(serializers.ModelSerializer):
+    role_name = serializers.CharField(source="role.name", read_only=True)
+    committees = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=Committee.objects.all(), required=False
+    )
+    invitation_pending = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "email",
+            "display_name",
+            "phone",
+            "role",
+            "role_name",
+            "committees",
+            "is_active",
+            "invitation_pending",
+            "last_login",
+            "created_at",
+        ]
+        read_only_fields = ["id", "last_login", "created_at"]
+
+    def validate_email(self, value: str) -> str:
+        value = value.strip().lower()
+        if self.instance is not None:
+            if value == self.instance.email:
+                return value
+            if not self.instance.invitation_pending:
+                raise serializers.ValidationError(
+                    "The email of a user who has already signed in cannot be changed."
+                )
+        if User.objects.filter(email__iexact=value).exclude(pk=getattr(self.instance, "pk", None)):
+            raise serializers.ValidationError("This email has already been registered.")
+        return value
+
+    def validate(self, attrs):
+        user = self.instance
+        if user is None:
+            return attrs
+        new_role = attrs.get("role", user.role)
+        new_active = attrs.get("is_active", user.is_active)
+        request_user = self.context["request"].user
+        if user.pk == request_user.pk and not new_active:
+            raise serializers.ValidationError({"is_active": "You cannot deactivate yourself."})
+        was_admin = user.is_active and user.role.grants_all
+        stays_admin = new_active and new_role.grants_all
+        if was_admin and not stays_admin and not _other_active_admins(user).exists():
+            raise serializers.ValidationError("At least one active administrator is required.")
+        return attrs
+
+    def create(self, validated_data):
+        committees = validated_data.pop("committees", [])
+        email = validated_data.pop("email")
+        display_name = validated_data.pop("display_name", "") or email.split("@")[0]
+        user = User.objects.create_user(
+            email,
+            display_name,
+            invited_by=self.context["request"].user,
+            **validated_data,
+        )
+        user.committees.set(committees)
+        return user
+
+
+class UserViewSet(AuditedModelViewSet):
+    queryset = User.objects.select_related("role").prefetch_related("committees")
+    serializer_class = UserSerializer
+    audit_entity = "user"
+    audit_fields = ("email", "display_name", "phone", "role", "committees", "is_active")
+    filterset_fields = ["role", "is_active", "committees"]
+    search_fields = ["email", "display_name"]
+    ordering_fields = ["display_name", "email", "last_login", "created_at"]
+    permission_map = dict.fromkeys(
+        ["list", "retrieve", "create", "update", "partial_update", "destroy"], "users.manage"
+    )
+
+    def audit_label(self, obj) -> str:
+        return obj.email
+
+    def perform_destroy(self, instance):
+        if instance.pk == self.request.user.pk:
+            raise Conflict("You cannot delete yourself.", code="self_delete")
+        if not instance.invitation_pending:
+            raise Conflict(
+                "This person has signed in before. Deactivate them instead of deleting.",
+                code="has_signed_in",
+            )
+        super().perform_destroy(instance)
+
+
+class RoleSerializer(serializers.ModelSerializer):
+    user_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = Role
+        fields = [
+            "id",
+            "name",
+            "description",
+            "permissions",
+            "grants_all",
+            "is_system",
+            "user_count",
+        ]
+        read_only_fields = ["id", "grants_all", "is_system", "user_count"]
+
+    def validate_name(self, value: str) -> str:
+        value = value.strip()
+        clash = Role.objects.filter(name__iexact=value)
+        if self.instance:
+            clash = clash.exclude(pk=self.instance.pk)
+        if clash.exists():
+            raise serializers.ValidationError("A role with this name already exists.")
+        return value
+
+    def validate_permissions(self, value: list[str]) -> list[str]:
+        unknown = sorted(set(value) - PERMISSION_CODES)
+        if unknown:
+            raise serializers.ValidationError(f"Unknown permission codes: {', '.join(unknown)}")
+        return sorted(set(value))
+
+    def validate(self, attrs):
+        role = self.instance
+        if role is not None:
+            if role.is_system and "name" in attrs and attrs["name"] != role.name:
+                raise serializers.ValidationError({"name": "Built-in roles cannot be renamed."})
+            if role.grants_all and "permissions" in attrs:
+                raise serializers.ValidationError(
+                    {"permissions": "The administrator role always holds every permission."}
+                )
+        return attrs
+
+
+class RoleViewSet(AuditedModelViewSet):
+    queryset = Role.objects.annotate(user_count=Count("users")).order_by("name")
+    serializer_class = RoleSerializer
+    audit_entity = "role"
+    audit_fields = ("name", "description", "permissions")
+    pagination_class = None
+    search_fields = ["name"]
+    permission_map = {
+        "list": ("users.manage", "roles.manage"),
+        "retrieve": ("users.manage", "roles.manage"),
+        "create": "roles.manage",
+        "update": "roles.manage",
+        "partial_update": "roles.manage",
+        "destroy": "roles.manage",
+    }
+
+    def perform_destroy(self, instance):
+        if instance.is_system:
+            raise Conflict("Built-in roles cannot be deleted.", code="system_role")
+        super().perform_destroy(instance)
+
+
+class PermissionCatalogueView(APIView):
+    """Every permission the system knows, grouped for display when editing roles."""
+
+    permission_classes = [RolePermission]
+    permission_map = {"get": ("users.manage", "roles.manage")}
+
+    @extend_schema(responses=PermissionDefSerializer(many=True))
+    def get(self, request):
+        return Response(permission_catalogue())

@@ -3,13 +3,16 @@
 Services raise `DomainError` (or Django's `ValidationError`) for business-rule violations. The
 handler turns them into a consistent JSON body: `{"detail": "...", "code": "..."}` for domain
 errors and DRF's usual field-keyed body for validation errors.
+
+Requests run inside a transaction (ATOMIC_REQUESTS), and the handler marks it for rollback, so a
+rejected request never leaves partial writes behind.
 """
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
-from rest_framework.views import exception_handler
+from rest_framework.views import exception_handler, set_rollback
 
 
 class DomainError(Exception):
@@ -34,6 +37,7 @@ class Conflict(DomainError):
 
 def api_exception_handler(exc, context):
     if isinstance(exc, DomainError):
+        set_rollback()
         return Response({"detail": exc.message, "code": exc.code}, status=exc.status_code)
     if isinstance(exc, DjangoValidationError):
         exc = DRFValidationError(

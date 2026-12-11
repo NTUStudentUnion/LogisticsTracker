@@ -3,13 +3,24 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from apps.accounts.api import PermissionCatalogueView, RoleViewSet, UserViewSet
 from apps.audit.api import AuditViewSet
+from apps.catalog.api import CommitteeViewSet, ConditionViewSet, LocationViewSet
+from apps.core.api import PublicSettingsView, SiteSettingsView
 
 router = DefaultRouter()
 router.include_root_view = False
 
 router.register("audit", AuditViewSet, basename="audit")
+router.register("users", UserViewSet, basename="user")
+router.register("roles", RoleViewSet, basename="role")
+router.register("committees", CommitteeViewSet, basename="committee")
+router.register("locations", LocationViewSet, basename="location")
+router.register("conditions", ConditionViewSet, basename="condition")
 
 urlpatterns = [
+    path("permissions/", PermissionCatalogueView.as_view(), name="permissions"),
+    path("settings/", SiteSettingsView.as_view(), name="settings"),
+    path("settings/public/", PublicSettingsView.as_view(), name="settings-public"),
     path("", include(router.urls)),
 ]

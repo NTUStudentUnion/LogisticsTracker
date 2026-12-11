@@ -1,0 +1,192 @@
+import pytest
+
+from apps.accounts.models import Role, User
+from apps.audit.models import AuditEntry
+from apps.catalog.models import Committee
+
+
+@pytest.fixture
+def admin(make_user):
+    return make_user("admin@example.com", role="Admin")
+
+
+# --- Users -------------------------------------------------------------------------------------
+@pytest.mark.django_db
+def test_only_user_managers_can_use_the_users_api(make_user, api_client):
+    member = make_user("m@example.com")
+    staff = make_user("s@example.com", role="OSC Staff")
+    for user in (member, staff):
+        assert api_client(user).get("/api/v1/users/").status_code == 403
+    assert api_client().get("/api/v1/users/").status_code == 401
+
+
+@pytest.mark.django_db
+def test_inviting_a_user(admin, api_client):
+    wic = Committee.objects.get(name="WIC")
+    role = Role.objects.get(name="Committee Member")
+    response = api_client(admin).post(
+        "/api/v1/users/",
+        {
+            "email": "New.Person@Example.com",
+            "display_name": "New Person",
+            "role": role.id,
+            "committees": [wic.id],
+        },
+    )
+    assert response.status_code == 201, response.json()
+    body = response.json()
+    assert body["email"] == "new.person@example.com"
+    assert body["invitation_pending"] is True
+    user = User.objects.get(email="new.person@example.com")
+    assert user.invited_by == admin
+    assert list(user.committees.all()) == [wic]
+    assert AuditEntry.objects.filter(action="user.created", entity_id=user.pk).exists()
+
+
+@pytest.mark.django_db
+def test_duplicate_invitation_is_rejected_case_insensitively(admin, make_user, api_client):
+    make_user("taken@example.com")
+    role = Role.objects.get(name="Viewer")
+    response = api_client(admin).post(
+        "/api/v1/users/", {"email": "TAKEN@example.com", "role": role.id}
+    )
+    assert response.status_code == 400
+    assert "email" in response.json()
+
+
+@pytest.mark.django_db
+def test_changing_role_and_committees_is_audited(admin, make_user, api_client):
+    user = make_user("m@example.com", committees=["WIC"])
+    staff = Role.objects.get(name="OSC Staff")
+    response = api_client(admin).patch(
+        f"/api/v1/users/{user.id}/",
+        {"role": staff.id, "committees": [Committee.objects.get(name="ITC").id]},
+    )
+    assert response.status_code == 200
+    user.refresh_from_db()
+    assert user.role == staff
+    entry = AuditEntry.objects.get(action="user.updated", entity_id=user.pk)
+    assert set(entry.changes) == {"role", "committees"}
+
+
+@pytest.mark.django_db
+def test_email_of_a_signed_in_user_cannot_change(admin, make_user, api_client):
+    user = make_user("m@example.com", microsoft_oid="oid-9")
+    response = api_client(admin).patch(f"/api/v1/users/{user.id}/", {"email": "other@example.com"})
+    assert response.status_code == 400
+
+
+@pytest.mark.django_db
+def test_cannot_deactivate_yourself_or_the_last_admin(admin, make_user, api_client):
+    client = api_client(admin)
+    assert client.patch(f"/api/v1/users/{admin.id}/", {"is_active": False}).status_code == 400
+
+    second = make_user("admin2@example.com", role="Admin")
+    manager = Role.objects.get(name="OSC Manager")
+    # Demoting one of two admins is fine...
+    assert client.patch(f"/api/v1/users/{second.id}/", {"role": manager.id}).status_code == 200
+    # ...but a manager cannot strip the only remaining admin.
+    boss = make_user("boss@example.com", role="OSC Manager")
+    response = api_client(boss).patch(f"/api/v1/users/{admin.id}/", {"is_active": False})
+    assert response.status_code == 400
+    assert "administrator" in str(response.json())
+
+
+@pytest.mark.django_db
+def test_delete_only_users_who_never_signed_in(admin, make_user, api_client):
+    pending = make_user("pending@example.com")
+    active = make_user("active@example.com", microsoft_oid="oid-1")
+    client = api_client(admin)
+    assert client.delete(f"/api/v1/users/{active.id}/").status_code == 409
+    assert client.delete(f"/api/v1/users/{admin.id}/").status_code == 409
+    assert client.delete(f"/api/v1/users/{pending.id}/").status_code == 204
+    assert not User.objects.filter(pk=pending.pk).exists()
+    assert AuditEntry.objects.filter(action="user.deleted", entity_id=pending.pk).exists()
+
+
+# --- Roles -------------------------------------------------------------------------------------
+@pytest.mark.django_db
+def test_roles_are_listable_by_user_managers_but_editable_only_by_role_managers(
+    make_user, api_client
+):
+    manager = make_user("mgr@example.com", role="OSC Manager")  # users.manage, not roles.manage
+    client = api_client(manager)
+    assert client.get("/api/v1/roles/").status_code == 200
+    assert client.post("/api/v1/roles/", {"name": "X", "permissions": []}).status_code == 403
+
+
+@pytest.mark.django_db
+def test_create_custom_role(admin, api_client):
+    response = api_client(admin).post(
+        "/api/v1/roles/",
+        {
+            "name": "Treasurer",
+            "permissions": ["loans.view_all", "inventory.view", "inventory.view"],
+        },
+    )
+    assert response.status_code == 201, response.json()
+    assert response.json()["permissions"] == ["inventory.view", "loans.view_all"]
+    assert response.json()["is_system"] is False
+
+
+@pytest.mark.django_db
+def test_unknown_permission_codes_are_rejected(admin, api_client):
+    response = api_client(admin).post(
+        "/api/v1/roles/", {"name": "Odd", "permissions": ["inventory.fly"]}
+    )
+    assert response.status_code == 400
+    assert "inventory.fly" in str(response.json())
+
+
+@pytest.mark.django_db
+def test_system_roles_are_protected(admin, api_client):
+    client = api_client(admin)
+    admin_role = Role.objects.get(name="Admin")
+    staff = Role.objects.get(name="OSC Staff")
+    assert client.patch(f"/api/v1/roles/{staff.id}/", {"name": "Renamed"}).status_code == 400
+    assert client.patch(f"/api/v1/roles/{admin_role.id}/", {"permissions": []}).status_code == 400
+    assert client.delete(f"/api/v1/roles/{staff.id}/").status_code == 409
+    # Built-in roles other than Admin may have their permissions tuned.
+    response = client.patch(f"/api/v1/roles/{staff.id}/", {"permissions": ["inventory.view"]})
+    assert response.status_code == 200
+
+
+@pytest.mark.django_db
+def test_role_in_use_cannot_be_deleted(admin, make_user, api_client):
+    custom = Role.objects.create(name="Temp", permissions=["inventory.view"])
+    make_user("u@example.com", role="Temp")
+    client = api_client(admin)
+    assert client.delete(f"/api/v1/roles/{custom.id}/").status_code == 409
+    User.objects.filter(email="u@example.com").delete()
+    assert client.delete(f"/api/v1/roles/{custom.id}/").status_code == 204
+
+
+@pytest.mark.django_db
+def test_permission_changes_take_effect_on_the_next_request(admin, make_user, api_client):
+    role = Role.objects.create(name="Temp", permissions=["inventory.view"])
+    user = make_user("u@example.com", role="Temp")
+    assert api_client(user).get("/api/v1/audit/").status_code == 403
+    api_client(admin).patch(f"/api/v1/roles/{role.id}/", {"permissions": ["audit.view"]})
+    assert api_client(User.objects.get(pk=user.pk)).get("/api/v1/audit/").status_code == 200
+
+
+@pytest.mark.django_db
+def test_permission_catalogue_lists_every_code(admin, api_client):
+    from apps.accounts.permissions import PERMISSION_CODES
+
+    codes = {p["code"] for p in api_client(admin).get("/api/v1/permissions/").json()}
+    assert codes == set(PERMISSION_CODES)
+
+
+# --- Settings ----------------------------------------------------------------------------------
+@pytest.mark.django_db
+def test_settings_are_manager_only_but_public_bits_are_open(make_user, api_client):
+    member = make_user("m@example.com")
+    manager = make_user("mgr@example.com", role="OSC Manager")
+    assert api_client(member).get("/api/v1/settings/").status_code == 403
+    assert api_client(member).get("/api/v1/settings/public/").json()["loan_default_days"] == 7
+
+    response = api_client(manager).patch("/api/v1/settings/", {"due_soon_days": 3})
+    assert response.status_code == 200
+    assert response.json()["due_soon_days"] == 3
+    assert AuditEntry.objects.filter(action="settings.updated").exists()
