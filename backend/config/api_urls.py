@@ -7,6 +7,7 @@ from apps.accounts.api import PermissionCatalogueView, RoleViewSet, UserViewSet
 from apps.audit.api import AuditViewSet
 from apps.catalog.api import CommitteeViewSet, ConditionViewSet, LocationViewSet
 from apps.core.api import PublicSettingsView, SiteSettingsView
+from apps.inventory.api import ItemViewSet
 
 router = DefaultRouter()
 router.include_root_view = False
@@ -17,6 +18,7 @@ router.register("roles", RoleViewSet, basename="role")
 router.register("committees", CommitteeViewSet, basename="committee")
 router.register("locations", LocationViewSet, basename="location")
 router.register("conditions", ConditionViewSet, basename="condition")
+router.register("items", ItemViewSet, basename="item")
 
 urlpatterns = [
     path("permissions/", PermissionCatalogueView.as_view(), name="permissions"),
