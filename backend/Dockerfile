@@ -1,0 +1,56 @@
+# syntax=docker/dockerfile:1.7
+#
+# Backend image. Build targets:
+#   dev   all dependencies incl. test tooling, runs the Django dev server (source is bind-mounted)
+#   prod  slim runtime, non-root, gunicorn, static files collected (the default target)
+#
+# The same image runs the API (default CMD), the one-shot `migrate` job and the `worker`
+# (compose overrides the command).
+
+ARG PYTHON_VERSION=3.13
+
+FROM python:${PYTHON_VERSION}-slim-bookworm AS base
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH="/opt/venv/bin:${PATH}"
+COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /uvx /bin/
+WORKDIR /app
+
+# ---- dev --------------------------------------------------------------------------------------
+FROM base AS dev
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-install-project
+COPY . .
+EXPOSE 8000
+CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+
+# ---- build (production virtualenv only) -------------------------------------------------------
+FROM base AS build
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --no-install-project
+
+# ---- prod -------------------------------------------------------------------------------------
+FROM python:${PYTHON_VERSION}-slim-bookworm AS prod
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:${PATH}"
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --home-dir /app --shell /usr/sbin/nologin app
+WORKDIR /app
+COPY --from=build /opt/venv /opt/venv
+COPY --chown=app:app . .
+# Collect static files at build time; the values here exist only to satisfy settings parsing.
+RUN SECRET_KEY=build-only DATABASE_URL=sqlite:////tmp/build.db \
+    python manage.py collectstatic --noinput \
+    && rm -f /tmp/build.db
+USER app
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"
+CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", \
+     "--access-logfile", "-", "--forwarded-allow-ips", "*"]
