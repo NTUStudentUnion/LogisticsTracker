@@ -54,7 +54,7 @@ services:
       timeout: 3s
       retries: 20
 
-  # One-shot job: apply migrations, then API and worker start.
+  # One-shot job: apply migrations and load the default roles and lists, then API and worker start.
   migrate:
     build:
       context: ./backend
@@ -62,7 +62,7 @@ services:
     environment: *backend-env
     volumes:
       - ./backend:/app
-    command: ["python", "manage.py", "migrate", "--noinput"]
+    command: ["sh", "-c", "python manage.py migrate --noinput && python manage.py seed_defaults"]
     depends_on:
       db:
         condition: service_healthy
@@ -71,6 +71,12 @@ services:
     <<: *backend
     ports:
       - "127.0.0.1:8000:8000"
+
+  # Sends queued emails and runs the scheduled reminders and weekly digest.
+  worker:
+    <<: *backend
+    command: ["python", "manage.py", "run_worker"]
+    restart: unless-stopped
 
   mailpit:
     image: axllent/mailpit:latest
