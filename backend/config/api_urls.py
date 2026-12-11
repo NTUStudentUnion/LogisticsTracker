@@ -8,6 +8,7 @@ from apps.audit.api import AuditViewSet
 from apps.catalog.api import CommitteeViewSet, ConditionViewSet, LocationViewSet
 from apps.core.api import PublicSettingsView, SiteSettingsView
 from apps.inventory.api import ItemViewSet
+from apps.loans.api import LoanViewSet
 from apps.notifications.api import EmailMessageViewSet, NotificationPreferencesView
 
 router = DefaultRouter()
@@ -20,6 +21,7 @@ router.register("committees", CommitteeViewSet, basename="committee")
 router.register("locations", LocationViewSet, basename="location")
 router.register("conditions", ConditionViewSet, basename="condition")
 router.register("items", ItemViewSet, basename="item")
+router.register("loans", LoanViewSet, basename="loan")
 router.register("emails", EmailMessageViewSet, basename="email")
 
 urlpatterns = [

@@ -1,13 +1,19 @@
-"""Committee scoping: users without the `*.view_all` permission only see their own committees."""
+"""Committee scoping: users without a `*.view_all` permission only see their own committees."""
 
 from django.db.models import QuerySet
 
 
 def scope_to_committees(
-    user, queryset: QuerySet, *, view_all: str, committee_field: str = "committee"
+    user,
+    queryset: QuerySet,
+    *,
+    view_all: str | tuple[str, ...],
+    committee_field: str = "committee",
 ) -> QuerySet:
-    """Return `queryset` as is for users holding `view_all`, else only their committees' rows."""
-    if user.has_permission(view_all):
+    """Return `queryset` as is for users holding any of the `view_all` permissions, else only the
+    rows of the user's own committees."""
+    codes = (view_all,) if isinstance(view_all, str) else tuple(view_all)
+    if user.has_any_permission(*codes):
         return queryset
     return queryset.filter(**{f"{committee_field}__in": user.committee_ids})
 

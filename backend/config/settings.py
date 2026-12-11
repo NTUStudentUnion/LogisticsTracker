@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "apps.audit",
     "apps.inventory",
     "apps.notifications",
+    "apps.loans",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
@@ -166,7 +167,11 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
-    "ENUM_NAME_OVERRIDES": {},
+    # Name the enums that several serializers and filters share, so they are one component each.
+    "ENUM_NAME_OVERRIDES": {
+        "LoanStatusEnum": "apps.loans.models.LoanStatus",
+        "EmailStatusEnum": "apps.notifications.models.EmailMessage.Status",
+    },
 }
 
 # --- Features ---------------------------------------------------------------------------------
