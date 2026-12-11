@@ -1,19 +1,12 @@
 """The emails a loan can cause. Each function builds the content and queues it through the
 notification service; none of them sends anything directly (see apps.notifications.service)."""
 
-from datetime import date
-
 from django.utils import timezone
 
-from apps.notifications.content import EmailContent, link
+from apps.notifications.content import EmailContent, fmt_date, link
 from apps.notifications.service import ops_recipients, recipients_for, send
 
 from .models import Loan, LoanReturn
-
-
-def fmt_date(value: date) -> str:
-    """NTUSU house style: `3 Nov 2020`."""
-    return f"{value.day} {value:%b} {value.year}"
 
 
 def items_text(loan: Loan) -> str:

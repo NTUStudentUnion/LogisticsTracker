@@ -6,6 +6,7 @@ the NTUSU brand and means no per-event template files.
 """
 
 from dataclasses import dataclass, field
+from datetime import date
 
 from django.conf import settings
 from django.template.loader import render_to_string
@@ -28,6 +29,11 @@ class EmailContent:
 def link(path: str) -> str:
     """Absolute URL of a SPA page."""
     return f"{settings.PUBLIC_BASE_URL}{path}"
+
+
+def fmt_date(value: date) -> str:
+    """NTUSU house style for dates in emails: `3 Nov 2020`."""
+    return f"{value.day} {value:%b} {value.year}"
 
 
 def render(content: EmailContent, *, category_key: str | None, to_user: bool) -> tuple[str, str]:

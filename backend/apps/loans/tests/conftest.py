@@ -1,16 +1,10 @@
 from datetime import timedelta
 
 import pytest
-from django.utils import timezone
 
 from apps.catalog.models import Committee, Condition, Location
 from apps.inventory.models import Item
 from apps.loans.stock import with_stock
-
-
-@pytest.fixture
-def today():
-    return timezone.localdate()
 
 
 @pytest.fixture
@@ -33,16 +27,6 @@ def table(seeded):
         location=Location.objects.get(name="Athena"),
         owned_qty=4,
     )
-
-
-@pytest.fixture
-def member(make_user):
-    return make_user("member@example.com", committees=["WIC"], display_name="Wendy Member")
-
-
-@pytest.fixture
-def staff(make_user):
-    return make_user("staff@example.com", role="OSC Staff", committees=["OSC"])
 
 
 @pytest.fixture

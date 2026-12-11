@@ -1,6 +1,7 @@
 """Shared pytest fixtures."""
 
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import Role, User
@@ -41,6 +42,23 @@ def make_user(seeded):
         return user
 
     return _make
+
+
+@pytest.fixture
+def today():
+    return timezone.localdate()
+
+
+@pytest.fixture
+def member(make_user):
+    """A committee member of WIC (can request for their own committee only)."""
+    return make_user("member@example.com", committees=["WIC"], display_name="Wendy Member")
+
+
+@pytest.fixture
+def staff(make_user):
+    """Operations staff (OSC): can decide, hand over and record for every committee."""
+    return make_user("staff@example.com", role="OSC Staff", committees=["OSC"])
 
 
 @pytest.fixture
