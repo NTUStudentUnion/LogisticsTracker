@@ -78,6 +78,24 @@ services:
     command: ["python", "manage.py", "run_worker"]
     restart: unless-stopped
 
+  # The SPA. Vite serves it with hot reload and proxies /api, /static and /django-admin to the API,
+  # so the browser sees one origin. After changing package.json, rebuild and renew the dependency
+  # volume with: docker compose up --build --renew-anon-volumes frontend
+  frontend:
+    build:
+      context: ./frontend
+      target: dev
+    environment:
+      API_PROXY_TARGET: http://api:8000
+      VITE_USE_POLLING: "true"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      - api
+
   mailpit:
     image: axllent/mailpit:latest
     ports:

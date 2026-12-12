@@ -14,6 +14,9 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    // Inside Docker the source is a bind mount from the host, which does not deliver file-change
+    // events on Windows and macOS, so the dev compose stack turns polling on.
+    watch: process.env.VITE_USE_POLLING === "true" ? { usePolling: true, interval: 300 } : undefined,
     proxy: {
       "/api": { target: api },
       "/static": { target: api },
