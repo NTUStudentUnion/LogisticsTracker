@@ -103,28 +103,17 @@
 }
 
 /*
- * Deprecated names, kept so screens that have not moved to the semantic tokens yet stay legible in
+ * Deprecated names, kept only for the admin and notification-settings screens that have not moved to
+ * the semantic tokens yet (see NOT_YET_MIGRATED in src/theme/tokens.test.ts), so they stay legible in
  * both themes. Do not use them in new code; delete each one when nothing refers to it.
  */
 @theme inline {
   --color-page: var(--color-canvas);
-  --color-neutral-dark: var(--color-ink);
   --color-ink-500: var(--color-ink-muted);
   --color-ink-300: var(--color-ink-subtle);
   --color-primary-blue: var(--color-brand);
   --color-primary-red: var(--color-accent);
   --color-blue-50: var(--color-surface-sunken);
-  --color-blue-100: var(--color-surface-hover);
-  --color-blue-200: var(--color-line);
-  --color-blue-700: var(--color-brand-solid-hover);
-  --color-red-50: var(--color-danger-tint);
-  --color-red-100: var(--color-danger-line);
-  --color-yellow-100: var(--color-tone-yellow);
-  --color-yellow-800: var(--color-tone-yellow-ink);
-  --color-teal-100: var(--color-tone-teal);
-  --color-teal-800: var(--color-tone-teal-ink);
-  --color-sky-100: var(--color-tone-sky);
-  --color-sky-800: var(--color-tone-sky-ink);
 }
 
 @layer base {

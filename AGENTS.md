@@ -250,7 +250,8 @@ block for the dark ones).
 (`text-primary-blue`), no `dark:` variant to recolour something. Use a semantic token, so the
 colour follows the theme, and the token's contrast is already checked. `src/theme/tokens.test.ts`
 enforces this for every source file except the screens it lists as still to be migrated (that list
-shrinks as pages move over; delete it when it is empty).
+shrinks as pages move over; delete it when it is empty). Everything is migrated except the admin
+pages and the notification settings.
 
 Tokens are Tailwind colour names (`bg-surface`, `text-ink-muted`, `border-line-strong`, ...). Each has a
 light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
@@ -262,14 +263,14 @@ light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
 | Text | `ink`, `ink-muted`, `ink-subtle` | Body; secondary and helper text; placeholders only |
 | Brand blue | `brand`, `brand-solid`, `brand-solid-hover`, `on-brand`, `focus` | `brand` for headings, links, icons and ghost buttons; `brand-solid` for a filled control with `on-brand` text on it; `focus` is the focus ring |
 | Brand red | `accent`, `danger`, `danger-solid`, `danger-solid-hover`, `on-danger`, `danger-tint`, `danger-line` | `accent` for strokes and markers (the active tab); `danger` for error text, required marks and destructive actions; a filled danger button; the tinted error notice |
-| Status tones | `tone-<name>` and `tone-<name>-ink` for `neutral`, `blue`, `yellow`, `sky`, `teal`, `red`, `coral`; also `tone-coral-line` | A tint and the text that goes on it: badges, chips, notices. Use `Badge tone=...`; reach for the tokens only for a notice |
+| Status tones | `tone-<name>` and `tone-<name>-ink` for `neutral`, `blue`, `yellow`, `sky`, `teal`, `red`, `coral`; also `tone-coral-line` | A tint and the text that goes on it: badges, chips, notices. Use `Badge tone=...` for a chip and `Notice` for a tinted message above a record (`warning` is yellow, `alert` coral, `danger` the red rejection note); reach for the tokens directly only when neither fits |
 | Sidebar | `sidebar`, `sidebar-ink`, `sidebar-ink-muted`, `sidebar-hover`, `sidebar-active`, `sidebar-line`, `sidebar-marker` | The navigation sidebar and the mobile top bar. It stays a deep brand blue in both themes |
 
 The brand accents `secondary-yellow`, `secondary-coral`, `secondary-light-blue` and `secondary-teal` do not
 change with the theme, so components do not use them either (the tone tokens are derived from them).
-`index.css` also keeps a short `@theme inline` block of **deprecated aliases** (`ink-500`, `primary-blue`, `blue-50`, `page`, ...) that point at the semantic
-tokens so screens not yet migrated stay legible; never use them in new code, and delete an alias once
-nothing refers to it.
+`index.css` also keeps a short `@theme inline` block of **deprecated aliases** (`ink-500`, `ink-300`, `primary-blue`,
+`primary-red`, `blue-50`, `page`) that point at the semantic tokens so the screens not yet migrated stay legible;
+never use them in new code, and delete an alias once nothing refers to it.
 
 **Adding or changing a token.** Add the light value to `@theme static` and the dark value to `.dark`, add
 every pair it is drawn with to `src/theme/contrast.test.ts` (4.5:1 for text, 3:1 for control outlines,
