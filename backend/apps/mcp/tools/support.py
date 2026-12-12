@@ -10,14 +10,19 @@ assistant needs (`pick`) and keeping free text short in a list (`clipped`).
 
 import re
 from collections.abc import Iterable, Mapping
+from datetime import date
 from types import SimpleNamespace
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
+from django.db.models import Model
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django_filters.utils import translate_validation
 from rest_framework.filters import SearchFilter
 
+from apps.accounts.scope import can_act_for_committee
 from apps.core.exceptions import DomainError
 from apps.mcp.registry import ToolContext
 
@@ -27,6 +32,15 @@ MAX_ID = 2**31 - 1
 
 # Free text longer than this is shortened in a list (the single-record tool returns it whole).
 LIST_TEXT_LIMIT = 200
+
+# The limits of the tools that change things. The REST serializers cap names, phone numbers and
+# return remarks (`field_limit` reads those caps from them, so the two cannot drift) but leave
+# purposes, remarks and decision notes unbounded; an assistant is held to these instead.
+MAX_QTY = 100_000
+MAX_LINES = 30  # item lines in one request, and entries in one batch of returns
+NOTE_MAX_LENGTH = 1000  # a decision note or a reason
+FREE_TEXT_MAX_LENGTH = 2000  # a purpose, or remarks
+EMAIL_MAX_LENGTH = 254
 
 
 # --- Input schemas -----------------------------------------------------------------------------
@@ -62,6 +76,60 @@ def lookup_properties(noun: str, example: str) -> dict[str, Any]:
             f"The {noun}'s reference, such as {example}. Give this or `id`, not both.", 20
         ),
     }
+
+
+def free_text_property(description: str, max_length: int = FREE_TEXT_MAX_LENGTH) -> dict[str, Any]:
+    """Optional text that may be left empty (a purpose, remarks), unlike `text_property`."""
+    return {"type": "string", "maxLength": max_length, "description": description}
+
+
+def note_property(description: str, *, required: bool = False) -> dict[str, Any]:
+    """A decision note or a reason. Required ones cannot be empty."""
+    return {
+        "type": "string",
+        "minLength": 1 if required else 0,
+        "maxLength": NOTE_MAX_LENGTH,
+        "description": description,
+    }
+
+
+def date_property(description: str) -> dict[str, Any]:
+    """A calendar date written like 2026-12-31. `format` tells the client; `pattern` is what is
+    enforced (a validator does not check `format`), and `date_arg` rejects 2026-02-31."""
+    return {
+        "type": "string",
+        "format": "date",
+        "maxLength": 10,
+        "pattern": r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        "description": f"{description} Written like 2026-12-31.",
+    }
+
+
+def qty_property(description: str) -> dict[str, Any]:
+    return {"type": "integer", "minimum": 1, "maximum": MAX_QTY, "description": description}
+
+
+def email_property(description: str) -> dict[str, Any]:
+    return {"type": "string", "maxLength": EMAIL_MAX_LENGTH, "description": description}
+
+
+def lines_property(description: str, item_properties: Mapping[str, Any], required: Iterable[str]):
+    """A bounded list of objects, each with exactly `item_properties`."""
+    return {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_LINES,
+        "items": object_schema(item_properties, required),
+        "description": description,
+    }
+
+
+def field_limit(serializer_class: type, name: str) -> int:
+    """The `max_length` the REST serializer gives `name`, so a tool never allows more (or less)."""
+    limit = serializer_class().fields[name].max_length
+    if limit is None:  # a REST field with no cap needs a deliberate one here, not a silent None
+        raise ValueError(f"{serializer_class.__name__}.{name} has no max_length")
+    return limit
 
 
 # --- Borrowing the REST API --------------------------------------------------------------------
@@ -151,3 +219,56 @@ def find_record(queryset, arguments: Mapping[str, Any], *, noun: str, prefix: st
 def as_int(value: Any) -> int | None:
     """An optional whole-number argument as an `int` (`jsonschema` accepts `3.0` for an integer)."""
     return None if value is None else int(value)
+
+
+# --- Reading the arguments of a tool that changes something ------------------------------------
+# The REST API trims every text field and refuses a required one that is blank; the services trust
+# that, so a tool does the same before it calls them.
+def text_arg(arguments: Mapping[str, Any], name: str, *, required: bool = False) -> str:
+    """The argument as trimmed text ("" if absent). A required one may not be blank."""
+    value = str(arguments.get(name) or "").strip()
+    if required and not value:
+        raise DomainError(f"{name} cannot be blank.", code="invalid")
+    return value
+
+
+def date_arg(arguments: Mapping[str, Any], name: str) -> date | None:
+    """An optional date argument. The schema has checked its shape; this refuses 2026-02-31."""
+    value = arguments.get(name)
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise DomainError(
+            f"{name}: {value} is not a real date. Write it like 2026-12-31.", code="invalid"
+        ) from None
+
+
+def email_arg(arguments: Mapping[str, Any], name: str = "contact_email") -> str:
+    """An optional email address, checked the way the REST API checks it."""
+    value = text_arg(arguments, name)
+    if value:
+        try:
+            validate_email(value)
+        except DjangoValidationError:
+            raise DomainError(f"{name}: {value[:80]!r} is not a valid email address.") from None
+    return value
+
+
+def require_own_or_manager(ctx: ToolContext, committee_id: int, *, manage: str) -> None:
+    """The REST API's rule for acting on a committee's behalf: people who hold the `manage`
+    permission may act for any committee, everyone else only for one they belong to."""
+    if not can_act_for_committee(ctx.actor, committee_id, manage=manage):
+        raise DomainError("You can only act for your own committees.", code="forbidden")
+
+
+def active_record(model: type[Model], pk: int, noun: str, list_tool: str):
+    """The active committee or location `pk`, or a refusal that says where to find the ids."""
+    record = model.objects.filter(pk=pk, is_active=True).first()
+    if record is None:
+        raise DomainError(
+            f"There is no active {noun} with the id {pk}. Use {list_tool} to see the ids.",
+            code="not_found",
+        )
+    return record

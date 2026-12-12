@@ -385,7 +385,7 @@ https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; r
 | `schemas.py` | Checks tool arguments against the tool's `inputSchema` with `jsonschema` (Draft 2020-12) and words the problems briefly. |
 | `results.py` | `ok(data)` and `fail(message, code)` result shapes, the 64 KB result bound, and `paginate(...)` with `paging_properties()` for list tools. |
 | `actor.py` | `KeyActor(token)`: the key's owner as far as the key lets them act (the owner's committees, the key's permissions). It is what a tool hands to the REST helpers that decide what to show (`scope_to_committees`, the serializers' `actions` flags, `dashboard_data`). `ToolContext.actor` makes one. |
-| `tools/` | One module per area, each registering tools with `@tool(...)`. `McpConfig.ready` imports the package, so adding a module there is all the wiring a tool needs. `identity.py` has `whoami`; `inventory.py`, `loans.py`, `storage.py`, `dashboard.py` and `catalog.py` are listed under "The tools" below; `support.py` is what the read tools share (borrowing the REST API's filters, search and serializers; trimming; finding a record by id or reference). |
+| `tools/` | One module per area, each registering tools with `@tool(...)`. `McpConfig.ready` imports the package, so adding a module there is all the wiring a tool needs. `identity.py` has `whoami`; `inventory.py`, `loans.py`, `storage.py`, `dashboard.py` and `catalog.py` are listed under "The tools" below; `support.py` is what the tools share (borrowing the REST API's filters, search and serializers; trimming; finding a record by id or reference; and, for the steps that change things, reading and bounding their arguments and the own-committee rule). `loans.py` also holds the loan steps (request, cancel, approve, reject, hand over, record returns). |
 
 **What the HTTP view does (`views.py`).** Checks run cheapest and least informative first. Every refusal
 is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_not_allowed`) with
@@ -531,14 +531,20 @@ A success has one `content` item (compact JSON text, UTF-8 not escaped) and the 
    start-up). Bound everything: `maxLength` on strings, `maxItems` on arrays, `enum`s, `minimum` /
    `maximum`. For a list, add `results.paging_properties()` and return `results.paginate(queryset, arguments,
    serialize)` over an **ordered** queryset. `jsonschema` accepts `1.0` for an `integer`, so convert with
-   `int(...)` before using it.
+   `int(...)` before using it. A write tool builds its schema from `tools/support.py` (`id_property`,
+   `qty_property`, `date_property`, `note_property`, `lines_property`, `field_limit` for the limits the REST
+   serializer already sets) and reads its arguments with `text_arg`, `date_arg` and `email_arg`, which trim and
+   check them as DRF would. `tests/test_tools_write_matrix.py` fails a schema with anything unbounded.
 4. Call the **services** exactly as the REST API does, with `ctx.user` (the key acts as its owner, and the audit
    actor is the person). For what to *show*, reuse the REST helpers and hand them `ctx.actor`, not `ctx.user`:
    `scope_to_committees(ctx.actor, ...)`, the serializers' `actions` flags (`serializer_context(ctx)` in
    `tools/support.py` puts the actor in as `request.user`) and `dashboard_data(ctx.actor)`. Use `ctx.can(code)` /
    `ctx.can_any(...)` to ask what the *key* may do (a read-only key holds fewer codes than its owner, so
    `ctx.user.has_permission(...)` is the wrong question). Audit entries made by the services are tagged
-   `MCP: <key name>` automatically.
+   `MCP: <key name>` automatically. A write tool does what the REST view does around the service call (find
+   the record through `ctx.actor`'s scope; `require_own_or_manager(ctx, committee_id, manage=...)` for acting on
+   a committee's behalf) and hands back the record as the matching read tool shows it. Add it to
+   `WRITE_CATALOGUE` in `tests/test_tools_write_matrix.py`.
 5. Return only what the assistant needs, and only fields the user could see in the web app. No secrets, no
    hashes, no other people's contact details beyond what the REST API already shows this user.
 6. Add tests through `McpServer` (`make_server(user, "read" | "read_write")` in `tests/conftest.py`) and, for
@@ -597,6 +603,33 @@ rows with the REST response for the same person.
 
 A record that exists but is outside the person's committees is "not found" (the same as REST's `404`), never
 "forbidden", so a key cannot be used to learn which ids exist.
+
+**The loan steps (write tools).** They need a key with the *Read and act* scope **and** the permission
+of the REST action they mirror (a catalogue test compares each with the viewset's `permission_map`), and
+they are offered only to a key that has both. Each calls the same `apps.loans.services` function as the
+REST view, with the same arguments, then hands back the loan as `get_loan` shows it (read afresh through
+the person's scope, so `actions` says what can be done next). A step the service refuses is an `isError`
+result and leaves nothing behind.
+
+| Tool | Needs | What it does |
+|---|---|---|
+| `request_loan` | `loans.request` or `loans.manage` | Asks for equipment for a committee: `committee_id`, `contact_name` (and optional email, phone, purpose, remarks), `needed_from`, `due_date`, and `lines` (`item_id`, `qty`; at most 30). Members may ask for their own committees, staff with `loans.manage` for any. Promises nothing: the stock numbers do not change until it is approved. Emails OSC and the borrower, as REST does. |
+| `cancel_loan` | `loans.request` or `loans.manage` | Cancels a requested or approved loan (`id` or `reference`, optional `reason`). Own committees only unless the person holds `loans.manage`; a loan outside the person's scope is "not found". Cancelled by staff, the borrower is emailed and sees the reason; by the borrower, OSC is told. `destructive`. |
+| `approve_loan` | `loans.manage` | Approves a requested loan and reserves its stock; fails with `insufficient_stock` if it does not fit. Optional `note` and `lines` (`line_id`, `qty`) to approve other quantities. `destructive` (it changes what others can borrow). |
+| `reject_loan` | `loans.manage` | Rejects a requested loan; `reason` is required and is emailed to the borrower. `destructive`. |
+| `issue_loan` | `loans.manage` | Hands the items over (from `requested` or `approved`); optional `date_out`, not in the future. Fails if the stock is not there. `destructive` (items leave the store room). |
+| `record_loan_return` | `loans.manage` | Records `returns` (`line_id`, `qty`, `condition_id`, optional `date` and `remarks`; at most 30), one or more batches. The loan becomes `partly_returned` or `returned`; a damaged or lost condition changes the item's counts and warns OSC. `destructive`. |
+
+**How the write tools stay equal to the REST API.** They do what the view does and nothing else: find the
+record through the person's scope (`loan_queryset(ctx.actor)`, so another committee's loan is "not found"),
+apply the view's own rule for acting on a committee's behalf (`require_own_or_manager`, the
+`can_act_for_committee` rule, as a `forbidden` result), look up the ids the arguments name (committee, item,
+line, condition) with a message that says where to find them, trim the text as DRF does, and call the
+service. Nothing about stock, status, dates, emails or audit is repeated. `tests/test_tools_loan_writes.py`
+proves it: it does each step to one loan through REST and to an identical loan through the tool and compares
+the emails queued (event, recipient, category) and the audit actions, and every refusal is checked with
+`Untouched()`, a snapshot of loans, lines, items, returns, emails and audit entries that must be equal
+before and after.
 
 ## 8. Design system and frontend
 
@@ -923,7 +956,14 @@ are keyed by string) and this table.
   needs, written out by hand (a new read tool fails `test_the_read_tools_are_exactly_the_catalogue` until it
   is listed), and it checks the permission matrix for five roles and both scopes, that no read tool runs an
   `INSERT`, `UPDATE` or `DELETE`, that every list is bounded and refuses an over-large page, and that every
-  result is text and structure that agree within 64 KB. The read tools were checked with a mutation pass
+  result is text and structure that agree within 64 KB. `test_tools_write_matrix.py` does the same for the
+  write tools: its `WRITE_CATALOGUE` lists each with its permissions, whether it is `destructive` and the REST
+  action it mirrors (a new write tool fails `test_the_write_tools_are_exactly_the_catalogue` until it is
+  listed, and its permissions must equal the viewset's `permission_map` entry), checks the matrix for five roles
+  and both scopes, that a refused call writes nothing, and that every string, number and array in a write
+  tool's schema is bounded. `test_tools_loan_writes.py` covers the loan steps; `Untouched()` there is a
+  snapshot of loans, lines, items, returns, emails and audit entries (not the key's own `token.*` entries) to
+  assert that a refused step changed nothing. The read tools were checked with a mutation pass
   (fifteen deliberate breaks such as dropping the committee scope from a list or a lookup, using the owner
   instead of the actor, ignoring a filter or the retired flag, leaking a photo address, broadening a
   permission: each fails the suite). `test_protocol.py` needs no database; `test_http.py` goes through the URL
@@ -1262,3 +1302,22 @@ Recorded so they can be revisited; none contradict section 2.
   scarce thing. `get_dashboard_summary` is not paged and takes no arguments; its lists are the dashboard's
   own, short ones. `open_only` and `overdue_only` are "only these" switches: `false` means no filter,
   not "only the others".
+- **The loan steps are the REST actions, narrowed.** `request_loan` and `cancel_loan` need `loans.request`
+  *or* `loans.manage`, exactly as the REST `create` and `cancel` do (the brief said `loans.request`; staff who
+  hold only `loans.manage` may request through REST, so they may here). `request_loan` does not take
+  `issue_now` or `date_out`: recording a loan as already handed over is two steps for an assistant,
+  `request_loan` then `issue_loan`, each of which the person can be asked about. Whether a call is
+  `destructive` follows the owner's rule ("cancel, reject or change stock state"), so `approve_loan` (it
+  reserves stock), `issue_loan` and `record_loan_return` are marked as well as `cancel_loan` and
+  `reject_loan`; `request_loan` is not.
+- **Arguments name ids with a suffix** (`committee_id`, `item_id`, `line_id`, `condition_id`), like the read
+  tools' filters, and the tools look them up themselves rather than run the REST input serializers: an
+  assistant gets "There is no item with the id 7. Use search_inventory to find item ids." instead of DRF's
+  `Invalid pk "7" - object does not exist.` under a path that names a field the tool does not have. The
+  limits that the REST serializers set (names, phone numbers, return remarks) are read from them
+  (`field_limit`), so the two cannot drift; the free text DRF leaves unbounded (purpose, remarks, notes) is
+  capped at 2,000 and 1,000 characters here. A guard test fails a write tool whose schema has a string
+  without `maxLength`, a number without both limits, or an array without `maxItems`.
+- **`reject_loan` and `cancel_loan` call it `reason`, the service's `note`** (`approve_loan` keeps `note`).
+  Rejecting requires one (the schema refuses an empty string; a string of spaces reaches the service, which
+  explains why it is needed); `cancel_loan` takes an optional one.
