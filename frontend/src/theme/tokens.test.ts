@@ -58,7 +58,6 @@ const NOT_YET_MIGRATED: string[] = [
   "pages/loans/LoanDialogs.tsx",
   "pages/loans/LoansPage.tsx",
   "pages/settings/NotificationsPage.tsx",
-  "pages/settings/ProfilePage.tsx",
   "pages/storage/StorageDetailPage.tsx",
   "pages/storage/StorageFormPage.tsx",
   "pages/storage/StoragePage.tsx",

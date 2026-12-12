@@ -3,6 +3,7 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type MutationKey,
   type QueryKey,
 } from "@tanstack/react-query";
 import { useToast } from "@/components/ui";
@@ -18,6 +19,8 @@ export const STORAGE_KEYS: QueryKey[] = [
 ];
 
 interface MutationOptions<R, V> {
+  /** Identifies the mutation, so other code can ask whether it is running (`useIsMutating`). */
+  mutationKey?: MutationKey;
   /** Query keys to refetch after success. */
   invalidate?: QueryKey[];
   /** Toast shown on success. */
@@ -25,24 +28,35 @@ interface MutationOptions<R, V> {
   /** Toast the error. Turn off when the form shows `mutation.error` itself. */
   toastError?: boolean;
   onSuccess?: (result: R, variables: V) => void;
+  /** Runs after a failure, whether or not the error was toasted (for example to undo an optimistic change). */
+  onError?: (error: unknown, variables: V) => void;
 }
 
 /** A mutation that refreshes the listed queries and reports the outcome. */
 export function useApiMutation<R, V = void>(
   action: (variables: V) => Promise<R>,
-  { invalidate = [], success, toastError = true, onSuccess }: MutationOptions<R, V> = {},
+  {
+    mutationKey,
+    invalidate = [],
+    success,
+    toastError = true,
+    onSuccess,
+    onError,
+  }: MutationOptions<R, V> = {},
 ) {
   const queryClient = useQueryClient();
   const toast = useToast();
   return useMutation({
+    mutationKey,
     mutationFn: action,
     onSuccess: async (result, variables) => {
       await Promise.all(invalidate.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
       if (success) toast.success(success);
       onSuccess?.(result, variables);
     },
-    onError: (error) => {
+    onError: (error, variables) => {
       if (toastError) toast.error(errorMessage(error));
+      onError?.(error, variables);
     },
   });
 }

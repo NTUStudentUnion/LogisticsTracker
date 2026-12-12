@@ -3,6 +3,7 @@ import { ApiError, api, call } from "@/api/client";
 import { useApiMutation } from "@/api/hooks";
 import { ME_KEY, useAuth } from "@/auth/AuthContext";
 import { Badge, Button, Card, ErrorNote, Field, Input, PageHeader } from "@/components/ui";
+import { AppearanceCard } from "./AppearanceCard";
 
 export function ProfilePage() {
   const { user } = useAuth();
@@ -54,6 +55,8 @@ export function ProfilePage() {
           </form>
         </Card>
 
+        <AppearanceCard />
+
         <Card className="space-y-4">
           <div>
             <h2 className="section-title">Role</h2>
@@ -62,7 +65,7 @@ export function ProfilePage() {
           <div>
             <h2 className="section-title">Committees</h2>
             {user.committees.length === 0 ? (
-              <p className="mt-1 text-ink-500">You are not part of any committee yet.</p>
+              <p className="mt-1 text-ink-muted">You are not part of any committee yet.</p>
             ) : (
               <p className="mt-2 flex flex-wrap gap-2">
                 {user.committees.map((committee) => (

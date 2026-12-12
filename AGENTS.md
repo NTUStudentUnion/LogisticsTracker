@@ -287,7 +287,11 @@ it checks what ships. Status tones are also held apart from one another by a col
 - The choice is saved on the account (`User.theme`, through `PATCH /api/v1/me/`) and mirrored in
   localStorage (`logistics-tracker-theme`). When a signed-in user's saved value differs from the
   mirror, the saved value wins and the mirror is updated (`AuthProvider`). Signed-out screens use
-  the mirror, then the device.
+  the mirror, then the device. The Profile page has the Appearance control (`pages/settings/
+  AppearanceCard.tsx`, an accessible radio group: System, Light, Dark): the choice applies at once, is
+  saved with `PATCH /api/v1/me/`, and is undone with a toast if saving fails. `AuthProvider` does not
+  re-adopt the account's value while a theme save is in flight (`THEME_MUTATION_KEY`), so the page
+  never flicks back.
 - **No flash.** An inline script in `frontend/index.html` sets the class from the mirror (or the
   device) before first paint. It cannot import the TypeScript, so `src/theme/prepaint.test.ts` runs
   the real script against `resolveTheme`. Production's Content-Security-Policy allows the script **by
@@ -311,7 +315,8 @@ it checks what ships. Status tones are also held apart from one another by a col
 
 - **Server calls** go through `api` from `api/client.ts` wrapped in `call(...)`, which throws an
   `ApiError` (with `.fields` for validation errors). Mutations use `useApiMutation(fn, {invalidate,
-  success, toastError, onSuccess})`; pass `toastError: false` when the form shows the error itself.
+  success, toastError, onSuccess, onError, mutationKey})`; pass `toastError: false` when the form shows the
+  error itself, and a `mutationKey` when other code needs to know the mutation is running.
 - **Types come from the schema.** Do not hand-write response shapes; alias them in `api/types.ts`.
   Defaulted fields are optional in the generated types (`--default-non-nullable false`).
 - **Every list keeps its state in the URL** via `useUrlState` (filters, tab, page), so reload,
@@ -463,3 +468,11 @@ Recorded so they can be revisited; none contradict section 2.
 - Rows in lists (committees, locations, conditions, items) are switched off, not deleted.
 - Garet is wired as an optional font slot (files not supplied); Poppins stands in until then.
 - Yarn classic 1.x, as requested; the lockfile is `yarn.lock`.
+- Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
+  it follows people between devices yet the sign-in page and first paint need no server round trip.
+- The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather
+  than an external file or `'unsafe-inline'`: no extra request, and no weaker policy.
+- Control outlines (inputs, selects, secondary buttons) are now `line-strong`, darker than the old pale
+  `line`, because WCAG asks for 3:1 on a control's boundary. Placeholder text was darkened for 4.5:1.
+- Native checkboxes and radios stay native, coloured by `accent-color` and `color-scheme`, so the
+  browser draws them for the active theme; their contrast is the browser's, not something we measure.
