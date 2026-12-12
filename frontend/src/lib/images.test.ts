@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+import {
+  ACCEPT_ATTRIBUTE,
+  MAX_IMAGES_PER_ITEM,
+  MAX_UPLOAD_BYTES,
+  canMove,
+  formatFileSize,
+  moveId,
+  photoAlt,
+  photoProblem,
+  planUploads,
+} from "./images";
+
+const photo = (name: string, size = 1_000_000, type = "image/jpeg") => ({ name, type, size });
+
+describe("formatFileSize", () => {
+  it("uses bytes, KB and MB with one decimal at most", () => {
+    expect(formatFileSize(0)).toBe("0 bytes");
+    expect(formatFileSize(1)).toBe("1 byte");
+    expect(formatFileSize(850 * 1024)).toBe("850 KB");
+    expect(formatFileSize(2.44 * 1024 * 1024)).toBe("2.4 MB");
+    expect(formatFileSize(MAX_UPLOAD_BYTES)).toBe("10 MB");
+  });
+});
+
+describe("photoProblem", () => {
+  it("accepts JPEG, PNG and WebP", () => {
+    expect(photoProblem(photo("a.jpg"))).toBeNull();
+    expect(photoProblem(photo("a.png", 10, "image/png"))).toBeNull();
+    expect(photoProblem(photo("a.webp", 10, "image/webp"))).toBeNull();
+  });
+
+  it("refuses other types, however the file is named", () => {
+    const only = "Only JPEG, PNG or WebP photos can be added.";
+    expect(photoProblem(photo("logo.svg", 10, "image/svg+xml"))).toBe(only);
+    expect(photoProblem(photo("move.gif", 10, "image/gif"))).toBe(only);
+    expect(photoProblem(photo("notes.jpg", 10, "text/plain"))).toBe(only);
+    expect(photoProblem(photo("notes.pdf", 10, "application/pdf"))).toBe(only);
+  });
+
+  it("explains HEIC separately, because iPhones produce it", () => {
+    expect(photoProblem(photo("IMG_1.heic", 10, "image/heic"))).toMatch(/HEIC/);
+    expect(photoProblem(photo("IMG_1.HEIC", 10, ""))).toMatch(/HEIC/);
+  });
+
+  it("falls back to the extension when the browser reports no type", () => {
+    expect(photoProblem(photo("a.JPG", 10, ""))).toBeNull();
+    expect(photoProblem(photo("a.jpeg", 10, ""))).toBeNull();
+    expect(photoProblem(photo("a.gif", 10, ""))).not.toBeNull();
+    expect(photoProblem(photo("a", 10, ""))).not.toBeNull();
+  });
+
+  it("limits the size to 10 MB, inclusive", () => {
+    expect(photoProblem(photo("a.jpg", MAX_UPLOAD_BYTES))).toBeNull();
+    expect(photoProblem(photo("a.jpg", MAX_UPLOAD_BYTES + 1))).toBe(
+      "The file is 10 MB. Photos can be up to 10 MB each.",
+    );
+    expect(photoProblem(photo("a.jpg", 12.34 * 1024 * 1024))).toBe(
+      "The file is 12.3 MB. Photos can be up to 10 MB each.",
+    );
+  });
+
+  it("refuses an empty file", () => {
+    expect(photoProblem(photo("a.jpg", 0))).toBe("The file is empty.");
+  });
+});
+
+describe("planUploads", () => {
+  it("accepts everything that is valid and fits", () => {
+    const files = [photo("a.jpg"), photo("b.jpg")];
+    const plan = planUploads(files, 0);
+    expect(plan.accepted).toEqual(files);
+    expect(plan.rejected).toEqual([]);
+  });
+
+  it("keeps the earliest files when there is not room for all of them", () => {
+    const files = ["a", "b", "c", "d"].map((name) => photo(`${name}.jpg`));
+    const plan = planUploads(files, MAX_IMAGES_PER_ITEM - 2);
+    expect(plan.accepted.map((file) => file.name)).toEqual(["a.jpg", "b.jpg"]);
+    expect(plan.rejected.map((entry) => entry.file.name)).toEqual(["c.jpg", "d.jpg"]);
+    expect(plan.rejected[0]?.reason).toBe("There is no room for it. An item can have at most 8 photos.");
+  });
+
+  it("accepts nothing when the item is full", () => {
+    const plan = planUploads([photo("a.jpg")], MAX_IMAGES_PER_ITEM);
+    expect(plan.accepted).toEqual([]);
+    expect(plan.rejected).toHaveLength(1);
+  });
+
+  it("does not spend a slot on a file that is refused anyway", () => {
+    const files = [photo("a.gif", 10, "image/gif"), photo("b.jpg"), photo("c.jpg")];
+    const plan = planUploads(files, MAX_IMAGES_PER_ITEM - 2);
+    expect(plan.accepted.map((file) => file.name)).toEqual(["b.jpg", "c.jpg"]);
+    expect(plan.rejected.map((entry) => entry.file.name)).toEqual(["a.gif"]);
+  });
+
+  it("gives each refused file its own reason", () => {
+    const plan = planUploads(
+      [photo("big.jpg", MAX_UPLOAD_BYTES + 1), photo("a.svg", 10, "image/svg+xml")],
+      0,
+    );
+    expect(plan.rejected.map((entry) => entry.reason)).toEqual([
+      "The file is 10 MB. Photos can be up to 10 MB each.",
+      "Only JPEG, PNG or WebP photos can be added.",
+    ]);
+  });
+});
+
+describe("moveId", () => {
+  const ids = [10, 20, 30];
+
+  it("swaps a photo with its neighbour", () => {
+    expect(moveId(ids, 20, -1)).toEqual([20, 10, 30]);
+    expect(moveId(ids, 20, 1)).toEqual([10, 30, 20]);
+  });
+
+  it("makes the cover by moving a photo to the front", () => {
+    expect(moveId(moveId(ids, 30, -1), 30, -1)).toEqual([30, 10, 20]);
+  });
+
+  it("leaves the order alone at either end, or for an unknown id", () => {
+    expect(moveId(ids, 10, -1)).toEqual(ids);
+    expect(moveId(ids, 30, 1)).toEqual(ids);
+    expect(moveId(ids, 99, 1)).toEqual(ids);
+  });
+
+  it("never changes the array it was given", () => {
+    const original = [1, 2, 3];
+    const moved = moveId(original, 1, 1);
+    expect(original).toEqual([1, 2, 3]);
+    expect(moved).not.toBe(original);
+  });
+});
+
+describe("canMove", () => {
+  it("is false at the ends and for an unknown id", () => {
+    const ids = [10, 20, 30];
+    expect(canMove(ids, 10, -1)).toBe(false);
+    expect(canMove(ids, 10, 1)).toBe(true);
+    expect(canMove(ids, 30, 1)).toBe(false);
+    expect(canMove(ids, 30, -1)).toBe(true);
+    expect(canMove(ids, 99, 1)).toBe(false);
+    expect(canMove([10], 10, 1)).toBe(false);
+  });
+});
+
+describe("photoAlt", () => {
+  it("names the item and the place in the set, counting from one", () => {
+    expect(photoAlt("Folding table", 0, 3)).toBe("Folding table, photo 1 of 3");
+    expect(photoAlt("Folding table", 2, 3)).toBe("Folding table, photo 3 of 3");
+  });
+});
+
+describe("ACCEPT_ATTRIBUTE", () => {
+  it("lists the three types and their extensions, and nothing else", () => {
+    const parts = ACCEPT_ATTRIBUTE.split(",");
+    expect(parts).toEqual(
+      expect.arrayContaining(["image/jpeg", "image/png", "image/webp", ".jpg", ".jpeg", ".png", ".webp"]),
+    );
+    expect(parts.join(",")).not.toMatch(/svg|gif|heic/);
+  });
+});
