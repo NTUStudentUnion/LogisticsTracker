@@ -11,6 +11,7 @@ from datetime import timedelta
 
 import pytest
 
+from apps.accounts import tokens
 from apps.audit.models import AuditEntry
 from apps.catalog.models import Committee, Condition, Location
 from apps.inventory.models import Item
@@ -29,7 +30,8 @@ class Assistant:
 
     def __init__(self, mcp, secret: str, name: str) -> None:
         self.mcp, self.secret, self.name = mcp, secret, name
-        self.via = f"MCP: {name}"
+        # what its audit entries carry: the name and the key's display prefix (8 characters)
+        self.via = f"MCP: {name} ({tokens.display_prefix(secret)})"
         self._ids = 0
 
     def tool(self, name: str, /, **arguments) -> dict:
@@ -289,8 +291,8 @@ def test_the_same_workflow_over_the_older_protocol_revision(
     assert call(sam, "approve_loan", id=loan["id"])["status"] == "approved"
     assert call(sam, "issue_loan", id=loan["id"])["status"] == "on_loan"
     assert {e.via for e in AuditEntry.objects.filter(action__startswith="loan.")} == {
-        "MCP: Legacy Wendy",
-        "MCP: Legacy Sam",
+        f"MCP: Legacy Wendy ({tokens.display_prefix(wendy)})",
+        f"MCP: Legacy Sam ({tokens.display_prefix(sam)})",
     }
 
 

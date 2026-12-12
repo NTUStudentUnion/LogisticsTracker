@@ -25,7 +25,7 @@ This guide is for the people who use it. Administrators should also read
 
 - **A key that acts as you.** The assistant does what you could do in the web app, with your role and
   your committees, and nothing more. It sees only what you can see. Everything it changes is recorded
-  in the audit log under your name, marked "via MCP" with the key's name, and the same emails go out
+  in the audit log under your name, marked "via MCP" with the key's name and its first characters, and the same emails go out
   as when you do it yourself.
 - **Looking things up and doing the loan and storage steps.** That is all. It cannot edit equipment,
   committees, people, roles or settings, it cannot upload or show photos, and it cannot make, see or

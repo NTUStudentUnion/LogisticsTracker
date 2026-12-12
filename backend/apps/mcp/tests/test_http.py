@@ -740,10 +740,12 @@ def test_what_a_write_tool_audits_is_tagged_with_the_key_name_and_the_real_perso
         return {}
 
     temp_tool(name="probe_write", permissions=("loans.manage",), write=True, handler=handler)
-    key = issue_key(staff, "read_write", "Desk assistant")[1]
+    token, key = issue_key(staff, "read_write", "Desk assistant")
     mcp(key, call("probe_write"))
     entry = AuditEntry.objects.get(action="probe.ran")
-    assert entry.via == "MCP: Desk assistant"
+    assert entry.via == f"MCP: Desk assistant ({token.prefix})"
+    assert entry.via.endswith(f"({key[len(TOKEN_PREFIX) : len(TOKEN_PREFIX) + 8]})")  # not secret
+    assert key not in entry.via
     assert entry.actor == staff
 
 

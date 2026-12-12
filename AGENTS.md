@@ -63,7 +63,7 @@ that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's
   the app and in `docs/mcp.md`). Out of scope: editing inventory, the catalogue, users, roles or
   settings; photo upload and image bytes; anything about keys (an assistant can never widen its own
   access); an OAuth server; sessions and streaming. Everything done through a key is audited as
-  `via` "MCP: <key name>". Administrators can switch the endpoint off (`MCP_ENABLED`) and cut a
+  `via` "MCP: <key name> (<key prefix>)". Administrators can switch the endpoint off (`MCP_ENABLED`) and cut a
   person's keys off by deactivating them. See section 7, "The MCP endpoint".
 - **Language**: British English in UI copy, code comments and docs.
 
@@ -251,7 +251,7 @@ Put rules in services so the API, the worker and tests all share them.
   validation errors are DRF's field-keyed body. `detail` is safe to show to users.
 - **Audit.** Record meaningful changes with `audit.record(actor, action, entity, summary, changes)`.
   `AuditedModelViewSet` does it for plain CRUD. Work done for someone, such as an AI assistant
-  acting through a personal access token, runs inside `with audit.via("MCP: <key name>"):`; every
+  acting through a personal access token, runs inside `with audit.via("MCP: <key name> (<prefix>)"):`; every
   entry written inside, by any service, gets that label in `AuditEntry.via`. The label lives in a
   `ContextVar` (per thread, restored on exit even after an error), so services never need to know
   about it and one request can never tag another's entries.
@@ -585,7 +585,7 @@ production stack beyond the Caddy and gunicorn checks recorded in section 13.
    corrects; in 2025-06-18 and 2025-03-26 (and a request with no version header, taken as 2025-03-26) it is
    a `-32602` protocol error. Arguments that are not even an object, and an unknown tool, are `-32602` in
    every revision.
-4. The handler runs in `with audit.via("MCP: <key name>"), transaction.atomic()`: its own savepoint,
+4. The handler runs in `with audit.via(ctx.via), transaction.atomic()`: its own savepoint,
    inside the request's transaction. The result is built (and size-checked) inside it too.
 5. A `DomainError` / `Conflict`, a Django or DRF `ValidationError`, `PermissionDenied`, `Http404` or DRF
    `NotFound` becomes an `isError` result with the safe message and a `code` in `structuredContent.error`.
@@ -622,7 +622,7 @@ A success has one `content` item (compact JSON text, UTF-8 not escaped) and the 
    `tools/support.py` puts the actor in as `request.user`) and `dashboard_data(ctx.actor)`. Use `ctx.can(code)` /
    `ctx.can_any(...)` to ask what the *key* may do (a read-only key holds fewer codes than its owner, so
    `ctx.user.has_permission(...)` is the wrong question). Audit entries made by the services are tagged
-   `MCP: <key name>` automatically. A write tool does what the REST view does around the service call (find
+   `MCP: <key name> (<key prefix>)` automatically (`ctx.via`). A write tool does what the REST view does around the service call (find
    the record through `ctx.actor`'s scope; `require_own_or_manager(ctx, committee_id, manage=...)` for acting on
    a committee's behalf) and hands back the record as the matching read tool shows it. Add it to
    `WRITE_CATALOGUE` in `tests/test_tools_write_matrix.py`.
@@ -951,10 +951,11 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
   page says plainly that assistants connect with the key and cannot use a connector that only offers
   "sign in" (OAuth); **do not write help text that says otherwise** (see section 7, "The MCP endpoint").
 - **The Audit page** (`pages/admin/AuditPage.tsx`) shows a "via MCP" badge and the key's name under the
-  person's name when `via` is set (`parseVia`, in `lib/audit.ts`, splits `"MCP: <key name>"`). The key's
-  name is text a person typed, so it is rendered as text and wraps. The kind filter has *Access keys*
-  (entity `accesstoken`), and the search box also matches the key's name (the API's `?search=` covers
-  `via`).
+  person's name when `via` is set (`parseVia`, in `lib/audit.ts`, splits `"MCP: <key name> (<key prefix>)"`).
+  The key's name is text a person typed, so it is rendered as text and wraps; the prefix is the eight
+  characters the key list shows after `lt_pat_`, so a person can match an entry to a key even when two keys
+  share a name. The kind filter has *Access keys* (entity `accesstoken`), and the search box also matches
+  the key's name or prefix (the API's `?search=` covers `via`).
 
 ## 9. Data model
 
@@ -971,7 +972,7 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
 | `StorageEntry` | The ledger: `put_in` / `took_out`, status (`requested`, `approved`, `completed`, `rejected`, `cancelled`), `remove_by` (put-ins only; drives reminders). Only `completed` rows count toward stored quantity. |
 | `SiteSettings` | Singleton: usual loan length, reminder timing, low-stock threshold, digest weekday. |
 | `EmailMessage` / `NotificationPreference` / `JobRun` | The outbox, per-user category choices, and the job run bookkeeping. |
-| `AuditEntry` | Append-only: actor (email kept if the user is removed), action, entity, summary, field changes, `via` (at most 80 characters, blank when the person acted directly; `MCP: <key name>` when an assistant acted for them; set by `audit.via(...)`, never passed by callers; shown in the audit API and searchable with `?search=`). |
+| `AuditEntry` | Append-only: actor (email kept if the user is removed), action, entity, summary, field changes, `via` (at most 80 characters, blank when the person acted directly; `MCP: <key name> (<key prefix>)` when an assistant acted for them; set by `audit.via(...)`, never passed by callers; shown in the audit API and searchable with `?search=`). |
 
 ## 10. API conventions
 
@@ -1398,6 +1399,9 @@ Recorded so they can be revisited; none contradict section 2.
   and `record` call: the loan and storage services stay ignorant of how they were reached, and a new
   entry point (the MCP endpoint) is tagged by one `with` around the call. `via` is a short free-text
   label, not a foreign key, so it survives the key being revoked; the label is cut to 80 characters.
+  It names the key by its name **and its display prefix**, because key names are not unique (two keys may
+  both be called "Claude", and a leaked key may borrow a familiar name): the prefix, which the key list
+  shows too, is what says which key to revoke. The longest label (a 60-character name) is 76 characters.
 - Access tokens are stored as an unsalted SHA-256 digest, not a slow password hash: the secret is 256
   bits of randomness, so there is nothing to brute-force, and the digest must be a plain indexed
   lookup because the token is the only thing the client sends (no id to find the row by). The

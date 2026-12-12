@@ -5,6 +5,8 @@ step queued and audited; `effects(act)` reports both for one action so that the 
 through REST and through a tool can be compared.
 """
 
+import re
+
 from django.db.models import Max
 
 from apps.audit.models import AuditEntry
@@ -13,7 +15,29 @@ from apps.loans.models import Loan, LoanReturn
 from apps.notifications.models import EmailMessage
 from apps.storage.models import StorageEntry
 
-VIA = "MCP: Test assistant"  # the name the `issue_key` fixture gives a key
+
+class _Via:
+    """Equal to the audit label of any key the `issue_key` fixture makes, whoever owns it:
+    `MCP: Test assistant (AbCd1234)`, where the last part is that key's own random display prefix
+    (the member's key and the staff member's key differ in it, and a test that does not care which
+    acted compares with `VIA`). Tests that must name the key compare with `via_of(token)`."""
+
+    _PATTERN = re.compile(r"MCP: Test assistant \([A-Za-z0-9_-]{8}\)")
+    __hash__ = None  # type: ignore[assignment]  # an equality helper, never a dictionary key
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, str) and self._PATTERN.fullmatch(other) is not None
+
+    def __repr__(self) -> str:
+        return "MCP: Test assistant (<the key's eight-character prefix>)"
+
+
+VIA = _Via()
+
+
+def via_of(token) -> str:
+    """The exact label one key's audit entries carry."""
+    return f"MCP: {token.name} ({token.prefix})"
 
 
 def mail(event: str | None = None) -> list[tuple[str, str]]:

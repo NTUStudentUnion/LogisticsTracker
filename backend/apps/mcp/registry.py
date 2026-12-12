@@ -66,8 +66,13 @@ class ToolContext:
 
     @property
     def via(self) -> str:
-        """The label audit entries made by this call carry."""
-        return f"MCP: {self.token.name}"
+        """The label audit entries made by this call carry: `MCP: <name> (<prefix>)`.
+
+        Names are not unique (a person may have two keys called "Claude"), so the key's display
+        prefix, the same eight characters the key list shows, says which key it was: enough to find
+        and revoke the right one. It is not secret. The longest label (a 60-character name) is 76
+        characters, inside the 80 the audit field holds."""
+        return f"MCP: {self.token.name} ({self.token.prefix})"
 
     def can(self, code: str) -> bool:
         return self.token.has_permission(code)

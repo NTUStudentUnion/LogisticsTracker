@@ -13,6 +13,13 @@ describe("parseVia", () => {
     expect(parseVia("MCP: Laptop assistant")).toEqual({ channel: "MCP", name: "Laptop assistant" });
   });
 
+  it("keeps the key's prefix, which tells two keys with one name apart", () => {
+    expect(parseVia("MCP: Laptop assistant (AbCd1234)")).toEqual({
+      channel: "MCP",
+      name: "Laptop assistant (AbCd1234)",
+    });
+  });
+
   it("keeps a colon inside the key's name", () => {
     expect(parseVia("MCP: Claude: work laptop")).toEqual({ channel: "MCP", name: "Claude: work laptop" });
   });

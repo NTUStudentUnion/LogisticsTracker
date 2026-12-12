@@ -326,8 +326,10 @@ revoke, the entry names the key's owner as the person who revoked it. Note in yo
 
 ### Seeing what a key did
 
-Everything an assistant changes is in the **Audit log** (needs `audit.view`), with a "via MCP" marker and the
-key's name; the search box matches the name. Each person's key list on **My profile** shows when a key was
+Everything an assistant changes is in the **Audit log** (needs `audit.view`), with a "via MCP" marker, the
+key's name and its first eight characters (`MCP: Laptop assistant (AbCd1234)`, the same characters the key
+list on **My profile** shows after `lt_pat_`, so two keys with one name can be told apart); the search box
+matches either. Each person's key list on **My profile** shows when a key was
 last used. The `api` log has one line for every tool call, such as `INFO apps.mcp.server: MCP tool call: tool=whoami
 token=35 write=False error=False` (the number is the key's id), and never an argument, a result or a key.
 Caddy writes no access log, and gunicorn's access log leaves the query string out, so a key put in a URL

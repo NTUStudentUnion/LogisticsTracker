@@ -6,6 +6,7 @@ import datetime
 import decimal
 import json
 import logging
+import re
 import uuid
 
 import pytest
@@ -399,10 +400,13 @@ def test_audit_entries_written_during_a_call_carry_the_key_name(temp_tool, make_
         return {}
 
     temp_tool(name="probe_write", permissions=("loans.manage",), write=True, handler=handler)
-    make_server(staff, "read_write", name="Laptop assistant").call_tool("probe_write", {})
+    server = make_server(staff, "read_write", name="Laptop assistant")
+    server.call_tool("probe_write", {})
 
     entry = AuditEntry.objects.get(action="probe.ran")
-    assert entry.via == "MCP: Laptop assistant"
+    # the name, and the key's display prefix (what the key list shows) to tell it from a namesake
+    assert entry.via == f"MCP: Laptop assistant ({server.token.prefix})"
+    assert re.fullmatch(r"MCP: Laptop assistant \([A-Za-z0-9_-]{8}\)", entry.via)
     assert entry.actor == staff  # the person, not "the assistant"
     assert audit.current_via() == ""  # and the tag does not outlive the call
 
@@ -420,15 +424,45 @@ def test_the_tag_is_cleared_after_a_failed_call_too(temp_tool, make_server, staf
 
 
 @pytest.mark.django_db
-def test_a_long_key_name_is_cut_to_what_the_audit_field_holds(temp_tool, make_server, staff):
+def test_the_longest_key_name_still_fits_the_audit_field_with_its_prefix(
+    temp_tool, make_server, staff
+):
+    """Nothing is cut: a 60-character name, `MCP: ` and ` (xxxxxxxx)` come to 76 of the 80."""
+
     def handler(ctx, args):
         audit.record(ctx.user, "probe.ran", None, "Ran")
         return {}
 
     temp_tool(handler=handler)
-    make_server(staff, name="N" * 60).call_tool("probe_tool", {})
+    server = make_server(staff, name="N" * 60)
+    server.call_tool("probe_tool", {})
     via = AuditEntry.objects.get(action="probe.ran").via
-    assert via == "MCP: " + "N" * 60 and len(via) <= 80
+    assert via == "MCP: " + "N" * 60 + f" ({server.token.prefix})"
+    assert len(via) == 76 <= audit.services.VIA_MAX_LENGTH
+
+
+@pytest.mark.django_db
+def test_two_keys_with_the_same_name_leave_different_marks(temp_tool, make_server, staff):
+    """Names are not unique. The audit log has to say which key acted, or revoking 'the right one'
+    is guesswork."""
+
+    def handler(ctx, args):
+        audit.record(ctx.user, "probe.ran", None, f"Ran for {ctx.token.pk}")
+        return {}
+
+    temp_tool(handler=handler)
+    first = make_server(staff, name="Claude")
+    second = make_server(staff, name="Claude")
+    first.call_tool("probe_tool", {})
+    second.call_tool("probe_tool", {})
+    labels = list(
+        AuditEntry.objects.filter(action="probe.ran").order_by("id").values_list("via", flat=True)
+    )
+    assert labels == [
+        f"MCP: Claude ({first.token.prefix})",
+        f"MCP: Claude ({second.token.prefix})",
+    ]
+    assert first.token.prefix != second.token.prefix and labels[0] != labels[1]
 
 
 # --- The context a handler is given ------------------------------------------------------------
@@ -445,10 +479,11 @@ def test_the_handler_is_given_the_owner_and_asks_the_key_what_it_may_do(
             "owner_can_manage": ctx.user.has_permission("loans.manage"),
         }
     )
-    read = make_server(staff, "read", name="Key").call_tool("probe_tool", {})
+    server = make_server(staff, "read", name="Key")
+    read = server.call_tool("probe_tool", {})
     assert read["structuredContent"] == {
         "user": "staff@example.com",
-        "via": "MCP: Key",
+        "via": f"MCP: Key ({server.token.prefix})",
         "key_can_manage": False,  # the key is read only...
         "key_can_view": True,
         "owner_can_manage": True,  # ...although its owner is not
