@@ -949,6 +949,8 @@ export interface components {
             readonly entity_id: number | null;
             readonly summary: string;
             readonly changes: unknown;
+            /** @description How the actor did it when not directly, e.g. 'MCP: Laptop assistant'. */
+            readonly via: string;
         };
         AuthConfig: {
             microsoft_enabled: boolean;

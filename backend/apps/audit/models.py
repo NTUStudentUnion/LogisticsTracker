@@ -2,6 +2,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from .services import VIA_MAX_LENGTH
+
 
 class AuditEntry(models.Model):
     """Append-only record of who did what. Written by services via `apps.audit.record()`."""
@@ -18,6 +20,12 @@ class AuditEntry(models.Model):
     entity_id = models.BigIntegerField(null=True, blank=True)
     summary = models.CharField(max_length=255)
     changes = models.JSONField(default=dict, blank=True)
+    via = models.CharField(
+        max_length=VIA_MAX_LENGTH,
+        blank=True,
+        default="",
+        help_text="How the actor did it when not directly, e.g. 'MCP: Laptop assistant'.",
+    )
 
     class Meta:
         ordering = ["-created_at", "-id"]

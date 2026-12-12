@@ -198,7 +198,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 | `storage` | `StorageEntry` ledger, stored-items view, request workflow, removal reminders |
 | `notifications` | email outbox, preferences, transports, the worker and its job registry |
 | `dashboard` | the dashboard summary and the weekly OSC digest |
-| `audit` | `AuditEntry` and `audit.record(...)` |
+| `audit` | `AuditEntry`, `audit.record(...)` and `audit.via(...)` (tags entries made on someone's behalf) |
 | `core` | `SiteSettings`, base viewsets, exceptions, pagination, `seed_defaults` |
 
 ### Layering
@@ -222,7 +222,11 @@ Put rules in services so the API, the worker and tests all share them.
 - **Errors.** Domain errors are `{"detail": "...", "code": "..."}` (400, or 409 for `Conflict`);
   validation errors are DRF's field-keyed body. `detail` is safe to show to users.
 - **Audit.** Record meaningful changes with `audit.record(actor, action, entity, summary, changes)`.
-  `AuditedModelViewSet` does it for plain CRUD.
+  `AuditedModelViewSet` does it for plain CRUD. Work done for someone, such as an AI assistant
+  acting through a personal access token, runs inside `with audit.via("MCP: <key name>"):`; every
+  entry written inside, by any service, gets that label in `AuditEntry.via`. The label lives in a
+  `ContextVar` (per thread, restored on exit even after an error), so services never need to know
+  about it and one request can never tag another's entries.
 - **Derived, never typed.** Inventory `on_loan`, `reserved`, `in_room` and `available` are computed
   in the database (`apps/loans/stock.py::with_stock`): `in_room = owned - on_loan - damaged`,
   `available = in_room - reserved`. Stored quantities are computed from the completed storage
@@ -492,7 +496,7 @@ it checks what ships. Status tones are also held apart from one another by a col
 | `StorageEntry` | The ledger: `put_in` / `took_out`, status (`requested`, `approved`, `completed`, `rejected`, `cancelled`), `remove_by` (put-ins only; drives reminders). Only `completed` rows count toward stored quantity. |
 | `SiteSettings` | Singleton: usual loan length, reminder timing, low-stock threshold, digest weekday. |
 | `EmailMessage` / `NotificationPreference` / `JobRun` | The outbox, per-user category choices, and the job run bookkeeping. |
-| `AuditEntry` | Append-only: actor (email kept if the user is removed), action, entity, summary, field changes. |
+| `AuditEntry` | Append-only: actor (email kept if the user is removed), action, entity, summary, field changes, `via` (at most 80 characters, blank when the person acted directly; `MCP: <key name>` when an assistant acted for them; set by `audit.via(...)`, never passed by callers; shown in the audit API and searchable with `?search=`). |
 
 ## 10. API conventions
 
@@ -763,3 +767,7 @@ Recorded so they can be revisited; none contradict section 2.
   `line`, because WCAG asks for 3:1 on a control's boundary. Placeholder text was darkened for 4.5:1.
 - Native checkboxes and radios stay native, coloured by `accent-color` and `color-scheme`, so the
   browser draws them for the active theme; their contrast is the browser's, not something we measure.
+- Audit tagging uses a context variable (`audit.via`) rather than a `via=` argument on every service
+  and `record` call: the loan and storage services stay ignorant of how they were reached, and a new
+  entry point (the MCP endpoint) is tagged by one `with` around the call. `via` is a short free-text
+  label, not a foreign key, so it survives the key being revoked; the label is cut to 80 characters.

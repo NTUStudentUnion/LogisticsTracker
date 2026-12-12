@@ -19,6 +19,7 @@ class AuditEntrySerializer(serializers.ModelSerializer):
             "entity_id",
             "summary",
             "changes",
+            "via",
         ]
         read_only_fields = fields
 
@@ -41,5 +42,5 @@ class AuditViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
     permission_classes = [RolePermission]
     permission_map = {"list": "audit.view", "retrieve": "audit.view"}
     filterset_class = AuditFilter
-    search_fields = ["summary", "actor_label", "action"]
+    search_fields = ["summary", "actor_label", "action", "via"]
     ordering_fields = ["created_at"]
