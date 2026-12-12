@@ -237,6 +237,49 @@ export function Badge({ tone = "neutral", children }: { tone?: Tone; children: R
   );
 }
 
+/**
+ * A tinted message above a page's content. `warning` is "something is pending", `alert` is "this needs
+ * action now" (an overdue loan), `danger` is a rejection with the reason underneath. The colours are
+ * tokens, so each one reads in both themes. Give it `role="alert"` only when it appears because of
+ * something the person has not yet acted on.
+ */
+type NoticeTone = "warning" | "alert" | "danger";
+const noticeClass: Record<NoticeTone, string> = {
+  warning: "border-tone-yellow-ink/25 bg-tone-yellow text-tone-yellow-ink",
+  alert: "border-tone-coral-line bg-tone-coral text-tone-coral-ink",
+  danger: "border-danger-line bg-danger-tint text-ink",
+};
+
+export function Notice({
+  tone,
+  title,
+  role,
+  className,
+  children,
+}: {
+  tone: NoticeTone;
+  title?: string;
+  role?: "alert" | "status";
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div role={role} className={cn("rounded-lg border px-4 py-3", noticeClass[tone], className)}>
+      {title && (
+        <p
+          className={cn(
+            "mb-1 text-xs font-semibold tracking-wide uppercase",
+            tone === "danger" && "text-danger",
+          )}
+        >
+          {title}
+        </p>
+      )}
+      {children}
+    </div>
+  );
+}
+
 // --- States --------------------------------------------------------------------------------------
 export function Spinner({ label = "Loading" }: { label?: string }) {
   return (

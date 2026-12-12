@@ -4,7 +4,18 @@ import { Link, useParams } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { useAuth } from "@/auth/AuthContext";
 import { LoanStatusBadge } from "@/components/StatusBadge";
-import { Button, Card, Detail, EmptyState, PageHeader, QueryGate, Table, Td, Th } from "@/components/ui";
+import {
+  Button,
+  Card,
+  Detail,
+  EmptyState,
+  Notice,
+  PageHeader,
+  QueryGate,
+  Table,
+  Td,
+  Th,
+} from "@/components/ui";
 import { dueLabel, formatDate, formatDateTime } from "@/lib/format";
 import {
   ApproveDialog,
@@ -35,7 +46,7 @@ export function LoanDetailPage() {
   return (
     <>
       <p className="mb-2">
-        <Link to="/loans" className="text-[13px] font-medium text-primary-blue hover:underline">
+        <Link to="/loans" className="text-[13px] font-medium text-brand hover:underline">
           ← All loans
         </Link>
       </p>
@@ -84,27 +95,25 @@ export function LoanDetailPage() {
             />
 
             {loan.is_overdue && (
-              <div
-                role="alert"
-                className="mb-4 rounded-lg border border-secondary-coral bg-[#fde3de] px-4 py-3 text-[#7a2112]"
-              >
+              <Notice tone="alert" role="alert" className="mb-4">
                 This loan is <strong>{dueLabel(loan.due_date)}</strong>. It was due back on{" "}
                 {formatDate(loan.due_date)}.
-              </div>
+              </Notice>
             )}
             {loan.status === "requested" && !manager && (
-              <div className="mb-4 rounded-lg border border-line bg-yellow-100 px-4 py-3 text-yellow-800">
+              <Notice tone="warning" className="mb-4">
                 Your request is waiting for the Operations Support Committee. You will get an email as soon as
                 it is decided.
-              </div>
+              </Notice>
             )}
             {(loan.status === "rejected" || loan.status === "cancelled") && loan.decision_note && (
-              <Card className="mb-4 border-red-100 bg-red-50">
-                <p className="text-xs font-semibold tracking-wide text-primary-red uppercase">
-                  {loan.status === "rejected" ? "Reason for rejection" : "Note"}
-                </p>
-                <p className="mt-1 whitespace-pre-line">{loan.decision_note}</p>
-              </Card>
+              <Notice
+                tone="danger"
+                title={loan.status === "rejected" ? "Reason for rejection" : "Note"}
+                className="mb-4"
+              >
+                <p className="whitespace-pre-line">{loan.decision_note}</p>
+              </Notice>
             )}
 
             <div className="grid gap-6 lg:grid-cols-3">
@@ -164,7 +173,7 @@ export function LoanDetailPage() {
                             <Td>
                               {record.remarks}
                               {record.recorded_by_name && (
-                                <span className="block text-xs text-ink-500">
+                                <span className="block text-xs text-ink-muted">
                                   by {record.recorded_by_name}
                                 </span>
                               )}
@@ -183,10 +192,7 @@ export function LoanDetailPage() {
                   <Detail label="Contact">
                     {loan.contact_name}
                     {loan.contact_email && (
-                      <a
-                        href={`mailto:${loan.contact_email}`}
-                        className="block text-primary-blue hover:underline"
-                      >
+                      <a href={`mailto:${loan.contact_email}`} className="block text-brand hover:underline">
                         {loan.contact_email}
                       </a>
                     )}
@@ -206,13 +212,13 @@ export function LoanDetailPage() {
                   <Detail label="Requested">
                     {formatDateTime(loan.created_at)}
                     {loan.requested_by_name && (
-                      <span className="block text-[13px] text-ink-500">by {loan.requested_by_name}</span>
+                      <span className="block text-[13px] text-ink-muted">by {loan.requested_by_name}</span>
                     )}
                   </Detail>
                   <Detail label="Decided">
                     {loan.decided_at ? formatDateTime(loan.decided_at) : null}
                     {loan.decided_by_name && (
-                      <span className="block text-[13px] text-ink-500">by {loan.decided_by_name}</span>
+                      <span className="block text-[13px] text-ink-muted">by {loan.decided_by_name}</span>
                     )}
                   </Detail>
                   <Detail label="Handed over by">{loan.issued_by_name}</Detail>

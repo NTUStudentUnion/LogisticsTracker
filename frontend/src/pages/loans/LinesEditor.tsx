@@ -43,7 +43,7 @@ export function LinesEditor({
   return (
     <fieldset>
       <legend className="mb-1 text-[13px] font-medium">
-        Items <span className="text-primary-red">*</span>
+        Items <span className="text-danger">*</span>
       </legend>
       <div className="space-y-2">
         {lines.map((line, index) => {

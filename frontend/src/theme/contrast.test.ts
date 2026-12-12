@@ -32,6 +32,7 @@ need("ink-muted", SURFACES, TEXT, "secondary text, table headers, tab labels, co
 need("ink-subtle", ["canvas", "surface", "surface-raised", "surface-sunken"], TEXT, "placeholder text");
 need("brand", SURFACES, TEXT, "headings, links, ghost buttons");
 need("danger", [...SURFACES, "danger-tint"], TEXT, "error and required-field text");
+need("ink", ["danger-tint"], TEXT, "body text in a rejection note");
 need("accent", FLOORS, GRAPHIC, "active-tab marker and other brand-red strokes");
 
 // Filled controls: the label on the fill, and the fill against the surface behind it.

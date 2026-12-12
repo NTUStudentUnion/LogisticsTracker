@@ -54,7 +54,7 @@ export function ApproveDialog({ loan, open, onClose }: DialogProps) {
             <div key={line.id} className="flex items-center justify-between gap-3">
               <span>
                 <span className="font-medium">{line.item_name}</span>
-                {item && <span className="block text-xs text-ink-500">{item.available} available</span>}
+                {item && <span className="block text-xs text-ink-muted">{item.available} available</span>}
               </span>
               <Input
                 aria-label={`Quantity of ${line.item_name}`}
@@ -268,7 +268,7 @@ export function ReturnDialog({ loan, open, onClose }: DialogProps) {
             <div key={line.id} className="rounded-lg border border-line p-3">
               <div className="mb-2 flex items-center justify-between">
                 <span className="font-medium">{line.item_name}</span>
-                <span className="text-[13px] text-ink-500">{line.outstanding} still out</span>
+                <span className="text-[13px] text-ink-muted">{line.outstanding} still out</span>
               </div>
               <div className="grid gap-2 sm:grid-cols-[6rem_1fr_1fr]">
                 <Input
@@ -298,7 +298,7 @@ export function ReturnDialog({ loan, open, onClose }: DialogProps) {
                 />
               </div>
               {effect(state.condition || defaultCondition) && (
-                <p className="mt-1 text-xs text-primary-red">{effect(state.condition || defaultCondition)}</p>
+                <p className="mt-1 text-xs text-danger">{effect(state.condition || defaultCondition)}</p>
               )}
             </div>
           );

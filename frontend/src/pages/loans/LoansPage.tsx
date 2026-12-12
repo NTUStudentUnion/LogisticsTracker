@@ -110,7 +110,10 @@ export function LoansPage() {
       <Card padded={false}>
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
           <div className="relative min-w-56 flex-1">
-            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-300" aria-hidden />
+            <Search
+              className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted"
+              aria-hidden
+            />
             <Input
               type="search"
               aria-label="Search loans"
@@ -165,12 +168,9 @@ export function LoansPage() {
               </thead>
               <tbody>
                 {loans.data.results.map((loan) => (
-                  <tr key={loan.id} className="hover:bg-blue-50">
+                  <tr key={loan.id} className="hover:bg-surface-hover">
                     <Td>
-                      <Link
-                        to={`/loans/${loan.id}`}
-                        className="font-semibold text-primary-blue hover:underline"
-                      >
+                      <Link to={`/loans/${loan.id}`} className="font-semibold text-brand hover:underline">
                         {loan.reference}
                       </Link>
                     </Td>
@@ -180,7 +180,7 @@ export function LoansPage() {
                     <Td className="whitespace-nowrap">
                       {formatDate(loan.due_date)}
                       {loan.is_overdue && (
-                        <span className="block text-xs text-primary-red">{dueLabel(loan.due_date)}</span>
+                        <span className="block text-xs text-danger">{dueLabel(loan.due_date)}</span>
                       )}
                     </Td>
                     <Td>
