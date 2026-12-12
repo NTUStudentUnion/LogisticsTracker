@@ -556,11 +556,15 @@ export function Modal({
   );
 }
 
-/** A yes/no question in the app’s own dialog (never the browser’s). `error` shows a failed attempt. */
+/**
+ * A yes/no question in the app’s own dialog (never the browser’s). `error` shows a failed attempt.
+ * `cancelLabel` is the button that backs out (default "Keep it"); say what it keeps when that is not obvious.
+ */
 export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel = "Keep it",
   onConfirm,
   onClose,
   loading,
@@ -569,6 +573,7 @@ export function ConfirmDialog({
   title: string;
   description: string;
   confirmLabel: string;
+  cancelLabel?: string;
   onConfirm: () => void;
   onClose: () => void;
   loading?: boolean;
@@ -583,7 +588,7 @@ export function ConfirmDialog({
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
-            Keep it
+            {cancelLabel}
           </Button>
           <Button variant="danger" loading={loading} onClick={onConfirm}>
             {confirmLabel}

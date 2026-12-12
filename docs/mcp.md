@@ -68,8 +68,10 @@ its key may use. Ask it to run `whoami` to see exactly what it may do.
    a new one.
 
 The same screen shows the address to connect to and ready-made setup lines for Claude Code, for
-editors that read a JSON file, and for `curl`. Those lines already contain your key, so do not put them
-in a document, a chat or version control.
+editors that read a JSON file, for `curl` (macOS, Linux and Git Bash) and for Windows PowerShell. Those
+lines already contain your key, so do not put them in a document, a chat or version control. If you
+close the screen before copying the key, the tracker asks whether you are sure, because it cannot show
+the key again.
 
 You can have up to 10 working keys at a time. Your keys are listed on the same card with their access,
 status (Active, Expired or Revoked), when they were last used and when they expire. **Revoke** stops a
@@ -174,7 +176,8 @@ its web page instead: choose the Streamable HTTP transport, paste the address an
 
 ### curl (to check the key and the address)
 
-The **Create key** screen has this line with your key filled in. Typing the key into the command puts it
+The **Create key** screen has this line with your key filled in (and a PowerShell line for Windows,
+below). Typing the key into the command puts it
 in your shell history, so read it into a variable first (bash or zsh):
 
 ```sh
@@ -188,14 +191,16 @@ curl -s https://logistics.example.edu.sg/api/mcp \
 You should get a JSON reply containing your own name, role and committees. To list the tools your key may
 use, send `{"jsonrpc":"2.0","id":1,"method":"tools/list"}` instead.
 
-On Windows PowerShell use `curl.exe` (plain `curl` is a different command there) and escape the quotes
-inside the JSON:
+On Windows PowerShell, plain `curl` is a different command (so `curl -s ... -H ...` fails), and the
+`curl.exe` program loses the quotes inside a JSON body. The line on the **Create key** screen uses
+`Invoke-RestMethod` instead, which needs neither workaround:
 
 ```powershell
 $env:LT_KEY = Read-Host "Access key"     # the key is shown as you type, so do this in private
-curl.exe -s https://logistics.example.edu.sg/api/mcp `
-  -H "Authorization: Bearer $env:LT_KEY" -H "Content-Type: application/json" `
-  -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"whoami\",\"arguments\":{}}}'
+Invoke-RestMethod -Method Post -Uri https://logistics.example.edu.sg/api/mcp `
+  -Headers @{ Authorization = "Bearer $env:LT_KEY" } -ContentType 'application/json' `
+  -Body '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}' |
+  ConvertTo-Json -Depth 8
 ```
 
 ### Your own programs
@@ -209,7 +214,9 @@ stream, and it answers each request on its own.
 Tried against the development stack (13 Dec 2026): the command-line Inspector (2.13.0; the newer 2.x
 releases were not tried), `curl` (from Git Bash and from Windows PowerShell), the Python SDK (1.30.0 and
 2.3.0) and the TypeScript SDK (1.32.2) all connected, listed the tools and called them, and the three
-SDK versions carried a loan from request to final return. The `claude mcp add` syntax was checked against
+SDK versions carried a loan from request to final return. The `Invoke-RestMethod` line above was run
+in Windows PowerShell 5.1 against the development stack (the old `curl -s ... -H ...` line was run there
+too, and fails). The `claude mcp add` syntax was checked against
 Claude Code's own help (2.1.346) and its documentation, and the VS Code file against VS Code's
 documentation; **neither was run against a live editor**. The Cursor file is the shape Cursor has long
 used, but its current documentation could not be reached, so it was **not checked**, and the Inspector's

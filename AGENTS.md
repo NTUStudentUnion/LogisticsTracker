@@ -919,9 +919,9 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
 | File | Role |
 |---|---|
 | `AccessKeysCard.tsx` | The card: a plain-words explanation, the list of keys (`useAccessKeys`, query key `ACCESS_KEYS_KEY` = `["access-keys"]`), the empty state, *Create key* and *Revoke* (`ConfirmDialog`). |
-| `CreateKeyDialog.tsx` | One `Modal` with two stages: the form (name, access, lifetime), then the one-time reveal (the key, the address, the three setup snippets). |
-| `components/CopyButton.tsx` | `CopyButton` and `copyToClipboard`: the button, and a polite live region beside it that says "Key copied." |
-| `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `displayPrefix`, `keyNameProblem`, and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`). |
+| `CreateKeyDialog.tsx` | One `Modal` with two stages: the form (name, access, lifetime), then the one-time reveal (the key, the address, the four setup snippets). |
+| `components/CopyButton.tsx` | `CopyButton` and `copyToClipboard`: the button, and a polite live region beside it that says "Key copied."; `onCopied` tells a caller a copy worked. |
+| `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `displayPrefix`, `keyNameProblem`, `warnBeforeClosing` (whether closing the reveal must ask first), and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`) and `powerShellCommand` (with `powerShellQuote`). |
 
 - **The key never enters the React Query cache.** `create` is a `useApiMutation` whose function splits
   `{ token, ...key }` off the response, hands the `token` to the dialog's own `useState`, and returns only
@@ -937,12 +937,24 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
   (selectable; it selects itself on focus, so Ctrl+C works), with *Copy key* beside it. If the browser
   refuses to copy (not a secure page, or no permission), `CopyButton` says so and the key field is
   selected for a manual copy. Clicking outside the dialog does not close it at this stage
-  (`Modal closeOnOutsideClick={false}`, so a stray click cannot lose the only copy of the key); Escape,
-  the Close button and *Done* still do. The dialog also refuses to close while the create request is in
-  flight, so a key that exists is never left unseen. The three snippets are Claude Code (`claude mcp add
-  --transport http`), a JSON file for editors that take a url and headers (`mcpServers`; VS Code's
-  `mcp.json` uses `servers`) and a `curl` call to `whoami`. Each has its own copy button, and the key is
-  in the `Authorization` header and nowhere else (a key in a URL would end up in logs).
+  (`Modal closeOnOutsideClick={false}`, so a stray click cannot lose the only copy of the key). Escape, the
+  Close button and *Done* all go through one `tryClose`: while the key has **not been copied** they open a
+  `ConfirmDialog` ("Close without copying the key?", *Go back and copy it* / *Close anyway*) instead of
+  closing, and once it has been copied they close at once (`warnBeforeClosing`). "Copied" is any copy
+  button, or a manual copy (`onCopy`) from the key field or a snippet, since every snippet holds the key.
+  The dialog also refuses to close while the create request is in flight, so a key that exists is never
+  left unseen. The four snippets are Claude Code (`claude mcp add --transport http`), a JSON file for
+  editors that take a url and headers (`mcpServers`; VS Code's `mcp.json` uses `servers`), a `curl` call to
+  `whoami` (POSIX quoting: macOS, Linux, Git Bash) and the same call as `Invoke-RestMethod` for Windows
+  PowerShell, which is needed because `curl` there is an alias of `Invoke-WebRequest` (`-s` and `-H` do
+  not bind) and curl.exe loses the quotes inside a JSON body (checked against the dev API in Windows
+  PowerShell 5.1). Each has its own copy button, and the key is in the `Authorization` header and nowhere
+  else (a key in a URL would end up in logs).
+- **Focus after a dialog.** A dialog hands focus back to the button that opened it (`useRestoreFocus`), but
+  after a revoke that row's *Revoke* button is gone, and once ten keys are active *Create key* is disabled
+  (a disabled button cannot hold focus), so focus would fall to the top of the page. `AccessKeysCard`
+  checks after each close and, if nothing useful has focus, puts it on the card's heading
+  (`tabIndex={-1}`); a cancelled dialog is left alone. Checked in a real browser for both cases.
 - **The list.** One row per key (not a table: a table does not fit the 3xl-wide page or a phone): name,
   access and status as badges, `lt_pat_` plus the first characters, created, last used (or "Never") and
   expires (or revoked on). *Revoke* is offered for active keys only. The status is worked out by
@@ -951,9 +963,15 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
 - **The limit.** *Create key* is disabled at ten active keys, with the reason beside it. A refused create
   (a `409` `token_limit` from another tab, say) shows the server's message in the dialog and refetches the
   list, so the page behind it catches up.
-- **Defaults and wording.** *Read only* and 90 days are preselected; *Read and act* shows a warning that
-  the changes are real and people are emailed, and, for a role that holds none of `loans.request`,
-  `loans.manage`, `storage.request`, `storage.manage`, says the key could not change anything either. The
+- **Defaults and wording.** *Read only* and 90 days are preselected. Neither choice is described as
+  harmless: *Read only* says that what the assistant looks up (including other people's names, emails and
+  phone numbers that the role can see) goes to the AI service it runs on, and *Read and act* shows a
+  warning that the changes are real, people are emailed under the Operations Support Committee's name,
+  text in the tracker was typed by other people and can try to steer an assistant, so each change should be
+  read before it goes ahead. The warning sits in a `role="status"` wrapper that is always on the page, so a
+  screen reader announces it when the choice changes. For a role that holds none of `loans.request`,
+  `loans.manage`, `storage.request`, `storage.manage`, it also says the key could not change anything. The
+  card says that changes are recorded and what a key only looks at is not. The
   page says plainly that assistants connect with the key and cannot use a connector that only offers
   "sign in" (OAuth); **do not write help text that says otherwise** (see section 7, "The MCP endpoint").
 - **The Audit page** (`pages/admin/AuditPage.tsx`) shows a "via MCP" badge and the key's name under the
@@ -1610,8 +1628,8 @@ Recorded so they can be revisited; none contradict section 2.
 - **Outside clicks are ignored while the key is shown** (`Modal closeOnOutsideClick`, default true), and the
   dialog refuses to close while the create request is in flight. Both exist because the key cannot be shown
   again: the cost of a stray click is a revoked key and a new one, which is small, but it is a cost the
-  design can simply not charge. Escape and the Close button still close it, so a keyboard user is never
-  trapped.
+  design can simply not charge. Escape, the Close button and *Done* never discard a key that has not been
+  copied without asking first, and are never blocked: a keyboard user is asked, not trapped.
 - **Focus goes to the warning, not the key.** A screen reader should hear that the key is shown once before
   it reads out fifty characters of secret.
 - **Status is derived in the browser** (`keyStatus`) from `expires_at` and `revoked_at`, with the same
@@ -1622,8 +1640,9 @@ Recorded so they can be revisited; none contradict section 2.
   which refreshes the list.
 - **The setup snippets use the site's own origin** (`window.location.origin` plus `/api/mcp`), so they are
   right on a laptop, a staging site and production alike, and carry the key only in an `Authorization`
-  header (never in a URL, which would end up in access logs). The shell snippets are POSIX (single quotes);
-  on Windows `cmd.exe` they need adjusting, which the page does not try to cover.
+  header (never in a URL, which would end up in access logs). The `curl` line is POSIX (single quotes), and
+  there is a separate PowerShell line because most Windows users have Windows PowerShell 5.1, where it does
+  not work; `cmd.exe` is not covered (use PowerShell).
 - **Keys are rows, not a table.** The profile column is 3xl wide, and seven columns would either overflow it
   or squash the dates; rows of name, badges and a small date grid read the same at every width.
 - **The page says an OAuth-only connector cannot use the keys**, because it is true (section 7) and the

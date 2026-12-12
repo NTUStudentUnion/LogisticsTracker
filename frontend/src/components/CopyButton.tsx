@@ -24,7 +24,8 @@ const NO_BREAK_SPACE = String.fromCharCode(160);
  *
  * `what` is the noun for the message ("Key" gives "Key copied."); the message never contains `text`, which
  * may be a secret. `label` is what the button shows and `accessibleName` says which copy button it is when
- * a page has several (it should start with `label`).
+ * a page has several (it should start with `label`). `onCopied` runs after a successful copy, for a caller
+ * that needs to know it happened.
  */
 export function CopyButton({
   text,
@@ -33,6 +34,7 @@ export function CopyButton({
   accessibleName,
   variant = "secondary",
   size = "sm",
+  onCopied,
   onFailed,
 }: {
   text: string;
@@ -41,6 +43,7 @@ export function CopyButton({
   accessibleName?: string;
   variant?: "primary" | "secondary";
   size?: "sm" | "md";
+  onCopied?: () => void;
   onFailed?: () => void;
 }) {
   const [message, setMessage] = useState<{ text: string; failed: boolean; count: number } | null>(null);
@@ -50,7 +53,8 @@ export function CopyButton({
   const copy = async () => {
     window.clearTimeout(timer.current);
     const ok = await copyToClipboard(text);
-    if (!ok) onFailed?.();
+    if (ok) onCopied?.();
+    else onFailed?.();
     setMessage((previous) => ({
       text: ok ? `${what} copied.` : "Could not copy automatically. Select the text and copy it yourself.",
       failed: !ok,

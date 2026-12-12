@@ -18,9 +18,12 @@ import {
   keyStatus,
   lastUsedLabel,
   mcpUrl,
+  powerShellCommand,
+  powerShellQuote,
   scopeLabel,
   shellQuote,
   statusLabel,
+  warnBeforeClosing,
 } from "./accessKeys";
 import { formatDateTime } from "./format";
 
@@ -235,5 +238,70 @@ describe("the curl command", () => {
 
   it("puts the key nowhere but the header", () => {
     expect(command.split(KEY)).toHaveLength(2);
+  });
+});
+
+describe("the PowerShell command", () => {
+  const command = powerShellCommand(URL, KEY);
+
+  it("does not use curl, which in Windows PowerShell is another command with other options", () => {
+    expect(command.startsWith("Invoke-RestMethod -Method Post ")).toBe(true);
+    expect(command).not.toMatch(/\bcurl\b/);
+  });
+
+  it("posts to the endpoint with the key as a bearer header and a JSON body", () => {
+    expect(command).toContain(`-Uri '${URL}'`);
+    expect(command).toContain(`-Headers @{ Authorization = 'Bearer ${KEY}' }`);
+    expect(command).toContain("-ContentType 'application/json'");
+  });
+
+  it("sends the same whoami call as the curl line, kept in single quotes so its own quotes survive", () => {
+    const body = /-Body '(.*)' \| /.exec(command)?.[1] ?? "";
+    expect(JSON.parse(body)).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "whoami", arguments: {} },
+    });
+    const curlBody = /-d '(.*)'$/.exec(curlCommand(URL, KEY))?.[1];
+    expect(body).toBe(curlBody);
+  });
+
+  it("shows the answer as readable JSON, and puts the key nowhere but the header", () => {
+    expect(command.endsWith("| ConvertTo-Json -Depth 8")).toBe(true);
+    expect(command.split(KEY)).toHaveLength(2);
+  });
+});
+
+describe("powerShellQuote", () => {
+  it("wraps a value in single quotes, where nothing is expanded", () => {
+    expect(powerShellQuote("$env:USERNAME")).toBe("'$env:USERNAME'");
+    expect(powerShellQuote("a b")).toBe("'a b'");
+  });
+
+  it("doubles a single quote", () => {
+    expect(powerShellQuote("it's")).toBe("'it''s'");
+  });
+});
+
+describe("warnBeforeClosing", () => {
+  it("asks first when a key is on show and has not been copied", () => {
+    expect(warnBeforeClosing({ keyShown: true, copied: false })).toBe(true);
+  });
+
+  it("does not ask once the key has been copied", () => {
+    expect(warnBeforeClosing({ keyShown: true, copied: true })).toBe(false);
+  });
+
+  it("does not ask while the form is still being filled in", () => {
+    expect(warnBeforeClosing({ keyShown: false, copied: false })).toBe(false);
+  });
+});
+
+describe("what the access choices say about the data", () => {
+  it("tells a read only key's owner that what is looked up goes to the AI service", () => {
+    const read = SCOPE_CHOICES.find((choice) => choice.value === "read");
+    expect(read?.description).toMatch(/sent to the AI service/);
+    expect(read?.description).toMatch(/cannot change anything/);
   });
 });

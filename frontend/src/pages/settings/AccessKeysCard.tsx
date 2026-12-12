@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, call } from "@/api/client";
 import { ACCESS_KEYS_KEY, useAccessKeys, useApiMutation } from "@/api/hooks";
 import type { AccessKey, AccessKeyScope, AccessKeyStatus } from "@/api/types";
@@ -49,13 +49,31 @@ export function AccessKeysCard() {
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<AccessKey | null>(null);
 
+  // A dialog hands focus back to the button that opened it. Two of those buttons can be gone by then: a
+  // revoked key has no Revoke button, and once ten keys are active "Create key" is switched off (a disabled
+  // button cannot hold focus). Focus would fall to the top of the page, so the heading catches it instead.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [checkFocus, setCheckFocus] = useState(false);
+  useEffect(() => {
+    if (!checkFocus || creating || revoking) return;
+    // After the dialog's own focus handling, which runs in a timer of its own.
+    const timer = window.setTimeout(() => {
+      if (focusIsLost()) heading.current?.focus();
+      setCheckFocus(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [checkFocus, creating, revoking]);
+
   const revoke = useApiMutation(
     (key: AccessKey) => call(api.DELETE("/api/v1/me/tokens/{id}/", { params: { path: { id: key.id } } })),
     {
       invalidate: [ACCESS_KEYS_KEY],
       toastError: false,
       success: "Key revoked.",
-      onSuccess: () => setRevoking(null),
+      onSuccess: () => {
+        setRevoking(null);
+        setCheckFocus(true);
+      },
     },
   );
 
@@ -66,7 +84,7 @@ export function AccessKeysCard() {
       <section aria-labelledby={headingId}>
         <div className="space-y-3 p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <h2 id={headingId} className="section-title">
+            <h2 id={headingId} ref={heading} tabIndex={-1} className="section-title">
               AI assistant access
             </h2>
             <Button onClick={() => setCreating(true)} disabled={keys.isPending || atLimit}>
@@ -81,8 +99,12 @@ export function AccessKeysCard() {
           <ul className="list-disc space-y-1 pl-5 text-[13px] text-ink-muted">
             <li>
               <strong className="font-medium text-ink">A key acts as you.</strong> It can do no more than your
-              role allows and sees only what you can see. Everything it does is recorded under your name,
-              marked “via MCP”.
+              role allows and sees only what you can see. Every change it makes is recorded under your name,
+              marked “via MCP”. What it only looks at is not recorded.
+            </li>
+            <li>
+              What it looks up, including other people’s names, emails and phone numbers that your role can
+              see, is sent to the AI service you use it with.
             </li>
             <li>
               It stops working if you are deactivated or lose a permission, and you can revoke it at any time.
@@ -121,7 +143,14 @@ export function AccessKeysCard() {
         )}
       </section>
 
-      {creating && <CreateKeyDialog onClose={() => setCreating(false)} />}
+      {creating && (
+        <CreateKeyDialog
+          onClose={() => {
+            setCreating(false);
+            setCheckFocus(true);
+          }}
+        />
+      )}
       {revoking && (
         <ConfirmDialog
           title="Revoke this key"
@@ -138,6 +167,13 @@ export function AccessKeysCard() {
       )}
     </Card>
   );
+}
+
+/** True when nothing useful has focus: the page body, or a button that has been switched off. */
+function focusIsLost(): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement) return true;
+  return active instanceof HTMLButtonElement && active.disabled;
 }
 
 function KeyRow({

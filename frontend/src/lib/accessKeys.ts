@@ -32,7 +32,7 @@ export const SCOPE_CHOICES: readonly { value: AccessKeyScope; label: string; des
     value: "read",
     label: "Read only",
     description:
-      "The assistant can look things up: equipment, loans, storage and the dashboard. It cannot change anything.",
+      "The assistant can look things up: equipment, loans, storage and the dashboard. It cannot change anything. What it looks up, including names, emails and phone numbers your role can see, is sent to the AI service it runs on.",
   },
   {
     value: "read_write",
@@ -41,6 +41,16 @@ export const SCOPE_CHOICES: readonly { value: AccessKeyScope; label: string; des
       "The assistant can also do what your role allows in the tracker: request loans and storage, and, for staff, approve, reject, hand over and record returns.",
   },
 ];
+
+/**
+ * Whether closing the "your new key" panel should ask first. The key is shown once and cannot be looked up
+ * again, so closing it before it has been copied (Escape, the Close button or Done) would leave a key that
+ * counts towards the limit of {@link MAX_ACTIVE_KEYS} and that nobody has. A key that has been copied, by
+ * any copy button or by hand, closes straight away.
+ */
+export function warnBeforeClosing(state: { keyShown: boolean; copied: boolean }): boolean {
+  return state.keyShown && !state.copied;
+}
 
 export function scopeLabel(scope: AccessKeyScope): string {
   return SCOPE_CHOICES.find((choice) => choice.value === scope)?.label ?? scope;
@@ -150,14 +160,21 @@ export function jsonConfig(url: string, key: string): string {
   );
 }
 
-/** One request that asks the endpoint who the key acts as, to prove the key and the address work. */
+/** The request that asks the endpoint who the key acts as: one JSON-RPC call to `whoami`. */
+const WHOAMI_BODY = JSON.stringify({
+  jsonrpc: "2.0",
+  id: 1,
+  method: "tools/call",
+  params: { name: "whoami", arguments: {} },
+});
+
+/**
+ * One request that asks the endpoint who the key acts as, to prove the key and the address work. It is
+ * written for a POSIX shell (macOS, Linux, Git Bash). It does not work in Windows PowerShell, where `curl`
+ * is another command, nor in Command Prompt, which does not take single quotes: see
+ * {@link powerShellCommand}.
+ */
 export function curlCommand(url: string, key: string): string {
-  const body = JSON.stringify({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name: "whoami", arguments: {} },
-  });
   return [
     "curl -s",
     shellQuote(url),
@@ -166,6 +183,28 @@ export function curlCommand(url: string, key: string): string {
     "-H",
     shellQuote("Content-Type: application/json"),
     "-d",
-    shellQuote(body),
+    shellQuote(WHOAMI_BODY),
+  ].join(" ");
+}
+
+/** `value` as one PowerShell string: in single quotes, so nothing inside is expanded, with a single quote doubled. */
+export function powerShellQuote(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+/**
+ * The same check as {@link curlCommand} for Windows PowerShell (5.1, which Windows ships, and 7), using
+ * `Invoke-RestMethod`. It does not call `curl`, which in Windows PowerShell 5.1 is an alias for another
+ * command that takes different options, and it keeps the JSON body as a PowerShell string, so the quotes
+ * inside it survive (they are stripped when a native program such as curl.exe is given them).
+ */
+export function powerShellCommand(url: string, key: string): string {
+  return [
+    "Invoke-RestMethod -Method Post",
+    `-Uri ${powerShellQuote(url)}`,
+    `-Headers @{ Authorization = ${powerShellQuote(`Bearer ${key}`)} }`,
+    "-ContentType 'application/json'",
+    `-Body ${powerShellQuote(WHOAMI_BODY)}`,
+    "| ConvertTo-Json -Depth 8",
   ].join(" ");
 }

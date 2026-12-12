@@ -5,7 +5,7 @@ import { ACCESS_KEYS_KEY, useApiMutation } from "@/api/hooks";
 import type { AccessKey, AccessKeyCreate, AccessKeyScope, KeyExpiryDays } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { CopyButton } from "@/components/CopyButton";
-import { Button, ErrorNote, Field, Input, Modal, Notice, Select, cn } from "@/components/ui";
+import { Button, ConfirmDialog, ErrorNote, Field, Input, Modal, Notice, Select, cn } from "@/components/ui";
 import {
   DEFAULT_EXPIRY_DAYS,
   DEFAULT_SCOPE,
@@ -18,6 +18,8 @@ import {
   jsonConfig,
   keyNameProblem,
   mcpUrl,
+  powerShellCommand,
+  warnBeforeClosing,
 } from "@/lib/accessKeys";
 import { formatDate } from "@/lib/format";
 
@@ -38,6 +40,10 @@ interface Created {
  * The key lives in this component's state and nowhere else: not in the React Query cache (the mutation
  * returns everything except the secret), not in localStorage, not in a URL. The dialog is mounted only
  * while it is open, so closing it unmounts this component and the key is gone from the page.
+ *
+ * Because that is the only copy, closing the panel before the key has been copied (Escape, the Close button
+ * or Done) asks first, so a stray key press cannot lose a key that now exists, counts towards the limit and
+ * that nobody has.
  */
 export function CreateKeyDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
@@ -45,6 +51,9 @@ export function CreateKeyDialog({ onClose }: { onClose: () => void }) {
   const [days, setDays] = useState<KeyExpiryDays>(DEFAULT_EXPIRY_DAYS);
   const [nameProblem, setNameProblem] = useState<string | null>(null);
   const [created, setCreated] = useState<Created | null>(null);
+  // Whether the key has been copied (a copy button, or by hand), and whether the "not copied" question is up.
+  const [copied, setCopied] = useState(false);
+  const [confirmingClose, setConfirmingClose] = useState(false);
   // The moment the dialog opened: what the "stops working on" date is counted from.
   const [openedAt] = useState(() => new Date());
   const queryClient = useQueryClient();
@@ -81,18 +90,35 @@ export function CreateKeyDialog({ onClose }: { onClose: () => void }) {
   };
 
   if (created) {
+    // Escape, the Close button and Done all come through here: ask first if the key is not copied yet.
+    const tryClose = () => {
+      if (warnBeforeClosing({ keyShown: true, copied })) setConfirmingClose(true);
+      else onClose();
+    };
     return (
-      <Modal
-        open
-        wide
-        closeOnOutsideClick={false}
-        onOpenChange={requestClose}
-        title="Your new key"
-        description={`“${created.key.name}” is ready to use.`}
-        footer={<Button onClick={onClose}>Done</Button>}
-      >
-        <KeyReveal secret={created.secret} />
-      </Modal>
+      <>
+        <Modal
+          open
+          wide
+          closeOnOutsideClick={false}
+          onOpenChange={(open) => !open && tryClose()}
+          title="Your new key"
+          description={`“${created.key.name}” is ready to use.`}
+          footer={<Button onClick={tryClose}>Done</Button>}
+        >
+          <KeyReveal secret={created.secret} onCopied={() => setCopied(true)} />
+        </Modal>
+        {confirmingClose && (
+          <ConfirmDialog
+            title="Close without copying the key?"
+            description="You have not copied the key, and it cannot be shown again. If you close this now, you will have to revoke the key and make another."
+            confirmLabel="Close anyway"
+            cancelLabel="Go back and copy it"
+            onConfirm={onClose}
+            onClose={() => setConfirmingClose(false)}
+          />
+        )}
+      </>
     );
   }
 
@@ -199,16 +225,25 @@ function ScopeChoice({
           </label>
         ))}
       </div>
-      {value === "read_write" && (
-        <Notice tone="warning" title="Think before you choose this" className="mt-3">
-          <p>
-            The assistant will be able to make changes as you, and they are real: requests are sent, and
-            people are emailed. Use it only with an assistant you trust, and ask it to check with you before
-            it changes anything.
-            {!canChange && " Your role cannot change anything in the tracker, so this key could not either."}
-          </p>
-        </Notice>
-      )}
+      {/* Always on the page, so a screen reader announces the warning when it appears as the choice changes. */}
+      <div role="status">
+        {value === "read_write" && (
+          <Notice tone="warning" title="Think before you choose this" className="mt-3">
+            <p>
+              The assistant will be able to make changes as you, and they are real: requests are sent, and
+              people are emailed under the Operations Support Committee’s name.
+              {!canChange &&
+                " Your role cannot change anything in the tracker, so this key could not either."}
+            </p>
+            <p className="mt-2">
+              Names, notes and other text in the tracker were typed by other people, and can try to steer an
+              assistant into doing something you did not ask for. Ask the assistant to tell you what it is
+              about to do, and read each change before it goes ahead. What it reads and writes is shared with
+              the AI service it runs on.
+            </p>
+          </Notice>
+        )}
+      </div>
     </fieldset>
   );
 }
@@ -217,7 +252,7 @@ function ScopeChoice({
  * The key, once, with the address and ready-to-paste setup lines. Focus goes to the warning (not the key,
  * so a screen reader does not read the secret aloud before the person has heard it will not be shown again).
  */
-function KeyReveal({ secret }: { secret: string }) {
+function KeyReveal({ secret, onCopied }: { secret: string; onCopied: () => void }) {
   const url = mcpUrl(window.location.origin);
   const warning = useRef<HTMLDivElement>(null);
   const keyField = useRef<HTMLInputElement>(null);
@@ -246,6 +281,7 @@ function KeyReveal({ secret }: { secret: string }) {
             autoComplete="off"
             className="font-mono text-[13px]"
             onFocus={(event) => event.currentTarget.select()}
+            onCopy={onCopied}
           />
         </Field>
         <div className="mt-2">
@@ -255,6 +291,7 @@ function KeyReveal({ secret }: { secret: string }) {
             what="Key"
             variant="primary"
             size="md"
+            onCopied={onCopied}
             onFailed={() => keyField.current?.select()}
           />
         </div>
@@ -294,6 +331,7 @@ function KeyReveal({ secret }: { secret: string }) {
             </>
           }
           text={claudeCodeCommand(url, secret)}
+          onCopied={onCopied}
         />
         <Snippet
           title="Other editors (JSON)"
@@ -308,13 +346,23 @@ function KeyReveal({ secret }: { secret: string }) {
             </>
           }
           text={jsonConfig(url, secret)}
+          onCopied={onCopied}
         />
         <Snippet
-          title="Check it with curl"
+          title="Check it with curl (macOS, Linux, Git Bash)"
           copyName="Command"
           accessibleName="Copy the curl command"
-          hint="Asks the tracker who the key belongs to. You should see your own name and role."
+          hint="Asks the tracker who the key belongs to. You should see your own name and role. On Windows, use the PowerShell line below instead: curl there is a different command."
           text={curlCommand(url, secret)}
+          onCopied={onCopied}
+        />
+        <Snippet
+          title="Check it in Windows PowerShell"
+          copyName="Command"
+          accessibleName="Copy the PowerShell command"
+          hint="The same check for Windows PowerShell. You should see your own name and role in the answer."
+          text={powerShellCommand(url, secret)}
+          onCopied={onCopied}
         />
       </div>
     </>
@@ -327,6 +375,7 @@ function Snippet({
   accessibleName,
   hint,
   text,
+  onCopied,
 }: {
   title: string;
   /** The noun in "Command copied.". */
@@ -334,15 +383,26 @@ function Snippet({
   accessibleName: string;
   hint: ReactNode;
   text: string;
+  /** Every snippet holds the key, so copying one counts as having copied the key. */
+  onCopied: () => void;
 }) {
   return (
     <div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-medium">{title}</h4>
-        <CopyButton text={text} label="Copy" what={copyName} accessibleName={accessibleName} />
+        <CopyButton
+          text={text}
+          label="Copy"
+          what={copyName}
+          accessibleName={accessibleName}
+          onCopied={onCopied}
+        />
       </div>
       <p className="mt-0.5 mb-2 text-[13px] text-ink-muted">{hint}</p>
-      <pre className="rounded-lg border border-line bg-surface-sunken p-3 font-mono text-[12.5px] leading-relaxed break-all whitespace-pre-wrap text-ink select-all">
+      <pre
+        onCopy={onCopied}
+        className="rounded-lg border border-line bg-surface-sunken p-3 font-mono text-[12.5px] leading-relaxed break-all whitespace-pre-wrap text-ink select-all"
+      >
         {text}
       </pre>
     </div>
