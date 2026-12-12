@@ -108,8 +108,10 @@ function NavSection({
 function UserMenu() {
   const { user, signOut } = useAuth();
   if (!user) return null;
+  // The tint alone (surface-hover on surface-raised) is about 1.2:1, so it cannot be the only sign of
+  // keyboard focus. Keep the global focus ring and draw it inside the item, within the menu's padding.
   const item =
-    "flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-ink outline-none data-[highlighted]:bg-surface-hover";
+    "flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-ink focus-visible:-outline-offset-2 data-[highlighted]:bg-surface-hover";
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sidebar-ink hover:bg-sidebar-active focus-visible:outline-sidebar-ink">

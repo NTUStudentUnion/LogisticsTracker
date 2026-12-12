@@ -331,7 +331,12 @@ it checks what ships. Status tones are also held apart from one another by a col
   actions the API's `actions` flags allow.
 - **Dialogs** that hold form state are mounted only while open, so they reset each time. Use the
   app's `Modal` / `ConfirmDialog`; never `window.confirm` or `alert`.
-- **Accessibility.** Label every field, keep focus management to Radix, respect reduced motion.
+- **Accessibility.** Label every field, keep focus management to Radix, respect reduced motion. Keep
+  the keyboard focus ring: `index.css` draws a 2px `focus` ring on every `:focus-visible` element
+  (checked at 3:1 on every surface), and a hover tint is not a replacement (`surface-hover` on
+  `surface-raised` is about 1.2:1). `outline-none` / `outline-hidden` therefore fail
+  `theme/tokens.test.ts`; where the ring would be clipped, move it instead (menu items use
+  `focus-visible:-outline-offset-2`, which draws it inside the item).
 - Use `cn()` (clsx + tailwind-merge) for class names. New pages are lazy routes in `router.tsx`.
 
 ## 9. Data model

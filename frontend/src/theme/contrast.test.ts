@@ -45,7 +45,9 @@ need("danger-solid-hover", FLOORS, GRAPHIC, "danger button edge on hover");
 
 // Outlines and focus.
 need("line-strong", ["canvas", "surface", "surface-raised", "surface-sunken"], GRAPHIC, "control outline");
-need("focus", SURFACES, GRAPHIC, "focus ring");
+// The ring is also the keyboard focus indicator on menu items: over surface-raised, and over
+// surface-hover while the item is highlighted. (A hover tint on its own is ~1.2:1 and never counts.)
+need("focus", SURFACES, GRAPHIC, "focus ring, including on menu items");
 
 // Status chips: the text on its own tint.
 for (const tone of TONES) need(`tone-${tone}-ink`, [`tone-${tone}`], TEXT, `${tone} badge text`);

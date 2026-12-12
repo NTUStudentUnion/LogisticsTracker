@@ -120,3 +120,22 @@ describe("no hard-coded colours in components", () => {
     expect(literals).toBeNull();
   });
 });
+
+describe("the keyboard focus ring stays visible", () => {
+  it("never switches the outline off", () => {
+    // index.css draws a 2px `focus` ring on every :focus-visible element, held to 3:1 on every surface by
+    // contrast.test.ts. `outline-none` removes it, and a hover tint is no replacement: surface-hover on
+    // surface-raised is about 1.2:1, far below what WCAG 2.4.7 and 1.4.11 need. If the ring would be
+    // clipped or sit awkwardly, move it (`focus-visible:-outline-offset-2` draws it inside the element).
+    const found = sourceFiles().flatMap((path) =>
+      readFileSync(SRC + path, "utf8")
+        .split("\n")
+        .flatMap((text, index) => {
+          if (/^\s*(?:\/\/|\/\*|\*)/.test(text)) return [];
+          const match = text.match(/(?<![\w-])outline-(?:none|hidden)(?![\w-])/);
+          return match ? [`${path}:${index + 1} ${match[0]}`] : [];
+        }),
+    );
+    expect(found).toEqual([]);
+  });
+});
