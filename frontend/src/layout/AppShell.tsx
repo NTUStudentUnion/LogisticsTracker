@@ -1,3 +1,4 @@
+import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   Archive,
@@ -18,7 +19,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
 import { Logo } from "@/components/Logo";
@@ -154,10 +155,24 @@ function UserMenu() {
   );
 }
 
+/** Tailwind's `lg`: from here the sidebar is permanent and the drawer is not used. */
+const DESKTOP = "(min-width: 64rem)";
+
 export function AppShell() {
   const [open, setOpen] = useState(false);
   const location = useLocation();
   const close = () => setOpen(false);
+
+  // If the window widens past `lg` while the drawer is open (a rotated tablet, a resized window) the
+  // drawer is hidden but would still be modal and keep the page unusable, so close it.
+  useEffect(() => {
+    const query = window.matchMedia(DESKTOP);
+    const onChange = () => {
+      if (query.matches) setOpen(false);
+    };
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
 
   const sidebar = (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-ink">
@@ -185,41 +200,37 @@ export function AppShell() {
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 hidden w-64 lg:block">{sidebar}</aside>
 
-      {/* Mobile top bar and drawer */}
-      <div className="sticky top-0 z-30 flex items-center justify-between bg-sidebar px-4 py-3 lg:hidden">
-        <button
-          type="button"
-          aria-label="Open menu"
-          aria-expanded={open}
-          onClick={() => setOpen(true)}
-          className="rounded-lg p-1 text-sidebar-ink hover:bg-sidebar-active focus-visible:outline-sidebar-ink"
-        >
-          <Menu className="size-6" aria-hidden />
-        </button>
-        <Logo on="sidebar" alt="NTUSU" className="h-8 w-auto" />
-        <span className="size-8" aria-hidden />
-      </div>
-      {open && (
-        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
-          <button
-            type="button"
-            aria-label="Close menu"
-            className="absolute inset-0 bg-scrim"
-            onClick={close}
-          />
-          <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw]">
-            {sidebar}
-            <button
-              type="button"
+      {/* Mobile top bar and drawer. The drawer is a Radix dialog, so it traps and restores focus,
+          closes on Escape or a tap on the backdrop, and has no focusable backdrop button. */}
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <div className="sticky top-0 z-30 flex items-center justify-between bg-sidebar px-4 py-3 lg:hidden">
+          <Dialog.Trigger
+            aria-label="Open menu"
+            className="rounded-lg p-1 text-sidebar-ink hover:bg-sidebar-active focus-visible:outline-sidebar-ink"
+          >
+            <Menu className="size-6" aria-hidden />
+          </Dialog.Trigger>
+          <Logo on="sidebar" alt="NTUSU" className="h-8 w-auto" />
+          <span className="size-8" aria-hidden />
+        </div>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim lg:hidden" />
+          <Dialog.Content
+            aria-describedby={undefined}
+            className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] lg:hidden"
+          >
+            <Dialog.Title className="sr-only">Menu</Dialog.Title>
+            {/* First in the tab order, so it is where focus lands when the drawer opens. */}
+            <Dialog.Close
               aria-label="Close menu"
-              onClick={close}
               className="absolute top-4 right-3 rounded-lg p-1 text-sidebar-ink hover:bg-sidebar-active focus-visible:outline-sidebar-ink"
             >
               <X className="size-5" aria-hidden />
-            </button>
-          </aside>
-        </div>
-      )}
+            </Dialog.Close>
+            {sidebar}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       <main key={location.pathname} className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8">
         <Outlet />

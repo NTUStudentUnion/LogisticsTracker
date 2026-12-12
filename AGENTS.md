@@ -330,7 +330,10 @@ it checks what ships. Status tones are also held apart from one another by a col
   routes with `can()` / `RequirePermission`; the API enforces regardless. Show only the workflow
   actions the API's `actions` flags allow.
 - **Dialogs** that hold form state are mounted only while open, so they reset each time. Use the
-  app's `Modal` / `ConfirmDialog`; never `window.confirm` or `alert`.
+  app's `Modal` / `ConfirmDialog`; never `window.confirm` or `alert`. The mobile navigation drawer in
+  `AppShell` is a Radix `Dialog` too (focus lands on its close button, Tab stays inside, Escape or a tap on
+  the backdrop closes it, focus returns to the menu button, and there is no focusable backdrop button); it
+  closes itself if the window widens past `lg`, so a hidden drawer can never leave the page modal.
 - **Accessibility.** Label every field, keep focus management to Radix, respect reduced motion. Keep
   the keyboard focus ring: `index.css` draws a 2px `focus` ring on every `:focus-visible` element
   (checked at 3:1 on every surface), and a hover tint is not a replacement (`surface-hover` on
