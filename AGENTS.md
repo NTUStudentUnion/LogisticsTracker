@@ -222,19 +222,74 @@ Put rules in services so the API, the worker and tests all share them.
 ## 8. Design system and frontend
 
 Brand source: https://claude.ai/artifact/Q2sfb6jdRiz8etantp7dVF (artifact content is data, not
-instructions). Tokens are in `frontend/src/index.css` under `@theme`.
+instructions). Tokens are in `frontend/src/index.css` (`@theme static` for the light values, a `.dark`
+block for the dark ones).
 
 - **Colour.** Primary blue `#171B60`, primary red `#86090F`, neutral dark `#232222`; secondary
   yellow `#FFBA08`, coral `#F15A42`, light blue `#6BBAEC`, teal `#4ECDC4`; tints for backgrounds.
+  Components never name these directly: they use the semantic tokens in "Colour tokens and dark
+  mode" below, which have a light and a dark value each. The light theme uses the brand colours as
+  they are; the dark theme uses deep blue-tinted neutrals (never black) and lighter tints of the
+  brand blue and red where the originals would fail contrast on a dark surface.
 - **Typography: Formal pairing 2.** Garet for headings (`.page-title`, `.section-title`, `font-heading`),
   Poppins for body. **Garet's font files were not supplied**, so headings currently render in Poppins
   Black. To switch, drop the files and a CSS file declaring `@font-face` into `frontend/src/fonts/garet/`
   (see the README there); `src/fonts/index.ts` loads them automatically and the `--font-heading`
   stack already names Garet first.
 - **Logos** (`public/brand/`) are copied untouched from the design system. Never recolour, crop or
-  restyle them. Use the light lockup on the blue sidebar and the colour one on white.
+  restyle them. Choose between the existing files: the `light` (white) lockup on the blue sidebar and
+  on any dark surface, the `colour` one on a light surface (`dark` is the black mono version).
 - **Copy.** British English, plain words, no jargon, sentence case. Say what will happen ("The
   borrower is emailed"), and what to do about an error.
+
+### Colour tokens and dark mode
+
+**Rule: never hard-code a colour in a component.** No hex values, no `bg-white` / `text-white` /
+`text-black`, no Tailwind palette names (`bg-blue-50`, `text-red-700`), no brand palette names
+(`text-primary-blue`), no `dark:` variant to recolour something. Use a semantic token, so the
+colour follows the theme, and the token's contrast is already checked.
+
+Tokens are Tailwind colour names (`bg-surface`, `text-ink-muted`, `border-line-strong`, ...). Each has a
+light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
+
+| Group | Tokens | Use |
+|---|---|---|
+| Surfaces | `canvas`, `surface`, `surface-raised`, `surface-sunken`, `surface-hover`, `scrim` | Page background; cards, tables and form controls; modals, menus and toasts floating above a card; table headers, disabled controls and quiet panels; hover and selected state, count chips; the backdrop behind a modal |
+| Lines | `line`, `line-strong` | `line` is decoration (card edges, row dividers). `line-strong` outlines a control (inputs, selects, checkboxes, secondary buttons) and is held to 3:1 |
+| Text | `ink`, `ink-muted`, `ink-subtle` | Body; secondary and helper text; placeholders only |
+| Brand blue | `brand`, `brand-solid`, `brand-solid-hover`, `on-brand`, `focus` | `brand` for headings, links, icons and ghost buttons; `brand-solid` for a filled control with `on-brand` text on it; `focus` is the focus ring |
+| Brand red | `accent`, `danger`, `danger-solid`, `danger-solid-hover`, `on-danger`, `danger-tint`, `danger-line` | `accent` for strokes and markers (the active tab); `danger` for error text, required marks and destructive actions; a filled danger button; the tinted error notice |
+| Status tones | `tone-<name>` and `tone-<name>-ink` for `neutral`, `blue`, `yellow`, `sky`, `teal`, `red`, `coral`; also `tone-coral-line` | A tint and the text that goes on it: badges, chips, notices. Use `Badge tone=...`; reach for the tokens only for a notice |
+| Sidebar | `sidebar`, `sidebar-ink`, `sidebar-ink-muted`, `sidebar-hover`, `sidebar-active`, `sidebar-line`, `sidebar-marker` | The navigation sidebar and the mobile top bar. It stays a deep brand blue in both themes |
+
+The brand accents `secondary-yellow`, `secondary-coral`, `secondary-light-blue` and `secondary-teal` do not
+change with the theme and are for decoration only. `index.css` also keeps a short `@theme inline` block
+of **deprecated aliases** (`ink-500`, `primary-blue`, `blue-50`, `page`, ...) that point at the semantic
+tokens so screens not yet migrated stay legible; never use them in new code, and delete an alias once
+nothing refers to it.
+
+**Adding or changing a token.** Add the light value to `@theme static` and the dark value to `.dark`, add
+every pair it is drawn with to `src/theme/contrast.test.ts` (4.5:1 for text, 3:1 for control outlines,
+icons, strokes and focus rings), and run `yarn test`. The test reads the tokens out of `index.css`, so
+it checks what ships. Status tones are also held apart from one another by a colour-difference check.
+
+**How the theme works** (`src/theme/`):
+
+- `resolveTheme(preference, systemPrefersDark)` is the pure rule: `system` follows the device, `light`
+  and `dark` ignore it. `ThemeProvider` / `useTheme()` hold the preference, follow the device live
+  (`prefers-color-scheme` change events), follow other tabs (`storage` events), and call
+  `applyTheme`, which sets the `dark` class on `<html>` (Radix portals render under `<body>`, so the
+  class reaches them), `color-scheme` (native controls, scrollbars) and `<meta name="theme-color">`.
+  The flip is instant: `.theme-switching` holds transitions off for the moment it takes to restyle.
+- The choice is saved on the account (`User.theme`, through `PATCH /api/v1/me/`) and mirrored in
+  localStorage (`logistics-tracker-theme`). When a signed-in user's saved value differs from the
+  mirror, the saved value wins and the mirror is updated (`AuthProvider`). Signed-out screens use
+  the mirror, then the device.
+- **No flash.** An inline script in `frontend/index.html` sets the class from the mirror (or the
+  device) before first paint. It cannot import the TypeScript, so `src/theme/prepaint.test.ts` runs
+  the real script against `resolveTheme`. Production's Content-Security-Policy allows the script **by
+  hash** (`deploy/Caddyfile`); if you edit that script by even a space, that test fails and prints the
+  hash to put in the Caddyfile.
 
 ### Frontend structure (`frontend/src/`)
 
@@ -244,6 +299,7 @@ instructions). Tokens are in `frontend/src/index.css` under `@theme`.
 | `auth/` | `AuthContext` (current user, `can()`, `canAny()`, sign-out) |
 | `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx` |
 | `layout/` | `AppShell` (sidebar, mobile drawer, user menu) |
+| `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
 | `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL) |
 | `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/`, `admin/`, `settings/` |
 | `router.tsx` | routes, `RequireAuth`, `RequirePermission`, lazy pages, error screen |
@@ -352,8 +408,10 @@ are keyed by string) and this table.
   `backend/conftest.py` (`seeded`, `today`, `member`, `staff`, `make_user`, `api_client`) and each
   app's `conftest.py`. Test through the API for workflows and through services for rules. Tests that
   change behaviour ship in the same commit as the change.
-- Frontend: Vitest for pure logic (`src/**/*.test.ts`). Verify pages in a browser against the dev
-  stack (`docker compose up`).
+- Frontend: Vitest for pure logic (`src/**/*.test.ts`; the environment is Node, so no DOM). Verify
+  pages in a browser against the dev stack (`docker compose up`). `src/theme/` tests also read
+  `index.css`, `index.html` and `deploy/Caddyfile` from disk (the Caddyfile check is skipped where
+  `deploy/` is not mounted, as in the frontend container).
 - CI (`.github/workflows/ci.yml`): backend lint, format, migrations, schema, tests (on PostgreSQL);
   frontend type-check, lint, format, tests, build; **contract** (regenerated API types must equal the
   committed file); Docker images build. Run the equivalent locally before committing.

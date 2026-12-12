@@ -1,9 +1,10 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ApiError, UNAUTHORISED_EVENT, api, call } from "@/api/client";
 import type { Me } from "@/api/types";
 import { Spinner } from "@/components/ui";
+import { THEME_MUTATION_KEY, useTheme } from "@/theme";
 
 interface AuthValue {
   user: Me | null;
@@ -53,6 +54,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const user = me.data ?? null;
   const permissions = useMemo(() => new Set(user?.permissions ?? []), [user]);
+
+  // The theme saved on the account wins over whatever this browser had mirrored in localStorage, so a
+  // choice made on another device shows up here. Not while a change of theme is still being saved:
+  // the account would still hold the old value and the page would flick back.
+  const { setPreference } = useTheme();
+  const savingTheme = useIsMutating({ mutationKey: THEME_MUTATION_KEY }) > 0;
+  const savedTheme = user?.theme;
+  useEffect(() => {
+    if (savedTheme && !savingTheme) setPreference(savedTheme);
+  }, [savedTheme, savingTheme, setPreference]);
 
   const signOut = useCallback(async () => {
     try {

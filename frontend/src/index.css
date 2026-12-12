@@ -7,37 +7,93 @@
 @import "@fontsource/poppins/latin-900.css";
 
 /*
- * NTUSU brand tokens (https://claude.ai/artifact/Q2sfb6jdRiz8etantp7dVF).
- * Primary blue and red carry the identity; the secondary colours are accents and status colours.
+ * Dark mode is driven by a `dark` class on <html> (set before first paint by the script in index.html,
+ * then kept in step by src/theme/). Radix portals render under <body>, so the class on <html> reaches
+ * them too. `dark:` is available for the rare structural case (swapping a logo), but colours belong in
+ * the semantic tokens below, never in a `dark:` variant on a component.
+ */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * NTUSU colour tokens (brand: https://claude.ai/artifact/Q2sfb6jdRiz8etantp7dVF).
+ *
+ * RULE: a component never hard-codes a colour. It uses a semantic token (bg-surface, text-ink-muted,
+ * border-line-strong ...). Each token has a light value here and a dark value in the `.dark` block
+ * below, and both are checked against WCAG AA by src/theme/contrast.test.ts. The vocabulary is
+ * documented in AGENTS.md section 8. Brand primary blue is #171b60 and primary red is #86090f; the
+ * light theme uses them as they are, the dark theme uses lighter tints of them wherever the originals
+ * would fail contrast on a dark surface.
+ *
+ * `static` makes Tailwind emit every variable, because the `.dark` block overrides them by name.
  * Formal pairing 2: Garet headings, Poppins body. Garet is optional (see src/fonts/garet/README.md).
  */
-@theme {
-  --color-primary-blue: #171b60;
-  --color-primary-red: #86090f;
+@theme static {
+  /* Brand accents that do not change with the theme (decorative strokes and chips only). */
   --color-secondary-yellow: #ffba08;
   --color-secondary-coral: #f15a42;
   --color-secondary-light-blue: #6bbaec;
   --color-secondary-teal: #4ecdc4;
-  --color-neutral-dark: #232222;
   --color-neutral-light: #ffffff;
 
-  /* Tints for surfaces and status chips, derived from the brand colours. */
-  --color-blue-50: #f3f4fa;
-  --color-blue-100: #e4e6f4;
-  --color-blue-200: #c5c9e6;
-  --color-blue-700: #232a8a;
-  --color-red-50: #fbeeee;
-  --color-red-100: #f4d5d6;
-  --color-yellow-100: #fff1c7;
-  --color-yellow-800: #7a5800;
-  --color-teal-100: #d5f4f1;
-  --color-teal-800: #14625c;
-  --color-sky-100: #dff0fb;
-  --color-sky-800: #1c5d86;
-  --color-ink-500: #5d5b5b;
-  --color-ink-300: #a8a6a6;
+  /* Surfaces, darkest to lightest in the dark theme. */
+  --color-canvas: #f7f7fb; /* the page behind everything */
+  --color-surface: #ffffff; /* cards, tables, form controls */
+  --color-surface-raised: #ffffff; /* modals, menus and other things floating above a card */
+  --color-surface-sunken: #f3f4fa; /* table headers, disabled controls, quiet panels */
+  --color-surface-hover: #e4e6f4; /* hover and selected rows, ghost-button hover, count chips */
+  --color-scrim: rgb(35 34 34 / 0.5); /* behind a modal or the mobile menu */
+
+  /* Lines. `line` is decoration (card edges, row dividers); `line-strong` outlines a control and
+     must reach 3:1 against the surface it sits on. */
   --color-line: #e2e3ec;
-  --color-page: #f7f7fb;
+  --color-line-strong: #868aa6;
+
+  /* Text. `ink-subtle` is for placeholders: still readable, never for anything that matters. */
+  --color-ink: #232222;
+  --color-ink-muted: #5d5b5b;
+  --color-ink-subtle: #6a6868;
+
+  /* Brand blue as text, icon, link, heading or focus colour, and as a filled control. */
+  --color-brand: #171b60;
+  --color-brand-solid: #171b60;
+  --color-brand-solid-hover: #232a8a;
+  --color-on-brand: #ffffff;
+  --color-focus: #171b60;
+
+  /* Brand red: `accent` for strokes and markers, `danger` for errors and destructive actions. */
+  --color-accent: #86090f;
+  --color-danger: #86090f;
+  --color-danger-solid: #86090f;
+  --color-danger-solid-hover: #6c070c;
+  --color-on-danger: #ffffff;
+  --color-danger-tint: #fbeeee;
+  --color-danger-line: #f4d5d6;
+
+  /* Status tones: a tint and the text that sits on it (badges, chips, notices). */
+  --color-tone-neutral: #ececf1;
+  --color-tone-neutral-ink: #5d5b5b;
+  --color-tone-blue: #e4e6f4;
+  --color-tone-blue-ink: #171b60;
+  --color-tone-yellow: #fff1c7;
+  --color-tone-yellow-ink: #7a5800;
+  --color-tone-sky: #dff0fb;
+  --color-tone-sky-ink: #1c5d86;
+  --color-tone-teal: #d5f4f1;
+  --color-tone-teal-ink: #14625c;
+  --color-tone-red: #f4d5d6;
+  --color-tone-red-ink: #86090f;
+  --color-tone-coral: #fde3de;
+  --color-tone-coral-ink: #a3301d;
+  --color-tone-coral-line: #f15a42;
+
+  /* The navigation sidebar and mobile top bar, always a deep brand blue. */
+  --color-sidebar: #171b60;
+  --color-sidebar-ink: #ffffff;
+  --color-sidebar-ink-muted: #c4c7e0;
+  --color-sidebar-hover: #232668;
+  --color-sidebar-active: #2e326f;
+  --color-sidebar-line: #2e326f;
+  --color-sidebar-marker: #ffba08;
 
   --font-heading: Garet, Poppins, sans-serif;
   --font-sans: Poppins, ui-sans-serif, system-ui, sans-serif;
@@ -46,13 +102,101 @@
   --shadow-card: 0 1px 2px rgb(23 27 96 / 0.06), 0 1px 3px rgb(23 27 96 / 0.08);
 }
 
+/*
+ * Deprecated names, kept so screens that have not moved to the semantic tokens yet stay legible in
+ * both themes. Do not use them in new code; delete each one when nothing refers to it.
+ */
+@theme inline {
+  --color-page: var(--color-canvas);
+  --color-neutral-dark: var(--color-ink);
+  --color-ink-500: var(--color-ink-muted);
+  --color-ink-300: var(--color-ink-subtle);
+  --color-primary-blue: var(--color-brand);
+  --color-primary-red: var(--color-accent);
+  --color-blue-50: var(--color-surface-sunken);
+  --color-blue-100: var(--color-surface-hover);
+  --color-blue-200: var(--color-line);
+  --color-blue-700: var(--color-brand-solid-hover);
+  --color-red-50: var(--color-danger-tint);
+  --color-red-100: var(--color-danger-line);
+  --color-yellow-100: var(--color-tone-yellow);
+  --color-yellow-800: var(--color-tone-yellow-ink);
+  --color-teal-100: var(--color-tone-teal);
+  --color-teal-800: var(--color-tone-teal-ink);
+  --color-sky-100: var(--color-tone-sky);
+  --color-sky-800: var(--color-tone-sky-ink);
+}
+
 @layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  /* Dark theme: deep blue-tinted neutrals rather than black, and lighter tints of the brand colours. */
+  .dark {
+    color-scheme: dark;
+
+    --color-canvas: #0a0c24;
+    --color-surface: #13163e;
+    --color-surface-raised: #1a1e4d;
+    --color-surface-sunken: #0e1130;
+    --color-surface-hover: #242964;
+    --color-scrim: rgb(0 0 0 / 0.6);
+
+    --color-line: #2a2f66;
+    --color-line-strong: #6b72b8;
+
+    --color-ink: #eceef9;
+    --color-ink-muted: #b0b4d8;
+    --color-ink-subtle: #9296c4;
+
+    --color-brand: #b3bbff;
+    --color-brand-solid: #5560e4;
+    --color-brand-solid-hover: #5d66ea;
+    --color-on-brand: #ffffff;
+    --color-focus: #b3bbff;
+
+    --color-accent: #ff8c92;
+    --color-danger: #ff8c92;
+    --color-danger-solid: #d63642;
+    --color-danger-solid-hover: #d93844;
+    --color-on-danger: #ffffff;
+    --color-danger-tint: #3b1121;
+    --color-danger-line: #7a2336;
+
+    --color-tone-neutral: #2a2d52;
+    --color-tone-neutral-ink: #c4c7e6;
+    --color-tone-blue: #2b3380;
+    --color-tone-blue-ink: #c5cbff;
+    --color-tone-yellow: #4d3b05;
+    --color-tone-yellow-ink: #ffd866;
+    --color-tone-sky: #0f3f5c;
+    --color-tone-sky-ink: #92d3f7;
+    --color-tone-teal: #0c4a47;
+    --color-tone-teal-ink: #84e3da;
+    --color-tone-red: #5a1426;
+    --color-tone-red-ink: #ffb1bd;
+    --color-tone-coral: #5e2610;
+    --color-tone-coral-ink: #ffb594;
+    --color-tone-coral-line: #ff8a6b;
+
+    --color-sidebar: #121650;
+    --color-sidebar-ink: #ffffff;
+    --color-sidebar-ink-muted: #c4c8ee;
+    --color-sidebar-hover: #1b1f66;
+    --color-sidebar-active: #262b78;
+    --color-sidebar-line: #262b78;
+    --color-sidebar-marker: #ffba08;
+
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 1px 3px rgb(0 0 0 / 0.5);
+  }
+
   html {
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.5;
-    color: var(--color-neutral-dark);
-    background: var(--color-page);
+    color: var(--color-ink);
+    background: var(--color-canvas);
     -webkit-font-smoothing: antialiased;
   }
   body {
@@ -64,7 +208,7 @@
     font-family: var(--font-heading);
   }
   :focus-visible {
-    outline: 2px solid var(--color-primary-blue);
+    outline: 2px solid var(--color-focus);
     outline-offset: 2px;
   }
   button:not(:disabled),
@@ -83,7 +227,7 @@
     line-height: 1.1;
     letter-spacing: 0.01em;
     text-transform: uppercase;
-    color: var(--color-primary-blue);
+    color: var(--color-brand);
   }
   /* Brand "Heading": Garet Bold. */
   .section-title {
@@ -91,8 +235,17 @@
     font-weight: 700;
     font-size: 1.25rem;
     line-height: 1.2;
-    color: var(--color-primary-blue);
+    color: var(--color-brand);
   }
+}
+
+/* Applied by src/theme/applyTheme.ts for the instant the theme flips, so that colours that have a
+   hover transition do not fade between themes: the change is immediate, never animated. */
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

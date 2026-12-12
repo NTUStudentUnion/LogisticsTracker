@@ -37,7 +37,7 @@
 		header @shell Cache-Control "no-cache"
 
 		header {
-			Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-zxvlTdjhGGyuSjuFt5QeedGcNYYtGY9hQM/jqkGtVmA='; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 			X-Content-Type-Options nosniff
 			Referrer-Policy same-origin
 			X-Frame-Options DENY
