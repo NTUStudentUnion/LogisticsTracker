@@ -2,8 +2,10 @@ import io
 from pathlib import Path
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image
 
+from apps.accounts.models import Role
 from apps.catalog.models import Committee, Location
 from apps.inventory.models import Item
 
@@ -31,6 +33,18 @@ def make_image():
 
 
 @pytest.fixture
+def make_user_without_inventory(make_user):
+    """Signed in and active, but holding no inventory permission at all."""
+    Role.objects.create(name="Loans only", permissions=["loans.view"])
+    return make_user("nobody@example.com", role="Loans only")
+
+
+@pytest.fixture
+def viewer(make_user):
+    return make_user("viewer@example.com", role="Viewer")
+
+
+@pytest.fixture
 def stored_files(settings):
     """Every file currently in the media storage, as paths relative to its root."""
 
@@ -41,6 +55,21 @@ def stored_files(settings):
         return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
 
     return _files
+
+
+@pytest.fixture
+def post_image(api_client, make_image):
+    """POST a photo to an item as `user`; the file is a valid JPEG unless `data` is given."""
+
+    def _post(user, item, data=None, name="photo.jpg", content_type="image/jpeg", **fields):
+        upload = SimpleUploadedFile(
+            name, data if data is not None else make_image(), content_type=content_type
+        )
+        return api_client(user).post(
+            f"/api/v1/items/{item.id}/images/", {"file": upload, **fields}, format="multipart"
+        )
+
+    return _post
 
 
 @pytest.fixture

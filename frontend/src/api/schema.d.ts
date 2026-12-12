@@ -267,6 +267,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{item_id}/images/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an item's photos
+         * @description In display order; the first is the cover. A plain array (at most 8 photos).
+         */
+        get: operations["items_images_list"];
+        put?: never;
+        /**
+         * Upload a photo
+         * @description Multipart upload of one JPEG, PNG or WebP photo (field `file`, up to 10 MB) with an optional `caption`. It is re-encoded as WebP with all metadata removed, and added after the existing photos. An item holds at most 8 photos (409 `image_limit`).
+         */
+        post: operations["items_images_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{item_id}/images/{image_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a photo
+         * @description Removes the photo and its stored files; the later photos move up.
+         */
+        delete: operations["items_images_destroy"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a photo's caption
+         * @description Only the caption can be changed here. Use reorder to change the order.
+         */
+        patch: operations["items_images_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/items/{item_id}/images/{image_id}/file/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a photo's image file
+         * @description The only way to read photo bytes: it checks `inventory.view` on every request and streams the WebP from storage. Cacheable per browser, with ETag and Last-Modified (304 supported).
+         */
+        get: operations["items_images_file_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{item_id}/images/reorder/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reorder an item's photos
+         * @description Send every photo id of the item once, in the new order. The first becomes the cover. 409 `images_changed` if the set no longer matches.
+         */
+        post: operations["items_images_reorder_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/": {
         parameters: {
             query?: never;
@@ -997,10 +1085,66 @@ export interface components {
             remarks?: string;
             /** @description Retired items are hidden from new loans but keep their history. */
             is_active?: boolean;
+            /** @description The thumbnail URL of the first photo, or null when the item has none. */
+            readonly cover: string | null;
+            readonly image_count: number;
             /** Format: date-time */
             readonly created_at: string;
             /** Format: date-time */
             readonly updated_at: string;
+        };
+        /** @description One item with its photos in order (the first is the cover). */
+        ItemDetail: {
+            readonly id: number;
+            name: string;
+            owner: number;
+            readonly owner_name: string;
+            location: number;
+            readonly location_name: string;
+            owned_qty?: number;
+            damaged_qty?: number;
+            readonly on_loan: number;
+            readonly reserved: number;
+            readonly in_room: number;
+            readonly available: number;
+            remarks?: string;
+            /** @description Retired items are hidden from new loans but keep their history. */
+            is_active?: boolean;
+            /** @description The thumbnail URL of the first photo, or null when the item has none. */
+            readonly cover: string | null;
+            readonly image_count: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly images: components["schemas"]["ItemImage"][];
+        };
+        ItemImage: {
+            readonly id: number;
+            readonly caption: string;
+            readonly position: number;
+            /** @description Of the full-size image, in pixels. */
+            readonly width: number;
+            /** @description Of the full-size image, in pixels. */
+            readonly height: number;
+            readonly urls: components["schemas"]["ItemImageUrls"];
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        ItemImageUploadRequest: {
+            /**
+             * Format: binary
+             * @description A JPEG, PNG or WebP photo, up to 10 MB.
+             */
+            file: string;
+            /** @default  */
+            caption?: string;
+        };
+        ItemImageUrls: {
+            /** @description At most 400 px on the longest edge. */
+            thumb: string;
+            /** @description At most 2048 px on the longest edge. */
+            full: string;
         };
         ItemRequest: {
             name: string;
@@ -1303,6 +1447,9 @@ export interface components {
             sort_order?: number;
             is_active?: boolean;
         };
+        PatchedItemImageCaptionRequest: {
+            caption?: string;
+        };
         PatchedItemRequest: {
             name?: string;
             owner?: number;
@@ -1442,6 +1589,10 @@ export interface components {
         ReasonRequest: {
             /** @default  */
             note?: string;
+        };
+        ReorderImagesRequest: {
+            /** @description Every photo id of the item, once each, in the order they should appear. The first becomes the cover. */
+            ids: number[];
         };
         ReturnEntryRequest: {
             line: number;
@@ -2249,6 +2400,149 @@ export interface operations {
             };
         };
     };
+    items_images_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemImage"][];
+                };
+            };
+        };
+    };
+    items_images_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ItemImageUploadRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemImage"];
+                };
+            };
+        };
+    };
+    items_images_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                image_id: number;
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    items_images_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                image_id: number;
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedItemImageCaptionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemImage"];
+                };
+            };
+        };
+    };
+    items_images_file_retrieve: {
+        parameters: {
+            query?: {
+                /** @description `thumb` (at most 400 px, for lists) or `full` (at most 2048 px). */
+                size?: "full" | "thumb";
+            };
+            header?: never;
+            path: {
+                image_id: number;
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
+                };
+            };
+        };
+    };
+    items_images_reorder_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                item_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderImagesRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemImage"][];
+                };
+            };
+        };
+    };
     items_retrieve: {
         parameters: {
             query?: never;
@@ -2266,7 +2560,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Item"];
+                    "application/json": components["schemas"]["ItemDetail"];
                 };
             };
         };

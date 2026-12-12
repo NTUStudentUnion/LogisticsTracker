@@ -8,7 +8,7 @@ from apps.audit.api import AuditViewSet
 from apps.catalog.api import CommitteeViewSet, ConditionViewSet, LocationViewSet
 from apps.core.api import PublicSettingsView, SiteSettingsView
 from apps.dashboard.api import DashboardView
-from apps.inventory.api import ItemViewSet
+from apps.inventory.api import ItemImageViewSet, ItemViewSet
 from apps.loans.api import LoanViewSet
 from apps.notifications.api import EmailMessageViewSet, NotificationPreferencesView
 from apps.storage.api import StorageEntryViewSet, StoredItemsView
@@ -23,6 +23,7 @@ router.register("committees", CommitteeViewSet, basename="committee")
 router.register("locations", LocationViewSet, basename="location")
 router.register("conditions", ConditionViewSet, basename="condition")
 router.register("items", ItemViewSet, basename="item")
+router.register(r"items/(?P<item_id>[0-9]+)/images", ItemImageViewSet, basename="item-image")
 router.register("loans", LoanViewSet, basename="loan")
 router.register("storage/entries", StorageEntryViewSet, basename="storage-entry")
 router.register("emails", EmailMessageViewSet, basename="email")
