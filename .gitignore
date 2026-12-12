@@ -41,3 +41,6 @@ pgdata/
 
 # Claude Code local state
 .claude/settings.local.json
+
+# Database dumps written by deploy/backup.sh
+backups/
