@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: tracker
+          POSTGRES_PASSWORD: tracker
+          POSTGRES_DB: tracker
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tracker -d tracker"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DEBUG: "true"
+      DATABASE_URL: postgres://tracker:tracker@localhost:5432/tracker
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check .
+      - name: Formatting
+        run: uv run ruff format --check .
+      - name: Migrations are up to date
+        run: uv run python manage.py makemigrations --check --dry-run
+      - name: OpenAPI schema is valid
+        run: uv run python manage.py spectacular --file schema.yml --validate --fail-on-warn
+      - name: Tests
+        run: uv run pytest -q
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+      - run: yarn install --frozen-lockfile
+      - name: Type-check
+        run: yarn typecheck
+      - name: Lint
+        run: yarn lint
+      - name: Formatting
+        run: yarn format:check
+      - name: Tests
+        run: yarn test
+      - name: Build
+        run: yarn build
+
+  # The SPA's API types are generated from the backend's OpenAPI schema. This fails when the backend
+  # changed an endpoint or serializer but frontend/src/api/schema.d.ts was not regenerated.
+  #
+  # It needs PostgreSQL, not SQLite: Django derives integer bounds in the schema from the database
+  # backend, so a different database yields a different (false-positive) diff.
+  contract:
+    name: API types match the backend
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: tracker
+          POSTGRES_PASSWORD: tracker
+          POSTGRES_DB: tracker
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tracker -d tracker"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DEBUG: "true"
+      DATABASE_URL: postgres://tracker:tracker@localhost:5432/tracker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+      - name: Generate the schema
+        working-directory: backend
+        run: |
+          uv sync --frozen
+          uv run python manage.py spectacular --file schema.yml
+      - name: Regenerate the frontend types
+        working-directory: frontend
+        run: |
+          yarn install --frozen-lockfile
+          yarn gen:api:file
+      - name: Fail if they differ from what is committed
+        run: git diff --exit-code -- frontend/src/api/schema.d.ts
+
+  docker:
+    name: Docker images build
+    runs-on: ubuntu-latest
+    env:
+      # Placeholders so Compose can read the production file; nothing is started.
+      SECRET_KEY: ci-build-only
+      POSTGRES_PASSWORD: ci-build-only
+      PUBLIC_BASE_URL: https://ci.example.test
+      ALLOWED_HOSTS: ci.example.test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Compose files are valid
+        run: |
+          docker compose config -q
+          docker compose -f compose.prod.yaml config -q
+      - name: Build the production images
+        run: docker compose -f compose.prod.yaml build

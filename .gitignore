@@ -16,6 +16,7 @@ htmlcov/
 *.egg-info/
 backend/staticfiles/
 backend/media/
+backend/schema.yml
 
 # Node
 node_modules/

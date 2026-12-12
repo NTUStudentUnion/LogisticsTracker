@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "gen:api": "openapi-typescript http://localhost:8000/api/schema/ -o src/api/schema.d.ts --default-non-nullable false"
+    "gen:api": "openapi-typescript http://localhost:8000/api/schema/ -o src/api/schema.d.ts --default-non-nullable false",
+    "gen:api:file": "openapi-typescript ../backend/schema.yml -o src/api/schema.d.ts --default-non-nullable false"
   },
   "dependencies": {
     "@fontsource/poppins": "^5.3.1",
