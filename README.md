@@ -11,6 +11,8 @@ The internal store-room logistics tracker for the NTU Students' Union Operations
   reminders before the expected removal date.
 - **People**: Microsoft sign-in (invite-only), configurable roles, committee scoping, an audit log,
   and email notifications that every user can switch on and off.
+- **AI assistants**: a person can let an assistant such as Claude Code look things up and carry out
+  the loan and storage steps as them, with a personal access key (see below).
 
 React single-page app + Django REST API + PostgreSQL, all run from Docker.
 
@@ -33,10 +35,30 @@ conditions. Source is bind-mounted, so edits to the backend and frontend reload 
 
 To start again from an empty database (and no photos): `docker compose down -v`.
 
+## Use it from an AI assistant
+
+Any signed-in person can make an **access key** under *My profile*, in the *AI assistant access* card,
+and give it to an assistant that speaks the Model Context Protocol (MCP): Claude Code, VS Code, Cursor,
+the MCP Inspector or the official SDKs. The assistant then acts **as that person**, with their role and
+committees and nothing more. A key is *Read only* by default; *Read and act* lets it also request and
+cancel loans and storage and, for OSC staff, approve, reject, hand over and record returns.
+
+```sh
+claude mcp add --transport http logistics-tracker http://localhost:5173/api/mcp \
+  --header "Authorization: Bearer lt_pat_YOUR_KEY"
+```
+
+The endpoint is `POST /api/mcp`. It takes the key in a header and does **not** support signing in with
+OAuth, so a hosted connector screen that only offers "sign in" cannot use it. Read
+[`docs/mcp.md`](docs/mcp.md) for how to connect each client, example requests, what an assistant can and
+cannot do, safety advice, limits and troubleshooting. Administrators: switching it off, the rate limit and
+cutting off a leaked key are in [`deploy/README.md`](deploy/README.md), section 7.
+
 ## Deploy it
 
 `compose.prod.yaml` runs the production stack (Caddy, API, worker, PostgreSQL). See
-[`deploy/README.md`](deploy/README.md) for TLS, the Microsoft Entra setup, backups and upgrades.
+[`deploy/README.md`](deploy/README.md) for TLS, the Microsoft Entra setup, backups, upgrades and AI
+assistant access.
 
 ## Working on it
 
@@ -44,8 +66,8 @@ To start again from an empty database (and no photos): `docker compose down -v`.
 conventions, the commit rules and the gotchas. Read it before changing anything.
 
 ```
-backend/    Django project (REST API, background worker)
+backend/    Django project (REST API, MCP endpoint, background worker)
 frontend/   React SPA
 deploy/     Caddyfile, backup and restore scripts, deployment guide
-docs/       the original spreadsheet, kept for reference
+docs/       the AI assistant guide (mcp.md) and, in reference/, the original spreadsheet
 ```

@@ -249,6 +249,92 @@ queued email. If reminders stop, check that it is running.
 Settings that administrators can change without redeploying (usual loan length, reminder timing,
 digest day, low-stock level) live under *Settings* in the app.
 
+## 7. AI assistant access (MCP)
+
+People can let an AI assistant (Claude Code, an editor such as VS Code or Cursor, or any program that
+speaks the Model Context Protocol) look things up and carry out the loan and storage steps **as
+themselves**. Each person makes an *access key* on their own **My profile** page and gives it to the
+assistant, which sends it in an `Authorization: Bearer` header to `${PUBLIC_BASE_URL}/api/mcp`. The user
+guide is [`docs/mcp.md`](../docs/mcp.md); the design is in `AGENTS.md` (section 7, "The MCP endpoint").
+
+**There is nothing to install or register.** It is part of the `api` service, so there is no extra
+container, no Entra app registration and no Caddy route:
+
+- Caddy already proxies `/api/*` to the API, passes the `Authorization` header through, and does not
+  redirect `/api/mcp` or `/api/mcp/` (a redirect would turn the POST into a GET and drop the key). Caddy's
+  1 MB request-body limit applies to it as to any route except the photo upload; the API also enforces 1 MiB.
+- Nothing about it is OAuth. A client is given a key to send as a header, so a hosted connector screen
+  that only offers "sign in" cannot use it. After a `401`, such clients probe `/authorize`, `/token`,
+  `/register` and `/.well-known/oauth-*`; `deploy/Caddyfile` answers those with a plain `404` instead of the
+  app's `index.html`. Leave that block in place if you edit the Caddyfile.
+- The key is checked by the API. Only a hash of it is stored, so a backup or a database dump holds no
+  usable key.
+
+### Settings
+
+Both are in `.env`, are passed to the `api` service by `compose.prod.yaml`, and are documented in
+`.env.example`:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `MCP_ENABLED` | `true` | `false` makes `/api/mcp` answer `404` to everyone, as if it were not there. Accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`; blank means the default. Anything else stops the API starting, rather than guessing. |
+| `MCP_RATE_LIMIT_PER_MINUTE` | `120` | Requests each key may make a minute (a batch counts one per message). Past it the API answers `429` with `Retry-After`. `0` turns the limit off. |
+
+They are read when the API starts. After editing `.env`, run `docker compose -f compose.prod.yaml up -d`,
+which recreates `api` with the new values. A plain `restart` keeps the old environment.
+
+**The rate limit is a backstop, not a quota.** It is counted in each process's own memory, so:
+
+- the image runs 3 gunicorn workers, and each counts separately, so a key can make about three times the
+  limit;
+- a restart forgets the counts;
+- on Cloud Run (or any host with several instances) every instance has its own counts as well;
+- it is a fixed one-minute window, so a burst of up to twice the limit is possible across a boundary.
+
+That is enough to stop an assistant that is stuck in a loop. To make it exact, the Django `CACHES` setting
+in `backend/config/settings.py` would have to point at a cache shared by all workers (Redis or
+Memcached); nothing else would change, and there is no environment variable for it.
+
+### Cutting off a key
+
+| Situation | What to do | Effect |
+|---|---|---|
+| The person still has the key, or can reach the app | They open **My profile** and choose **Revoke** | Immediate; that one key only. |
+| The person is not around, or you want every key of theirs gone | Revoke them from a shell (below) | Immediate; every working key of that person. |
+| Someone should lose all access for now | **Users**, edit the person, untick **Can sign in** | Immediate; all their keys stop working and they cannot sign in. **Reversible**: ticking it again brings back every key that has not expired or been revoked. |
+| Everything must stop | Set `MCP_ENABLED=false`, then `docker compose -f compose.prod.yaml up -d` | `/api/mcp` answers `404` to everyone. Keys stay valid and work again when you set it back. The web app is unaffected. |
+
+An administrator cannot revoke another person's key from the app: revoking is the owner's act, and
+deactivating the person is the administrator's tool. For a key that has leaked, **revoke first**, because
+a deactivated person's keys work again when they are reactivated:
+
+```sh
+docker compose -f compose.prod.yaml exec -T api python manage.py shell -c "
+from apps.accounts import services
+from apps.accounts.models import AccessToken
+for token in AccessToken.objects.filter(user__email='person@example.com', revoked_at__isnull=True):
+    services.revoke_token(token, token.user)
+    print('revoked', token.pk, token.name)"
+```
+
+Revoking is permanent and writes a `token.revoked` audit entry; because the service only lets an owner
+revoke, the entry names the key's owner as the person who revoked it. Note in your own records that you did it.
+
+### Seeing what a key did
+
+Everything an assistant changes is in the **Audit log** (needs `audit.view`), with a "via MCP" marker and the
+key's name; the search box matches the name. Each person's key list on **My profile** shows when a key was
+last used. The `api` log has one line for every tool call, such as `INFO apps.mcp.server: MCP tool call: tool=whoami
+token=35 write=False error=False` (the number is the key's id), and never an argument, a result or a key.
+Caddy writes no access log, and gunicorn's access log leaves the query string out, so a key put in a URL
+by mistake is not recorded either.
+
+### After restoring a backup
+
+Whether a key is valid is stored in the database, so a restore returns the keys as they were when the
+backup was taken: a key revoked afterwards works again, and so does a person deactivated afterwards (if the
+backup predates it). After a restore, look at **Users** and ask people to check **My profile**.
+
 ## Troubleshooting
 
 | Symptom | Likely cause |
@@ -262,3 +348,8 @@ digest day, low-stock level) live under *Settings* in the app.
 | 403 on saving anything | `CSRF_TRUSTED_ORIGINS` (defaults to `PUBLIC_BASE_URL`) does not match the address in the browser. |
 | Every photo upload fails with `413`, even small ones | A proxy in front of Caddy has a small body limit. Raise it to at least 12 MB for `POST /api/v1/items/<id>/images/`. |
 | Uploading a photo fails with a server error, and `logs api` says `Permission denied` under `/data/media` | The media directory is not owned by uid 10001 (a bind mount or an older volume). `chown -R 10001:10001` it; see *Equipment photos*. |
+| An assistant gets `401` from `/api/mcp` | The key is missing, mistyped, revoked, expired, or its owner is deactivated; the API deliberately does not say which. The person checks **My profile**, or makes a new key. |
+| An assistant gets `404` from `/api/mcp` | The address is wrong (it must end `/api/mcp`), or `MCP_ENABLED` is `false` (section 7). |
+| An assistant gets `403` from `/api/mcp` | The request carried an `Origin` that is neither `PUBLIC_BASE_URL` nor in `CSRF_TRUSTED_ORIGINS`. Desktop assistants send none; a browser-based one on another site is refused on purpose. |
+| An assistant gets `429` from `/api/mcp` | It went over `MCP_RATE_LIMIT_PER_MINUTE` for that key (section 7). It should wait for `Retry-After`; if it is looping, stop it. |
+| Changed `MCP_ENABLED` or `MCP_RATE_LIMIT_PER_MINUTE` and nothing happened | `docker compose restart` keeps the old environment. Run `docker compose -f compose.prod.yaml up -d`. |
