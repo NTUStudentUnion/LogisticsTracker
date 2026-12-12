@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, postForm } from "@/api/client";
 import type { ItemImage } from "@/api/types";
-import { MAX_IMAGES_PER_ITEM, planUploads } from "@/lib/images";
+import { MAX_IMAGES_PER_ITEM, batchAnnouncement, planUploads } from "@/lib/images";
 
 export type UploadStatus = "waiting" | "uploading" | "done" | "error";
 
@@ -110,17 +110,7 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
     setEntries((current) => [...current, ...acceptedEntries, ...rejectedEntries]);
     queue.current.push(...acceptedEntries.map((entry, index) => ({ id: entry.id, file: accepted[index]! })));
 
-    if (rejected.length > 0) {
-      setAnnouncement(
-        accepted.length > 0
-          ? `${accepted.length} of ${files.length} photos will be added. ${rejected.length} could not be.`
-          : files.length === 1
-            ? "The file could not be added."
-            : `None of the ${files.length} files could be added.`,
-      );
-    } else {
-      setAnnouncement(`Adding ${accepted.length === 1 ? "1 photo" : `${accepted.length} photos`}.`);
-    }
+    setAnnouncement(batchAnnouncement(files.length, accepted.length));
     void run();
   };
 

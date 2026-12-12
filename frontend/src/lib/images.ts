@@ -120,3 +120,17 @@ export function canMove(ids: number[], id: number, by: -1 | 1): boolean {
 export function photoAlt(itemName: string, index: number, total: number): string {
   return `${itemName}, photo ${index + 1} of ${total}`;
 }
+
+/** What a screen reader hears when a batch of files has been checked: how many will go and how many will not. */
+export function batchAnnouncement(chosen: number, accepted: number): string {
+  const rejected = chosen - accepted;
+  if (rejected === 0) return `Adding ${accepted === 1 ? "1 photo" : `${accepted} photos`}.`;
+  if (accepted === 0)
+    return chosen === 1 ? "The file could not be added." : `None of the ${chosen} files could be added.`;
+  return `${accepted} of ${chosen} photos will be added. ${rejected} could not be.`;
+}
+
+/** What a screen reader hears after a photo is moved. `place` counts from one. */
+export function moveAnnouncement(by: -1 | 1, place: number, total: number): string {
+  return `Photo moved ${by < 0 ? "earlier" : "later"}. It is now photo ${place} of ${total}${place === 1 ? ", the cover" : ""}.`;
+}

@@ -5,7 +5,7 @@ import { api, call } from "@/api/client";
 import { useApiMutation } from "@/api/hooks";
 import type { ItemDetail, ItemImage } from "@/api/types";
 import { Badge, Button, Card, ConfirmDialog, EmptyState, cn } from "@/components/ui";
-import { MAX_IMAGES_PER_ITEM, canMove, moveId, photoAlt } from "@/lib/images";
+import { MAX_IMAGES_PER_ITEM, canMove, moveAnnouncement, moveId, photoAlt } from "@/lib/images";
 import { CaptionDialog } from "./CaptionDialog";
 import { PhotoLightbox } from "./PhotoLightbox";
 import { PhotoUploader } from "./PhotoUploader";
@@ -73,10 +73,7 @@ export function ItemGallery({ item, manage }: { item: ItemDetail; manage: boolea
     focusAfter.current = { move: { id: image.id, by } };
     reorder.mutate(order, {
       onSuccess: () => {
-        const place = order.indexOf(image.id) + 1;
-        setAnnouncement(
-          `Photo moved ${by < 0 ? "earlier" : "later"}. It is now photo ${place} of ${order.length}${place === 1 ? ", the cover" : ""}.`,
-        );
+        setAnnouncement(moveAnnouncement(by, order.indexOf(image.id) + 1, order.length));
       },
     });
   };

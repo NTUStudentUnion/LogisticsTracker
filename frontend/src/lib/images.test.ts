@@ -3,8 +3,10 @@ import {
   ACCEPT_ATTRIBUTE,
   MAX_IMAGES_PER_ITEM,
   MAX_UPLOAD_BYTES,
+  batchAnnouncement,
   canMove,
   formatFileSize,
+  moveAnnouncement,
   moveId,
   photoAlt,
   photoProblem,
@@ -158,5 +160,29 @@ describe("ACCEPT_ATTRIBUTE", () => {
       expect.arrayContaining(["image/jpeg", "image/png", "image/webp", ".jpg", ".jpeg", ".png", ".webp"]),
     );
     expect(parts.join(",")).not.toMatch(/svg|gif|heic/);
+  });
+});
+
+describe("batchAnnouncement", () => {
+  it("says how many photos are going when nothing was refused", () => {
+    expect(batchAnnouncement(1, 1)).toBe("Adding 1 photo.");
+    expect(batchAnnouncement(3, 3)).toBe("Adding 3 photos.");
+  });
+
+  it("says so when some were refused", () => {
+    expect(batchAnnouncement(5, 2)).toBe("2 of 5 photos will be added. 3 could not be.");
+  });
+
+  it("says so when none can be added, in the singular or plural", () => {
+    expect(batchAnnouncement(1, 0)).toBe("The file could not be added.");
+    expect(batchAnnouncement(4, 0)).toBe("None of the 4 files could be added.");
+  });
+});
+
+describe("moveAnnouncement", () => {
+  it("gives the new place, and says when the photo became the cover", () => {
+    expect(moveAnnouncement(1, 3, 6)).toBe("Photo moved later. It is now photo 3 of 6.");
+    expect(moveAnnouncement(-1, 2, 6)).toBe("Photo moved earlier. It is now photo 2 of 6.");
+    expect(moveAnnouncement(-1, 1, 6)).toBe("Photo moved earlier. It is now photo 1 of 6, the cover.");
   });
 });
