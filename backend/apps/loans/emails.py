@@ -15,7 +15,7 @@ def items_text(loan: Loan) -> str:
 
 def _people(loan: Loan):
     """The borrowers: the contact person, plus the requester when they belong to the borrowing
-    committee. (Operations staff who record a loan for a committee are not the borrower, so they
+    committee. (OSC staff who record a loan for a committee are not the borrower, so they
     do not get the borrower's reminders.) Deduplicated; account holders' preferences apply."""
     requester = loan.requested_by
     if requester is not None and loan.committee_id not in requester.committee_ids:
@@ -65,8 +65,8 @@ def request_submitted(loan: Loan) -> None:
             subject=f"We have received your loan request {loan.reference}",
             heading="Request received",
             paragraphs=[
-                "Thank you. The Operations Committee will review your request and email you "
-                "as soon as it has been decided."
+                "Thank you. The Operations Support Committee will review your request and email "
+                "you as soon as it has been decided."
             ],
             details=_details(loan),
             action_label="View your request",
@@ -79,7 +79,9 @@ def request_submitted(loan: Loan) -> None:
 
 def request_approved(loan: Loan) -> None:
     notes = (
-        [f"Note from the Operations Committee:\n{loan.decision_note}"] if loan.decision_note else []
+        [f"Note from the Operations Support Committee:\n{loan.decision_note}"]
+        if loan.decision_note
+        else []
     )
     send(
         "loan_updates",
@@ -108,7 +110,7 @@ def request_rejected(loan: Loan) -> None:
         EmailContent(
             subject=f"Your loan request {loan.reference} was not approved",
             heading="Your loan request was not approved",
-            paragraphs=["Sorry, the Operations Committee could not approve this request."],
+            paragraphs=["Sorry, the Operations Support Committee could not approve this request."],
             details=_details(loan),
             notes=[f"Reason:\n{loan.decision_note}"] if loan.decision_note else [],
             action_label="View your request",
@@ -144,7 +146,7 @@ def request_cancelled(loan: Loan, *, by_requester: bool) -> None:
         EmailContent(
             subject=f"Your loan {loan.reference} was cancelled",
             heading="Your loan was cancelled",
-            paragraphs=["The Operations Committee cancelled this loan."],
+            paragraphs=["The Operations Support Committee cancelled this loan."],
             details=_details(loan),
             notes=[f"Note:\n{loan.decision_note}"] if loan.decision_note else [],
             action_label="View the loan",
@@ -291,8 +293,8 @@ def overdue(loan: Loan, days_over: int, *, dedupe_key: str) -> None:
             subject=f"Overdue: loan {loan.reference} is {days_over} day(s) late",
             heading="Your loan is overdue",
             paragraphs=[
-                f"The items were due back on {fmt_date(loan.due_date)}. Please return them as "
-                "soon as you can, or contact the Operations Committee if you need more time."
+                f"The items were due back on {fmt_date(loan.due_date)}. Please return them as soon "
+                "as you can, or contact the Operations Support Committee if you need more time."
             ],
             details=_details(loan),
             action_label="View your loan",

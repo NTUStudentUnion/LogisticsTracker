@@ -367,7 +367,7 @@ def update_loan(
     if loan.status in PRE_ISSUE_STATUSES:
         if loan.status == LoanStatus.APPROVED and not manager:
             raise Conflict(
-                "An approved loan can only be changed by the Operations Committee.",
+                "An approved loan can only be changed by the Operations Support Committee.",
                 code="wrong_status",
             )
         allowed = EDITABLE_BEFORE_ISSUE

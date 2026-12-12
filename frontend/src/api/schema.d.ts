@@ -1104,7 +1104,7 @@ export interface components {
             remarks?: string;
             lines: components["schemas"]["LineInputRequest"][];
             /**
-             * @description Operations only: record the loan as already handed over.
+             * @description OSC only: record the loan as already handed over.
              * @default false
              */
             issue_now?: boolean;
@@ -1519,7 +1519,7 @@ export interface components {
             /** @default  */
             remarks?: string;
             /**
-             * @description Operations only: record it as already done.
+             * @description OSC only: record it as already done.
              * @default false
              */
             record_now?: boolean;

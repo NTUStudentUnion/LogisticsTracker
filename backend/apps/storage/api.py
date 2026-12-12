@@ -110,7 +110,7 @@ class StorageCreateSerializer(serializers.Serializer):
     remove_by = serializers.DateField(required=False, allow_null=True, default=None)
     remarks = serializers.CharField(required=False, allow_blank=True, default="")
     record_now = serializers.BooleanField(
-        default=False, help_text="Operations only: record it as already done."
+        default=False, help_text="OSC only: record it as already done."
     )
     date = serializers.DateField(required=False, allow_null=True)
 
@@ -219,7 +219,9 @@ class StorageEntryViewSet(
         data = body.validated_data
         self._require_own_or_manager(data["committee"].pk)
         if data["record_now"] and not self._manager():
-            raise PermissionDenied("Only the Operations Committee can record a finished entry.")
+            raise PermissionDenied(
+                "Only the Operations Support Committee can record a finished entry."
+            )
         entry = services.create_entry(
             user=request.user,
             committee=data["committee"],

@@ -1,4 +1,4 @@
-"""The weekly operations digest: one email summarising what needs the Operations Committee."""
+"""The weekly OSC digest: one email summarising what needs the Operations Support Committee."""
 
 from datetime import datetime, timedelta
 
@@ -74,7 +74,7 @@ def send_ops_digest(now: datetime) -> None:
         EmailContent(
             subject=f"Store room digest for the week of {fmt_date(today)}",
             heading="Your weekly store room summary",
-            paragraphs=["Here is what needs the Operations Committee this week."],
+            paragraphs=["Here is what needs the Operations Support Committee this week."],
             details=details,
             notes=notes,
             action_label="Open the dashboard",

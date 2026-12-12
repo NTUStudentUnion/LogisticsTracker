@@ -171,7 +171,7 @@ class LoanCreateSerializer(serializers.Serializer):
     remarks = serializers.CharField(required=False, allow_blank=True, default="")
     lines = LineInputSerializer(many=True)
     issue_now = serializers.BooleanField(
-        default=False, help_text="Operations only: record the loan as already handed over."
+        default=False, help_text="OSC only: record the loan as already handed over."
     )
     date_out = serializers.DateField(required=False, allow_null=True)
 
@@ -302,7 +302,7 @@ class LoanViewSet(
         self._require_own_or_manager(data["committee"].pk)
         if data["issue_now"] and not self._manager():
             raise PermissionDenied(
-                "Only the Operations Committee can record a loan as handed over."
+                "Only the Operations Support Committee can record a loan as handed over."
             )
         loan = services.create_loan(
             user=request.user,

@@ -92,7 +92,7 @@ def recipients_for(*people: User | str | None) -> list[Recipient]:
 
 
 def ops_recipients() -> list[Recipient]:
-    """Everyone who may receive operations emails; per-category opt-outs are applied in send()."""
+    """Everyone who may receive OSC emails; per-category opt-outs are applied in send()."""
     users = [
         u
         for u in User.objects.filter(is_active=True).select_related("role")

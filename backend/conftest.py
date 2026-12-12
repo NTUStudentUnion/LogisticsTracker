@@ -57,7 +57,7 @@ def member(make_user):
 
 @pytest.fixture
 def staff(make_user):
-    """Operations staff (OSC): can decide, hand over and record for every committee."""
+    """OSC staff: can decide, hand over and record for every committee."""
     return make_user("staff@example.com", role="OSC Staff", committees=["OSC"])
 
 

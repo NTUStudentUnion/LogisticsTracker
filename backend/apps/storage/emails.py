@@ -61,7 +61,9 @@ def request_submitted(entry: StorageEntry) -> None:
         EmailContent(
             subject=f"We have received your storage request {entry.reference}",
             heading="Request received",
-            paragraphs=["The Operations Committee will review it and email you its decision."],
+            paragraphs=[
+                "The Operations Support Committee will review it and email you its decision."
+            ],
             details=_details(entry),
             action_label="View your request",
             action_url=_url(entry),
@@ -84,7 +86,7 @@ def request_approved(entry: StorageEntry) -> None:
                 else "You can collect the items from the store room."
             ],
             details=_details(entry),
-            notes=[f"Note from the Operations Committee:\n{entry.decision_note}"]
+            notes=[f"Note from the Operations Support Committee:\n{entry.decision_note}"]
             if entry.decision_note
             else [],
             action_label="View your request",
@@ -102,7 +104,7 @@ def request_rejected(entry: StorageEntry) -> None:
         EmailContent(
             subject=f"Your storage request {entry.reference} was not approved",
             heading="Your storage request was not approved",
-            paragraphs=["Sorry, the Operations Committee could not approve this request."],
+            paragraphs=["Sorry, the Operations Support Committee could not approve this request."],
             details=_details(entry),
             notes=[f"Reason:\n{entry.decision_note}"] if entry.decision_note else [],
             action_label="View your request",
@@ -136,7 +138,7 @@ def request_cancelled(entry: StorageEntry, *, by_requester: bool) -> None:
         EmailContent(
             subject=f"Your storage request {entry.reference} was cancelled",
             heading="Your storage request was cancelled",
-            paragraphs=["The Operations Committee cancelled this request."],
+            paragraphs=["The Operations Support Committee cancelled this request."],
             details=_details(entry),
             notes=[f"Note:\n{entry.decision_note}"] if entry.decision_note else [],
             action_label="View the request",
@@ -179,7 +181,7 @@ def removal_due(entry: StorageEntry, still_stored: int, days_left: int, *, dedup
         subject = f"{entry.name} is past its removal date"
         text = (
             f"These items were due to be removed on {fmt_date(entry.remove_by)}. Please collect "
-            "them, or tell the Operations Committee if you need to keep them longer."
+            "them, or tell the Operations Support Committee if you need to keep them longer."
         )
     send(
         "storage_reminders",

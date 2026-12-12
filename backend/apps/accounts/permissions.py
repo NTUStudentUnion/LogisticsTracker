@@ -119,7 +119,7 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
     # Notifications
     PermissionDef(
         "notifications.ops",
-        "Receive operations notifications",
+        "Receive OSC notifications",
         "Notifications",
         "Be offered (and by default receive) new-request, stock alert and weekly digest emails.",
     ),

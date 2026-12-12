@@ -1,7 +1,7 @@
 """Numbers and short lists describing the state of the store room.
 
 The functions take querysets, so the same code serves the signed-in user's dashboard (scoped to
-their committees) and the weekly operations digest (everything).
+their committees) and the weekly OSC digest (everything).
 """
 
 from datetime import date, timedelta

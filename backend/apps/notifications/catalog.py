@@ -44,19 +44,19 @@ CATEGORIES: tuple[Category, ...] = (
     ),
     Category(
         "ops_requests",
-        "New requests (operations)",
+        "New requests (OSC)",
         "A committee has submitted a loan or storage request that is waiting for a decision.",
         required_permission="notifications.ops",
     ),
     Category(
         "ops_alerts",
-        "Stock alerts (operations)",
+        "Stock alerts (OSC)",
         "Low stock after items go out, and items returned damaged or lost.",
         required_permission="notifications.ops",
     ),
     Category(
         "ops_digest",
-        "Weekly digest (operations)",
+        "Weekly digest (OSC)",
         "A weekly summary of what is out, what is overdue and what is waiting for a decision.",
         required_permission="notifications.ops",
     ),

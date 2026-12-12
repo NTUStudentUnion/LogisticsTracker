@@ -10,6 +10,6 @@
 {% endif %}
 --
 {{ organisation }} - Logistics Tracker{% if operations_email %}
-Questions? Contact the Operations Committee: {{ operations_email }}{% endif %}{% if show_preferences %}
+Questions? Contact the Operations Support Committee: {{ operations_email }}{% endif %}{% if show_preferences %}
 Change which emails you receive: {{ settings_url }}{% endif %}
 {% endautoescape %}
