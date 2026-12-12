@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from apps.accounts import services
 from apps.accounts.models import Role
 from apps.catalog.models import Committee, Location
 from apps.inventory.models import Item
+from apps.loans import services as loan_services
 from apps.mcp import protocol, registry, results
 from apps.mcp.registry import ToolSpec
 from apps.mcp.server import McpServer
@@ -255,3 +257,43 @@ def call_refused():
         return outcome["structuredContent"]["error"]
 
     return _refused
+
+
+@pytest.fixture
+def make_loan(seeded, today, staff):
+    """`make_loan(member, [(stool, 2)], committee="WIC", state="on_loan")` creates a loan through
+    the service and takes it as far as `state` (requested, approved, on_loan, rejected or
+    cancelled). OSC staff decide it. Dates default to a loan wanted tomorrow, due in four days."""
+
+    def _make(
+        user,
+        items,
+        *,
+        committee="WIC",
+        state="requested",
+        needed_from=None,
+        due_date=None,
+        **fields,
+    ):
+        loan = loan_services.create_loan(
+            user=user,
+            committee=Committee.objects.get(name=committee),
+            contact_name=fields.pop("contact_name", "Contact Person"),
+            needed_from=needed_from or today + timedelta(days=1),
+            due_date=due_date or today + timedelta(days=4),
+            lines=[{"item": item, "qty": qty} for item, qty in items],
+            manager=user.has_permission("loans.manage"),
+            **fields,
+        )
+        if state in ("approved", "on_loan"):
+            loan_services.approve(loan, staff)
+        if state == "on_loan":
+            loan_services.issue(loan, staff)
+        if state == "rejected":
+            loan_services.reject(loan, staff, note="Not this week")
+        if state == "cancelled":
+            loan_services.cancel(loan, user, note="", by_requester=True)
+        loan.refresh_from_db()
+        return loan
+
+    return _make

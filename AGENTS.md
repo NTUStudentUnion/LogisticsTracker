@@ -578,11 +578,13 @@ list is `{items, total, page, limit, has_more}`, 20 a page by default and 50 at 
 | `whoami` | any key | The person, role, committees, the key's own permission codes, scope, expiry and today's date. |
 | `search_inventory` | `inventory.view` | Equipment with the derived stock numbers (`on_loan`, `reserved`, `in_room`, `available`). Filters: `q`, `owner_committee_id`, `location_id`, `only_available`, `include_retired` (retired items are hidden by default). |
 | `get_item` | `inventory.view` | One item in full (retired ones too) with its photos' captions in order (`photos[]`: `is_cover`, `caption`). No image bytes and no photo addresses: they need a signed-in browser. |
+| `list_loans` | `loans.view` or `loans.view_all` | Loans and requests, newest first, scoped to the person's committees unless they may view all. Filters: `status` (any of), `committee_id`, `overdue_only`, `open_only`, `q` (contact, purpose, committee, item). Rows are summaries with up to six lines, `line_count` and the `actions` flags. |
+| `get_loan` | `loans.view` or `loans.view_all` | One loan in full by `id` or `reference` (`LN-00001`): contact details, every line (with line ids), each batch returned with its condition, the decision and its note, and `actions`. Outside the person's committees it is "not found". |
 | `list_committees`, `list_locations`, `list_conditions` | any key | The reference lists (active only unless `include_inactive`), 50 a page by default so the whole list is one page. A condition's `stock_effect` says what a return in that condition does to the stock. |
 
 **How the read tools stay equal to the REST API.** They borrow rather than rebuild: the scoped queryset the
-viewset uses (`item_queryset()` in `apps/inventory/api.py`, extracted from the viewset so both share one
-definition), the REST `FilterSet`
+viewset uses (`item_queryset()`, `loan_queryset(user)`, `entry_queryset(user)`, `stored_item_rows(user, ...)`
+and `dashboard_data(user)`, extracted from the viewsets so both share one definition), the REST `FilterSet`
 (`filtered(...)`), the REST `?search=` (`searched(...)`, DRF's own `SearchFilter`, so every word must match
 somewhere) and the REST serializer. Each tool then keeps **a whitelist of fields** (`pick`), so a field added
 to a serializer later reaches an assistant only when someone decides it should, and shortens free text in a
@@ -1231,3 +1233,15 @@ Recorded so they can be revisited; none contradict section 2.
   an assistant gets the whole short list in one call rather than a first page of 20 that it may not
   notice is incomplete; they hide switched-off rows unless asked, because an assistant picks ids from them
   for new work.
+- Read tools need the read-only form of each permission (`loans.view` or `loans.view_all`), never the
+  `*.manage` code the REST list also accepts, because a read-only key must be able to use every read tool
+  and holds only the read-only codes (a guard test enforces this). A role that can list loans over REST
+  only through `loans.manage` (without `loans.view` or `loans.view_all`) therefore cannot list them
+  through MCP; every seeded role holds a view code alongside `manage`.
+- A record found by number or by reference (`LN-00001`; any case, spacing or leading zeros) takes `id` or
+  `reference`, and exactly one of them. The schema cannot say "exactly one of" without a top-level
+  `oneOf`, which several model providers refuse in a tool's schema, so the handler checks and the
+  description says so. A number too big for the database is "not found", not an error.
+- A loan row in a list carries up to six of its lines (and `line_count`) because the items are usually
+  what an assistant is asked about ("who has the stools?"); the rest, the return records and the contact
+  details come with `get_loan`. Line ids are in both, since returns and approvals refer to a line.
