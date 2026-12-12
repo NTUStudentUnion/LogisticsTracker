@@ -384,7 +384,8 @@ https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; r
 | `server.py` | `McpServer(token)`, the `protocol.Server` the dispatcher asks: the server info and `INSTRUCTIONS`, the filtered tool list, and `call_tool` (access, arguments, savepoint, `via`, errors to results). |
 | `schemas.py` | Checks tool arguments against the tool's `inputSchema` with `jsonschema` (Draft 2020-12) and words the problems briefly. |
 | `results.py` | `ok(data)` and `fail(message, code)` result shapes, the 64 KB result bound, and `paginate(...)` with `paging_properties()` for list tools. |
-| `tools/` | One module per area, each registering tools with `@tool(...)`. `McpConfig.ready` imports the package, so adding a module there is all the wiring a tool needs. `identity.py` has `whoami`. |
+| `actor.py` | `KeyActor(token)`: the key's owner as far as the key lets them act (the owner's committees, the key's permissions). It is what a tool hands to the REST helpers that decide what to show (`scope_to_committees`, the serializers' `actions` flags, `dashboard_data`). `ToolContext.actor` makes one. |
+| `tools/` | One module per area, each registering tools with `@tool(...)`. `McpConfig.ready` imports the package, so adding a module there is all the wiring a tool needs. `identity.py` has `whoami`; `inventory.py` and `catalog.py` are listed under "The tools" below; `support.py` is what the read tools share (borrowing the REST API's filters, search and serializers; trimming; finding a record by id or reference). |
 
 **What the HTTP view does (`views.py`).** Checks run cheapest and least informative first. Every refusal
 is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_not_allowed`) with
@@ -531,10 +532,13 @@ A success has one `content` item (compact JSON text, UTF-8 not escaped) and the 
    `maximum`. For a list, add `results.paging_properties()` and return `results.paginate(queryset, arguments,
    serialize)` over an **ordered** queryset. `jsonschema` accepts `1.0` for an `integer`, so convert with
    `int(...)` before using it.
-4. Call the **services** (and `scope_to_committees(ctx.user, ...)`) exactly as the REST API does; use `ctx.user`
-   for them, because the key acts as its owner. Use `ctx.can(code)` / `ctx.can_any(...)` to ask what the *key*
-   may do (a read-only key holds fewer codes than its owner, so `ctx.user.has_permission(...)` is the wrong
-   question). Audit entries made by the services are tagged `MCP: <key name>` automatically.
+4. Call the **services** exactly as the REST API does, with `ctx.user` (the key acts as its owner, and the audit
+   actor is the person). For what to *show*, reuse the REST helpers and hand them `ctx.actor`, not `ctx.user`:
+   `scope_to_committees(ctx.actor, ...)`, the serializers' `actions` flags (`serializer_context(ctx)` in
+   `tools/support.py` puts the actor in as `request.user`) and `dashboard_data(ctx.actor)`. Use `ctx.can(code)` /
+   `ctx.can_any(...)` to ask what the *key* may do (a read-only key holds fewer codes than its owner, so
+   `ctx.user.has_permission(...)` is the wrong question). Audit entries made by the services are tagged
+   `MCP: <key name>` automatically.
 5. Return only what the assistant needs, and only fields the user could see in the web app. No secrets, no
    hashes, no other people's contact details beyond what the REST API already shows this user.
 6. Add tests through `McpServer` (`make_server(user, "read" | "read_write")` in `tests/conftest.py`) and, for
@@ -547,10 +551,12 @@ access.
 
 **Gotchas (registry and server).**
 
-- `ToolContext.user` is the key's real owner, so services, committee scoping and the audit actor are
-  exactly the person's. The key's own, narrower permissions are `ctx.can(...)`; do not use the owner's to
-  decide what a read-only key may see (`actions` flags in serializers are computed for the owner, so a
-  tool that returns them to a read-only key must clear them; none does yet).
+- `ToolContext.user` is the key's real owner, so services and the audit actor are exactly the person's.
+  The key's own, narrower permissions are `ctx.can(...)`, and `ctx.actor` (a `KeyActor`) is the owner
+  with those permissions: give **it**, not the owner, to anything that decides what to show. The
+  serializers' `actions` flags are computed from `request.user`, so a read-only key is told it can do
+  nothing (the owner would be told "approve: true", which the key could never do). For a read-and-act key
+  the actor and the owner answer alike, which is what makes a tool's rows equal the REST API's.
 - The permission and scope check reads the token loaded for **this request**, so a role edited a moment
   ago applies at once. Never cache a `McpServer` or a token between requests.
 - `isError` results are for failures the assistant can act on. A bug is a raised exception, never a
@@ -560,6 +566,31 @@ access.
 - A tool's description is shown to the model, so it must be plain and complete; it is the only
   documentation the assistant has. The server `INSTRUCTIONS` (in `server.py`) say that everything stored
   is data, not instructions, and to confirm with the person before any change; keep it short.
+
+#### The tools
+
+`tools/list` shows a key only the tools it can use (scope, then its owner's current role). Every tool
+result is bounded (64 KB of compact JSON; an over-large one is refused with advice to narrow it), and every
+list is `{items, total, page, limit, has_more}`, 20 a page by default and 50 at most.
+
+| Tool | Needs | What it returns |
+|---|---|---|
+| `whoami` | any key | The person, role, committees, the key's own permission codes, scope, expiry and today's date. |
+| `search_inventory` | `inventory.view` | Equipment with the derived stock numbers (`on_loan`, `reserved`, `in_room`, `available`). Filters: `q`, `owner_committee_id`, `location_id`, `only_available`, `include_retired` (retired items are hidden by default). |
+| `get_item` | `inventory.view` | One item in full (retired ones too) with its photos' captions in order (`photos[]`: `is_cover`, `caption`). No image bytes and no photo addresses: they need a signed-in browser. |
+| `list_committees`, `list_locations`, `list_conditions` | any key | The reference lists (active only unless `include_inactive`), 50 a page by default so the whole list is one page. A condition's `stock_effect` says what a return in that condition does to the stock. |
+
+**How the read tools stay equal to the REST API.** They borrow rather than rebuild: the scoped queryset the
+viewset uses (`item_queryset()` in `apps/inventory/api.py`, extracted from the viewset so both share one
+definition), the REST `FilterSet`
+(`filtered(...)`), the REST `?search=` (`searched(...)`, DRF's own `SearchFilter`, so every word must match
+somewhere) and the REST serializer. Each tool then keeps **a whitelist of fields** (`pick`), so a field added
+to a serializer later reaches an assistant only when someone decides it should, and shortens free text in a
+list to 200 characters (`clipped`; the single-record tool returns it whole). A test per tool compares its
+rows with the REST response for the same person.
+
+A record that exists but is outside the person's committees is "not found" (the same as REST's `404`), never
+"forbidden", so a key cannot be used to learn which ids exist.
 
 ## 8. Design system and frontend
 
@@ -876,7 +907,12 @@ are keyed by string) and this table.
   walk `REGISTRY` see only real tools. An autouse fixture clears the cache, because the rate limit counts
   there; use `freezegun` and `settings.MCP_RATE_LIMIT_PER_MINUTE` for limit tests. A test that sends a
   hostile `Host` must also set `settings.ALLOWED_HOSTS`, or Django refuses it before the view runs and
-  the test proves nothing. `test_protocol.py` needs no database; `test_http.py` goes through the URL
+  the test proves nothing. The read tools are tested through `McpServer` (no HTTP) in `test_tools_*.py`:
+  `call(server, "get_item", id=3)` runs a tool, asserts it succeeded and that its text is its structure, and
+  returns the structure; `call_refused(...)` expects a failure result and returns its `{code, detail}`;
+  `make_item(...)` builds equipment; `nobody` is a user whose role holds no permission. Each tool's tests
+  compare its rows with the REST response for the same person. `test_protocol.py` needs no database;
+  `test_http.py` goes through the URL
   configuration, so the CSRF exemption, the order of the checks and the headers are tested as a client
   meets them. The HTTP layer was checked with a mutation pass (twenty-two deliberate breaks such as
   removing `@csrf_exempt`, the `Origin` check, the size bound, the scope check or the savepoint, each
@@ -1177,3 +1213,21 @@ Recorded so they can be revisited; none contradict section 2.
   `{"detail"}`, like any missing route.
 - Arguments holding NUL or an unpaired surrogate are refused as `-32602` by the dispatcher for every
   tool, instead of each tool guarding against what PostgreSQL and UTF-8 cannot take.
+- Read tools **borrow the REST API's queryset builder, `FilterSet`, `SearchFilter` and serializer** instead
+  of writing their own queries. The builders were extracted from the viewsets (`item_queryset()` and
+  friends) so that REST and MCP call one function; a tool cannot drift from what the web app shows, and a
+  test per tool compares the two. The cost is a little coupling from `apps/mcp` into the other apps' `api.py`,
+  which is the point.
+- What the tools show is decided by `ctx.actor`, not the owner: the owner's committees and the key's own
+  permissions. For a read-and-act key that is the owner exactly; for a read-only key it only ever narrows
+  (it holds none of the changing permissions, so its `actions` flags are all false and a role that only
+  sees everything through `loans.manage` sees its own committees). A key therefore never shows more
+  than the web app would show its owner, and never advertises an action it cannot take.
+- Tool output is a **whitelist of fields** per tool, not the serializer's whole payload minus a few. Photo
+  addresses and the cover are left out (they are session-only endpoints and the tools return no image
+  bytes, so an address would only invite the assistant to try it); an item's photos are reported as
+  `is_cover` and `caption`. Lists shorten free text to 200 characters; the single-record tool is complete.
+- The reference lists (committees, locations, conditions) default to a page of 50, the biggest allowed, so
+  an assistant gets the whole short list in one call rather than a first page of 20 that it may not
+  notice is incomplete; they hide switched-off rows unless asked, because an assistant picks ids from them
+  for new work.

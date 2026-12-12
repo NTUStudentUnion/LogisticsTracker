@@ -471,7 +471,7 @@ def test_a_legacy_client_initialises_then_lists_and_calls_with_no_session(mcp, s
         == 202
     )
     listed = mcp(secret, legacy("tools/list", request_id=2), headers=headers)
-    assert [tool["name"] for tool in listed.result["tools"]] == ["whoami"]
+    assert "whoami" in [tool["name"] for tool in listed.result["tools"]]
     called = mcp(
         secret,
         legacy("tools/call", {"name": "whoami", "arguments": {}}, request_id=3),
@@ -499,12 +499,13 @@ def test_a_modern_client_needs_no_handshake_and_discovers_the_server(mcp, secret
 def test_a_modern_tools_list_is_private_and_filtered_to_the_key(mcp, secret):
     reply = mcp(secret, modern("tools/list"))
     result = reply.result
-    assert [tool["name"] for tool in result["tools"]] == ["whoami"]
+    names = [tool["name"] for tool in result["tools"]]
+    assert "whoami" in names and names == sorted(names)
     assert result["cacheScope"] == "private" and result["ttlMs"] > 0
     assert result["resultType"] == "complete"
-    tool = result["tools"][0]
-    assert tool["annotations"]["readOnlyHint"] is True
-    assert tool["inputSchema"]["additionalProperties"] is False
+    # a read-only key is shown read tools only, and a committee member's holds no changing ones
+    assert all(tool["annotations"]["readOnlyHint"] is True for tool in result["tools"])
+    assert all(tool["inputSchema"]["additionalProperties"] is False for tool in result["tools"])
 
 
 def test_a_modern_call_carries_both_text_and_structured_content(mcp, secret):

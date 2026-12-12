@@ -50,6 +50,15 @@ def test_paging_properties_match_what_paginate_enforces():
     assert results.paging_properties()["limit"]["maximum"] == 50
 
 
+def test_a_short_list_can_choose_a_bigger_default_page():
+    assert results.paging_properties(50)["limit"]["default"] == 50
+    page = results.paginate(list(range(60)), {}, default_limit=50)
+    assert page["limit"] == 50 and len(page["items"]) == 50 and page["has_more"] is True
+    # what the client asks for still wins, and the ceiling still holds
+    assert results.paginate(list(range(60)), {"limit": 10}, default_limit=50)["limit"] == 10
+    assert results.paginate(list(range(60)), {}, default_limit=500)["limit"] == 50
+
+
 def test_the_paging_properties_are_valid_json_schema():
     schema = {
         "type": "object",

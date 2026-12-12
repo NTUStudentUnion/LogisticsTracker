@@ -63,8 +63,11 @@ def fail(message: str, code: str = "error") -> dict[str, Any]:
     }
 
 
-def paging_properties() -> dict[str, Any]:
-    """The `page` and `limit` properties to put in the input schema of a list tool."""
+def paging_properties(default_limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
+    """The `page` and `limit` properties to put in the input schema of a list tool.
+
+    `default_limit` is for a short list that is better returned whole than in pages of 20: pass the
+    same value to `paginate`."""
     return {
         "page": {
             "type": "integer",
@@ -76,7 +79,7 @@ def paging_properties() -> dict[str, Any]:
             "type": "integer",
             "minimum": 1,
             "maximum": MAX_LIMIT,
-            "default": DEFAULT_LIMIT,
+            "default": default_limit,
             "description": f"How many results per page (at most {MAX_LIMIT}).",
         },
     }
@@ -86,6 +89,8 @@ def paginate(
     rows: QuerySet | Sequence[Any],
     arguments: Mapping[str, Any],
     serialize: Callable[[Any], Any] | None = None,
+    *,
+    default_limit: int = DEFAULT_LIMIT,
 ) -> dict[str, Any]:
     """One page of `rows` as `{items, total, page, limit, has_more}`.
 
@@ -94,7 +99,7 @@ def paginate(
     if isinstance(rows, QuerySet) and not rows.ordered:
         raise ValueError("Order the queryset before paginating it.")
     page = max(1, int(arguments.get("page", 1)))
-    limit = max(1, min(int(arguments.get("limit", DEFAULT_LIMIT)), MAX_LIMIT))
+    limit = max(1, min(int(arguments.get("limit", default_limit)), MAX_LIMIT))
     total = rows.count() if isinstance(rows, QuerySet) else len(rows)
     offset = (page - 1) * limit
     chunk = list(rows[offset : offset + limit])

@@ -309,7 +309,9 @@ def test_a_role_with_no_permissions_sees_only_the_tools_that_need_none(
     user.save()
     server = make_server(user, "read_write")
     assert visible_probes(server) == set()
-    assert {tool["name"] for tool in server.list_tools()} == {"whoami"}
+    shown = {tool["name"] for tool in server.list_tools()}
+    assert shown == {name for name, spec in registry.REGISTRY.items() if not spec.permissions}
+    assert "whoami" in shown
 
 
 @pytest.mark.django_db

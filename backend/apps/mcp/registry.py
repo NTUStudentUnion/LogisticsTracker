@@ -24,6 +24,7 @@ from apps.accounts.models import AccessToken, User
 from apps.accounts.permissions import PERMISSION_CODES, READ_ONLY_CODES
 
 from . import schemas
+from .actor import KeyActor
 
 # `permissions=ANY` means any valid key may use the tool (only for tools that read nothing but the
 # key's own identity). It is spelled out so that "no permission" is a decision, not an omission.
@@ -45,10 +46,12 @@ _NAME = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
 class ToolContext:
     """What a handler is given: the key it runs under.
 
-    `user` is the key's owner, unchanged: services, committee scoping (`scope_to_committees`),
-    stock queries and the audit actor all take it, so every rule is exactly the REST API's. Use
-    `can` / `can_any` to ask what the *key* may do (a read-only key holds fewer permissions than its
-    owner); the dispatcher has already enforced the permissions and scope the spec declares.
+    `user` is the key's owner, unchanged: services and the audit actor take it, because the person
+    is who acted. `actor` is the owner as far as the key lets them act (the owner's committees, the
+    key's permissions): hand it to the REST helpers that decide what to show, such as
+    `scope_to_committees`, the serializers' `actions` flags and the dashboard, so a read-only key is
+    never shown something it cannot do. Use `can` / `can_any` to ask what the *key* may do; the
+    dispatcher has already enforced the permissions and scope the spec declares.
     """
 
     token: AccessToken
@@ -56,6 +59,10 @@ class ToolContext:
     @property
     def user(self) -> User:
         return self.token.user
+
+    @property
+    def actor(self) -> KeyActor:
+        return KeyActor(self.token)
 
     @property
     def via(self) -> str:

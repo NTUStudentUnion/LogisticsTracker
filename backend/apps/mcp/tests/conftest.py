@@ -9,7 +9,10 @@ from django.core.cache import cache
 from django.test import Client
 
 from apps.accounts import services
-from apps.mcp import protocol, registry
+from apps.accounts.models import Role
+from apps.catalog.models import Committee, Location
+from apps.inventory.models import Item
+from apps.mcp import protocol, registry, results
 from apps.mcp.registry import ToolSpec
 from apps.mcp.server import McpServer
 
@@ -183,3 +186,72 @@ def temp_tool():
     yield _add
     for name in added:
         registry.REGISTRY.pop(name, None)
+
+
+# --- Data and calls for the read tools ---------------------------------------------------------
+@pytest.fixture
+def nobody(make_user):
+    """Signed in and active, holding no permission at all."""
+    role = Role.objects.create(name="Nobody", permissions=[])
+    user = make_user("nobody@example.com")
+    user.role = role
+    user.save()
+    return user
+
+
+@pytest.fixture
+def make_item(seeded):
+    """`make_item("Stool", owned=10, damaged=1, location="Athena", owner="WIC", active=False)`."""
+
+    def _make(
+        name="Stool",
+        owned=10,
+        damaged=0,
+        location="SU Store Room",
+        owner=None,
+        active=True,
+        remarks="",
+    ):
+        return Item.objects.create(
+            name=name,
+            owner=Committee.objects.get(name=owner)
+            if owner
+            else Committee.objects.get(is_default_owner=True),
+            location=Location.objects.get(name=location),
+            owned_qty=owned,
+            damaged_qty=damaged,
+            remarks=remarks,
+            is_active=active,
+        )
+
+    return _make
+
+
+@pytest.fixture
+def call():
+    """`call(server, "get_item", id=3)` runs a tool and returns what it handed back, having checked
+    that it succeeded, that its text is its structure, and that it stays within the size bound."""
+
+    def _call(server, name, **arguments):
+        outcome = server.call_tool(name, arguments)
+        assert outcome["isError"] is False, outcome["content"][0]["text"]
+        text = outcome["content"][0]["text"]
+        assert json.loads(text) == outcome["structuredContent"]
+        assert len(text.encode()) <= results.MAX_RESULT_BYTES
+        return outcome["structuredContent"]
+
+    return _call
+
+
+@pytest.fixture
+def call_refused():
+    """`call_refused(server, "get_item", id=3)` runs a tool that must come back as a failure
+    result, and returns its `{code, detail}`."""
+
+    def _refused(server, name, **arguments):
+        outcome = server.call_tool(name, arguments)
+        assert outcome["isError"] is True, outcome
+        assert outcome["content"][0]["text"] == outcome["structuredContent"]["error"]["detail"]
+        return outcome["structuredContent"]["error"]
+
+    return _refused
