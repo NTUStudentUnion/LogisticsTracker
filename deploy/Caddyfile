@@ -18,6 +18,22 @@
 {$SITE_ADDRESS::80} {
 	encode zstd gzip
 
+	# Request bodies. Everything the SPA sends is a small JSON document, so the default is 1 MB and
+	# Caddy answers 413 itself, before a larger body reaches the API. The one exception is a photo
+	# upload (POST /api/v1/items/<id>/images/): the largest accepted photo is 10 MB, and the rest of
+	# the multipart body is a caption and some boundaries, so that route alone gets 12 MB. The
+	# API enforces the exact 10 MB limit; this only keeps an oversize body from being read at all.
+	# Two directives with exclusive matchers, not a site-wide limit with an override: limits nest,
+	# so a smaller outer limit would still cap the route that is meant to allow more.
+	@photoUpload path_regexp ^/api/v1/items/[0-9]+/images/?$
+	request_body @photoUpload {
+		max_size 12MB
+	}
+	@otherBodies not path_regexp ^/api/v1/items/[0-9]+/images/?$
+	request_body @otherBodies {
+		max_size 1MB
+	}
+
 	# Everything that belongs to Django.
 	@backend path /api/* /static/* /django-admin/* /healthz
 	handle @backend {

@@ -72,6 +72,13 @@ wrong is a failed photo upload with `Permission denied` under `/data/media` in
 
 Only `api` mounts the volume; the worker never touches photos.
 
+**Upload size.** A photo can be up to 10 MB. Caddy refuses any request body over 1 MB (with a
+`413`), because everything else the app sends is a small JSON document, except `POST
+/api/v1/items/<id>/images/`, the photo upload, which may carry 12 MB (the photo plus the form
+around it). The API then enforces the exact 10 MB limit and says so in plain words. If another proxy
+sits in front of Caddy (a load balancer, a university reverse proxy), it must allow 12 MB on that
+path too, or uploads will fail there before Caddy sees them. The limits are in `deploy/Caddyfile`.
+
 ## 2. Microsoft Entra ID (sign-in and email)
 
 Create one **app registration** in the Entra admin centre (Identity > Applications > App
@@ -192,4 +199,5 @@ digest day, low-stock level) live under *Settings* in the app.
 | Emails stay "waiting to send" | The `worker` is not running, or the transport is misconfigured; see *Email outbox* for the error. |
 | 400 Bad Request on every page | `ALLOWED_HOSTS` does not include the hostname people use. |
 | 403 on saving anything | `CSRF_TRUSTED_ORIGINS` (defaults to `PUBLIC_BASE_URL`) does not match the address in the browser. |
+| Every photo upload fails with `413`, even small ones | A proxy in front of Caddy has a small body limit. Raise it to at least 12 MB for `POST /api/v1/items/<id>/images/`. |
 | Uploading a photo fails with a server error, and `logs api` says `Permission denied` under `/data/media` | The media directory is not owned by uid 10001 (a bind mount or an older volume). `chown -R 10001:10001` it; see *Equipment photos*. |

@@ -551,6 +551,12 @@ exists, or a bind-mounted host directory, keeps its own owner and needs `chown -
 With `gcs` the bucket must be private (public access prevention on) and the service account (ADC;
 no key in the environment) needs object read, write and delete on it.
 
+Caddy limits request bodies to 1 MB, except the photo upload path, which gets 12 MB (the 10 MB
+photo plus its multipart envelope). The API enforces the exact 10 MB itself. Verified against a real
+production stack: 2 MB of JSON to `/api/v1/loans/` and to `images/reorder/` and a 13 MB upload get
+Caddy's `413`; a 2 MB and a 4 MB upload reach the API; an 11.5 MB upload reaches the API, which
+refuses it with its own `413 file_too_large`.
+
 ## 14. Gotchas
 
 - **The schema depends on the database.** Django derives integer `minimum`/`maximum` in the OpenAPI
@@ -584,6 +590,13 @@ no key in the environment) needs object read, write and delete on it.
   `ItemImageViewSet.perform_authentication` therefore refuses an oversized declared
   `Content-Length` first. Keep that if the upload view is refactored; a request-body limit at the
   reverse proxy is the first line of defence, not the only one.
+- **Caddy's body limits do not nest.** `request_body max_size` wraps the body reader, so a small
+  site-wide limit plus a larger one inside a route still caps that route at the small one.
+  `deploy/Caddyfile` therefore has two directives with exclusive matchers: 12 MB for the upload path
+  (`POST /api/v1/items/<id>/images/`) and 1 MB for everything else. A new upload route needs its own
+  matcher there, and any proxy in front of Caddy needs the same allowance. The limit is lazy: Caddy
+  only trips when something reads past it, so a request the API rejects without reading the body (a
+  `401`, say) is answered by the API, not by a `413`.
 - **Pillow limits are process-wide.** `images.py` sets `Image.MAX_IMAGE_PIXELS` at import so Pillow's
   own bomb guard agrees with the 40 megapixel cap; it is the header check that actually enforces it.
   A pixel bomb is a few kilobytes on the wire, so the byte limit alone is not enough.
@@ -605,7 +618,8 @@ Recorded so they can be revisited; none contradict section 2.
 
 - Background work is a small PostgreSQL outbox plus one worker, not Celery/Redis: one fewer service
   to run for an internal tool.
-- Caddy is the production edge (static SPA, reverse proxy, automatic TLS), not Nginx.
+- Caddy is the production edge (static SPA, reverse proxy, automatic TLS), not Nginx. It also caps
+  request bodies (1 MB, or 12 MB for the photo upload route) so an oversize body is never read.
 - Storage quantities are derived from the ledger rather than stored, so they can never drift.
 - Storage put-ins may carry an expected removal date, which drives the removal reminders.
 - The weekly digest is skipped on a week with nothing to report.
