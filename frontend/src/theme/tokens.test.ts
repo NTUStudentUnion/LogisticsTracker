@@ -46,7 +46,6 @@ const FORBIDDEN: { what: string; pattern: RegExp }[] = [
  * soon as it is migrated (the second test fails if you forget), and delete the list when it is empty.
  */
 const NOT_YET_MIGRATED: string[] = [
-  "pages/DashboardPage.tsx",
   "pages/admin/AuditPage.tsx",
   "pages/admin/EmailsPage.tsx",
   "pages/admin/ListsPage.tsx",

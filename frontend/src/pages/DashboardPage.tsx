@@ -22,19 +22,19 @@ function Stat({
     <Link
       to={to}
       className={cn(
-        "block rounded-card border bg-white p-4 shadow-card transition-colors hover:bg-blue-50",
-        tone === "alert" && value > 0 ? "border-secondary-coral" : "border-line",
+        "block rounded-card border bg-surface p-4 shadow-card transition-colors hover:bg-surface-hover",
+        tone === "alert" && value > 0 ? "border-tone-coral-line" : "border-line",
       )}
     >
       <span
         className={cn(
           "block font-heading text-3xl font-black",
-          tone === "alert" && value > 0 ? "text-primary-red" : "text-primary-blue",
+          tone === "alert" && value > 0 ? "text-danger" : "text-brand",
         )}
       >
         {value}
       </span>
-      <span className="mt-1 block text-[13px] text-ink-500">{label}</span>
+      <span className="mt-1 block text-[13px] text-ink-muted">{label}</span>
     </Link>
   );
 }
@@ -45,7 +45,7 @@ function ListCard({ title, to, children }: { title: string; to?: string; childre
       <div className="flex items-center justify-between border-b border-line px-5 py-3">
         <h2 className="section-title">{title}</h2>
         {to && (
-          <Link to={to} className="text-[13px] font-medium text-primary-blue hover:underline">
+          <Link to={to} className="text-[13px] font-medium text-brand hover:underline">
             View all
           </Link>
         )}
@@ -126,13 +126,13 @@ export function DashboardPage() {
                         <li key={loan.id}>
                           <Link
                             to={`/loans/${loan.id}`}
-                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-blue-50"
+                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-surface-hover"
                           >
                             <span>
                               <span className="block font-medium">
                                 {loan.reference} · {loan.committee_name}
                               </span>
-                              <span className="block text-[13px] text-ink-500">
+                              <span className="block text-[13px] text-ink-muted">
                                 Due {formatDate(loan.due_date)} · {plural(loan.days_overdue, "day")} late
                               </span>
                             </span>
@@ -155,12 +155,12 @@ export function DashboardPage() {
                         <li key={loan.id}>
                           <Link
                             to={`/loans/${loan.id}`}
-                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-blue-50"
+                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-surface-hover"
                           >
                             <span className="font-medium">
                               {loan.reference} · {loan.committee_name}
                             </span>
-                            <span className="text-[13px] text-ink-500">
+                            <span className="text-[13px] text-ink-muted">
                               Due back {formatDate(loan.due_date)}
                             </span>
                           </Link>
@@ -207,12 +207,12 @@ export function DashboardPage() {
                         <li key={entry.id}>
                           <Link
                             to={`/storage/requests/${entry.id}`}
-                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-blue-50"
+                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-surface-hover"
                           >
                             <span className="font-medium">
                               {entry.reference} · {entry.committee_name}
                             </span>
-                            <span className="text-[13px] text-ink-500">
+                            <span className="text-[13px] text-ink-muted">
                               {entry.direction === "put_in" ? "Put in" : "Take out"} {entry.qty} ×{" "}
                               {entry.name}
                             </span>
@@ -234,9 +234,9 @@ export function DashboardPage() {
                       <li key={item.id} className="flex items-center justify-between px-5 py-3">
                         <span>
                           <span className="font-medium">{item.name}</span>
-                          <span className="ml-2 text-[13px] text-ink-500">{item.location_name}</span>
+                          <span className="ml-2 text-[13px] text-ink-muted">{item.location_name}</span>
                         </span>
-                        <span className="font-medium text-primary-red">{item.in_room} usable</span>
+                        <span className="font-medium text-danger">{item.in_room} usable</span>
                       </li>
                     ))}
                   </ul>
