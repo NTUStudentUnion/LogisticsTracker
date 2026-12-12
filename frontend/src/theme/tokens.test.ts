@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { tokenNames } from "./testkit";
 
 /**
  * "Never hard-code a colour in a component." A hard-coded colour does not follow the theme, so it is
@@ -17,6 +18,8 @@ import { describe, expect, it } from "vitest";
  *    Tailwind would quietly generate nothing for them and the element would lose its colour
  *  - a `dark:` variant that recolours something (use a token instead; `dark:hidden` for swapping a
  *    logo is fine)
+ * It also checks that every token-family utility names a token that exists, and that index.css keeps
+ * colour values inside its two token blocks.
  */
 const SRC = fileURLToPath(new URL("..", import.meta.url));
 
@@ -85,5 +88,35 @@ describe("no hard-coded colours in components", () => {
 
   it("uses only semantic tokens", () => {
     expect(files.flatMap(violations)).toEqual([]);
+  });
+
+  it("only names colour tokens that exist", () => {
+    // Tailwind generates nothing for `text-ink-mutd`, so a typo would not fail anywhere: the element
+    // would just lose its colour in both themes. Check every token-family utility against index.css.
+    const family = "(?:canvas|surface|line|ink|brand|accent|danger|tone|sidebar|focus|on|scrim)";
+    const pattern = new RegExp(`(?<![\\w-])${UTILITY}-(${family}[a-z0-9-]*)(?:/\\d+)?(?![\\w-])`, "g");
+    const unknown = files.flatMap((path) =>
+      readFileSync(SRC + path, "utf8")
+        .split("\n")
+        .flatMap((text, index) =>
+          /^\s*(?:\/\/|\/\*|\*)/.test(text)
+            ? []
+            : [...text.matchAll(pattern)]
+                .filter((match) => !tokenNames.has(match[1]))
+                .map((match) => `${path}:${index + 1} ${match[0]}`),
+        ),
+    );
+    expect(unknown).toEqual([]);
+  });
+
+  it("keeps colour values in index.css inside the token blocks", () => {
+    // The base and component rules (.page-title, focus ring, ...) must read var(--color-*) too, or they
+    // would stay one colour in both themes. The two token blocks are the only place a value may live.
+    const rules = readFileSync(SRC + "index.css", "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/@theme static\s*\{[^}]*\}/, "")
+      .replace(/\.dark\s*\{[^}]*\}/, "");
+    const literals = rules.match(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\([^)]*\)/g);
+    expect(literals).toBeNull();
   });
 });

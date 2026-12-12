@@ -271,8 +271,10 @@ light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
 The brand accents `secondary-yellow`, `secondary-coral`, `secondary-light-blue` and `secondary-teal` do not
 change with the theme, so components do not use them either (the tone tokens are derived from them).
 The pre-token names (`ink-500`, `ink-300`, `primary-blue`, `primary-red`, `blue-50`, `page`) are gone.
-Tailwind generates nothing for an unknown colour name, so the test above rejects them rather than let
-an element quietly lose its colour.
+Tailwind generates nothing for an unknown colour name, so a typo such as `text-ink-mutd` would leave an
+element without a colour and fail nowhere; the same test therefore also checks that every colour
+utility in a token family (`surface`, `ink`, `line`, `brand`, `tone`, `sidebar` ...) names a token that
+exists. Outside the two token blocks, `index.css` may only read `var(--color-*)` (also checked).
 
 **Adding or changing a token.** Add the light value to `@theme static` and the dark value to `.dark`, add
 every pair it is drawn with to `src/theme/contrast.test.ts` (4.5:1 for text, 3:1 for control outlines,

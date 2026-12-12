@@ -29,6 +29,11 @@ function hexTokens(body: string): Tokens {
 /** Every semantic token as the light theme defines it (the `@theme static` block). */
 export const lightTokens: Tokens = hexTokens(block(/@theme static\s*\{([^}]*)\}/));
 
+/** The name of every colour token, including the ones that are not plain hex (such as `scrim`). */
+export const tokenNames = new Set(
+  [...block(/@theme static\s*\{([^}]*)\}/).matchAll(/--color-([a-z0-9-]+)\s*:/g)].map((match) => match[1]),
+);
+
 /** Every semantic token as the dark theme sees it: the light value unless `.dark` overrides it. */
 export const darkTokens: Tokens = { ...lightTokens, ...hexTokens(block(/\.dark\s*\{([^}]*)\}/)) };
 
