@@ -1,0 +1,256 @@
+"""The processing pipeline on its own: what is accepted, what is refused, what is stripped."""
+
+import io
+
+import pytest
+from PIL import Image, ImageCms, PngImagePlugin
+
+from apps.core.exceptions import DomainError
+from apps.inventory import images
+
+EXIF_ORIENTATION = 0x0112
+EXIF_GPS_IFD = 0x8825
+
+
+def opened(data: bytes) -> Image.Image:
+    return Image.open(io.BytesIO(data))
+
+
+def with_gps(orientation: int | None = None) -> Image.Exif:
+    exif = Image.Exif()
+    exif[0x010F] = "SecretCameraMaker"  # Make
+    exif[0xA430] = "Jane Owner"  # CameraOwnerName
+    gps = exif.get_ifd(EXIF_GPS_IFD)
+    gps[1] = "N"
+    gps[2] = (1.0, 20.0, 30.0)
+    gps[3] = "E"
+    gps[4] = (103.0, 41.0, 0.0)
+    if orientation:
+        exif[EXIF_ORIENTATION] = orientation
+    return exif
+
+
+def refusal(data: bytes) -> DomainError:
+    with pytest.raises(DomainError) as caught:
+        images.process_upload(data)
+    return caught.value
+
+
+# --- Accepted formats -----------------------------------------------------------------------------
+@pytest.mark.parametrize("fmt", ["JPEG", "PNG", "WEBP"])
+def test_jpeg_png_and_webp_are_accepted_and_come_out_as_two_webp_files(make_image, fmt):
+    result = images.process_upload(make_image(fmt, size=(120, 80)))
+    assert (result.width, result.height) == (120, 80)
+    for blob in (result.full, result.thumb):
+        assert opened(blob).format == "WEBP"
+        assert blob[:4] == b"RIFF"
+    assert opened(result.thumb).size == (120, 80)  # never enlarged
+
+
+def test_a_phone_style_multi_picture_jpeg_is_accepted(make_image):
+    first = Image.new("RGB", (64, 48), (10, 120, 200))
+    second = Image.new("RGB", (32, 24), (200, 120, 10))
+    out = io.BytesIO()
+    first.save(out, "MPO", save_all=True, append_images=[second])
+    assert opened(out.getvalue()).format == "MPO"
+    result = images.process_upload(out.getvalue())
+    assert (result.width, result.height) == (64, 48)  # the first picture
+
+
+def test_big_photos_are_shrunk_to_the_two_sizes(make_image):
+    result = images.process_upload(make_image("JPEG", size=(5000, 3000)))
+    assert opened(result.full).size == (images.FULL_EDGE, 1229)
+    assert opened(result.thumb).size == (images.THUMB_EDGE, 240)
+    assert (result.width, result.height) == (images.FULL_EDGE, 1229)
+
+
+def test_a_tall_photo_is_limited_by_its_longest_edge(make_image):
+    result = images.process_upload(make_image("PNG", size=(1000, 4000)))
+    assert opened(result.full).size == (512, images.FULL_EDGE)
+    assert opened(result.thumb).size == (100, images.THUMB_EDGE)
+
+
+def test_an_animated_image_contributes_its_first_frame_only():
+    frames = [Image.new("RGB", (50, 40), colour) for colour in ("red", "green", "blue")]
+    out = io.BytesIO()
+    frames[0].save(
+        out, "WEBP", save_all=True, append_images=frames[1:], duration=100, lossless=True
+    )
+    assert getattr(opened(out.getvalue()), "n_frames", 1) == 3
+    result = images.process_upload(out.getvalue())
+    stored = opened(result.full)
+    assert getattr(stored, "n_frames", 1) == 1
+    r, g, b = stored.convert("RGB").getpixel((25, 20))
+    assert r > 200 and g < 60 and b < 60  # the red frame
+
+
+def test_transparency_is_kept():
+    source = Image.new("RGBA", (40, 40), (255, 0, 0, 0))
+    out = io.BytesIO()
+    source.save(out, "PNG")
+    stored = opened(images.process_upload(out.getvalue()).full)
+    assert stored.mode == "RGBA"
+    assert stored.getpixel((5, 5))[3] == 0
+
+
+@pytest.mark.parametrize("mode", ["P", "L", "LA", "CMYK"])
+def test_other_colour_modes_are_converted(make_image, mode):
+    fmt = "JPEG" if mode in {"L", "CMYK"} else "PNG"
+    colour = {"P": 5, "L": 128, "LA": (128, 255), "CMYK": (10, 20, 30, 40)}[mode]
+    result = images.process_upload(make_image(fmt, mode=mode, color=colour))
+    assert opened(result.full).mode in {"RGB", "RGBA"}
+
+
+# --- Refused input --------------------------------------------------------------------------------
+def test_a_text_file_renamed_to_jpg_is_refused():
+    error = refusal(b"This is not an image, whatever the file is called.\n" * 40)
+    assert error.code == "unsupported_image_type"
+    assert "JPEG, PNG or WebP" in error.message
+
+
+def test_an_svg_is_refused():
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><script>1</script></svg>'
+    assert refusal(svg).code == "unsupported_image_type"
+
+
+@pytest.mark.parametrize("fmt", ["GIF", "BMP", "TIFF", "ICO"])
+def test_other_image_formats_are_refused(make_image, fmt):
+    kwargs = {"sizes": [(16, 16)]} if fmt == "ICO" else {}
+    assert refusal(make_image(fmt, size=(32, 32), **kwargs)).code == "unsupported_image_type"
+
+
+def test_a_truncated_jpeg_is_refused(make_image):
+    data = make_image("JPEG", size=(800, 600), quality=95)
+    assert refusal(data[: len(data) // 2]).code == "unreadable_image"
+
+
+def test_a_truncated_png_is_refused(make_image):
+    noisy = Image.effect_noise((400, 400), 80).convert("RGB")
+    out = io.BytesIO()
+    noisy.save(out, "PNG")
+    data = out.getvalue()
+    assert refusal(data[: len(data) // 2]).code == "unreadable_image"
+
+
+def test_an_empty_file_is_refused():
+    assert refusal(b"").code == "empty_file"
+
+
+def test_an_oversize_upload_is_refused_with_413():
+    error = refusal(b"\x00" * (images.MAX_UPLOAD_BYTES + 1))
+    assert error.code == "file_too_large"
+    assert error.status_code == 413
+    assert "10 MB" in error.message
+
+
+def test_a_file_of_exactly_the_limit_is_not_refused_for_its_size(make_image):
+    png = make_image("PNG", size=(64, 48))
+    # A decoder stops at the end of the image, so trailing bytes up to the limit are harmless.
+    padded = png + b"\x00" * (images.MAX_UPLOAD_BYTES - len(png))
+    assert len(padded) == images.MAX_UPLOAD_BYTES
+    assert images.process_upload(padded).width == 64
+
+
+def test_a_pixel_bomb_is_refused_before_it_is_decoded():
+    # 48 megapixels as a 1-bit PNG: a few kilobytes on the wire, over the 40 megapixel cap.
+    bomb = io.BytesIO()
+    Image.new("1", (8000, 6000)).save(bomb, "PNG")
+    assert len(bomb.getvalue()) < 100_000
+    error = refusal(bomb.getvalue())
+    assert error.code == "image_too_many_pixels"
+    assert "40 megapixels" in error.message
+
+
+def test_an_enormous_pixel_bomb_is_refused_too():
+    # Past twice the cap Pillow raises DecompressionBombError itself rather than warning.
+    bomb = io.BytesIO()
+    Image.new("1", (10000, 9000)).save(bomb, "PNG")
+    assert refusal(bomb.getvalue()).code == "image_too_many_pixels"
+
+
+def test_the_pixel_limit_is_inclusive(make_image):
+    # Exactly at the cap is fine: 8000 x 5000 = 40 megapixels.
+    edge = io.BytesIO()
+    Image.new("1", (8000, 5000)).save(edge, "PNG")
+    assert images.process_upload(edge.getvalue()).width == images.FULL_EDGE
+
+
+# --- Nothing from the original survives ---------------------------------------------------------
+def test_exif_orientation_is_applied(make_image):
+    # A 40 x 20 picture saved with orientation 6 must come out upright: 20 x 40.
+    data = make_image("JPEG", size=(40, 20), exif=with_gps(orientation=6))
+    result = images.process_upload(data)
+    assert (result.width, result.height) == (20, 40)
+    assert opened(result.full).size == (20, 40)
+
+
+def test_the_orientation_really_moves_the_pixels():
+    source = Image.new("RGB", (40, 20), "white")
+    source.paste((255, 0, 0), (0, 0, 10, 10))  # a red square at the top left
+    exif = Image.Exif()
+    exif[EXIF_ORIENTATION] = 6  # rotate 90 degrees clockwise to display
+    out = io.BytesIO()
+    source.save(out, "PNG", exif=exif)
+    stored = opened(images.process_upload(out.getvalue()).full).convert("RGB")
+    # Rotated clockwise, the top-left square ends up at the top right of the 20 x 40 picture.
+    r, g, b = stored.getpixel((15, 5))
+    assert r > 200 and g < 80 and b < 80
+    r, g, b = stored.getpixel((5, 5))
+    assert min(r, g, b) > 200
+
+
+def test_gps_and_every_other_exif_tag_is_stripped(make_image):
+    data = make_image("JPEG", size=(80, 60), exif=with_gps())
+    assert opened(data).getexif().get_ifd(EXIF_GPS_IFD)  # the source really carries a location
+    result = images.process_upload(data)
+    for blob in (result.full, result.thumb):
+        stored = opened(blob)
+        assert not dict(stored.getexif())
+        assert not stored.getexif().get_ifd(EXIF_GPS_IFD)
+        assert not {"exif", "icc_profile", "xmp"} & set(stored.info)
+        assert b"EXIF" not in blob and b"XMP" not in blob and b"ICCP" not in blob
+        assert b"SecretCameraMaker" not in blob and b"Jane Owner" not in blob
+
+
+def test_other_metadata_is_stripped_from_png_and_jpeg(make_image):
+    png = make_image("PNG", pnginfo=_text_chunk("top-secret-note"))
+    jpeg = make_image("JPEG", comment=b"top-secret-note")
+    for data in (png, jpeg):
+        assert b"top-secret-note" in data
+        result = images.process_upload(data)
+        assert b"top-secret-note" not in result.full + result.thumb
+
+
+def test_the_original_bytes_are_not_kept(make_image):
+    data = make_image("JPEG", size=(64, 48))
+    result = images.process_upload(data)
+    assert data not in (result.full, result.thumb)
+    assert result.full != data and result.thumb != data
+
+
+def test_an_embedded_colour_profile_is_applied_then_dropped():
+    profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    source = Image.new("RGB", (30, 30), (120, 60, 200))
+    out = io.BytesIO()
+    source.save(out, "PNG", icc_profile=profile)
+    assert "icc_profile" in opened(out.getvalue()).info
+    result = images.process_upload(out.getvalue())
+    stored = opened(result.full)
+    assert "icc_profile" not in stored.info
+    assert b"ICCP" not in result.full
+    r, g, b = stored.convert("RGB").getpixel((10, 10))
+    assert abs(r - 120) < 12 and abs(g - 60) < 12 and abs(b - 200) < 12  # same colour (lossy WebP)
+
+
+def test_a_broken_colour_profile_does_not_reject_the_photo():
+    source = Image.new("RGB", (30, 30), (120, 60, 200))
+    out = io.BytesIO()
+    source.save(out, "JPEG", icc_profile=b"this is not an ICC profile")
+    result = images.process_upload(out.getvalue())
+    assert (result.width, result.height) == (30, 30)
+
+
+def _text_chunk(text: str) -> PngImagePlugin.PngInfo:
+    info = PngImagePlugin.PngInfo()
+    info.add_text("Comment", text)
+    return info

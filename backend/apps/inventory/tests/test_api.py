@@ -5,16 +5,6 @@ from apps.catalog.models import Committee, Location
 from apps.inventory.models import Item
 
 
-@pytest.fixture
-def item(seeded):
-    return Item.objects.create(
-        name="Stanchion",
-        owner=Committee.objects.get(is_default_owner=True),
-        location=Location.objects.get(name="SU Store Room"),
-        owned_qty=20,
-    )
-
-
 @pytest.mark.django_db
 def test_members_can_read_but_not_edit(item, make_user, api_client):
     member = make_user("m@example.com")
