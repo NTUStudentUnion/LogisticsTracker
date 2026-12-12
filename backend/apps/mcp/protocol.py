@@ -39,6 +39,9 @@ SUPPORTED_VERSIONS = (LATEST_VERSION, *LEGACY_VERSIONS)
 MODERN_VERSIONS = frozenset({LATEST_VERSION})
 # What a request with no `MCP-Protocol-Version` header is taken to speak (2025-06-18 allows this).
 ASSUMED_LEGACY_VERSION = "2025-03-26"
+# From this revision on, arguments that fail a tool's input schema are a tool execution error (an
+# `isError` result) rather than a JSON-RPC error. Versions are ISO dates, so they compare as text.
+ARGUMENT_ERRORS_ARE_RESULTS_FROM = "2025-11-25"
 
 MAX_BATCH = 20
 
@@ -88,9 +91,24 @@ class ProtocolError(Exception):
         self.http_status = http_status
 
 
+class InvalidArguments(ProtocolError):
+    """The arguments of a `tools/call` do not match the tool's input schema.
+
+    What that is on the wire depends on the revision the client speaks. Revisions 2025-06-18 and
+    earlier call it a protocol error (`-32602`). From 2025-11-25 on, input validation is a *tool
+    execution error*: an ordinary result with `isError: true`, so that the model reads the complaint
+    and corrects itself, which a JSON-RPC error would hide from it. The server raises this with the
+    result for the second case in `result`, and `_tools_call` picks the form that fits the era."""
+
+    def __init__(self, message: str, result: dict[str, Any]) -> None:
+        super().__init__(INVALID_PARAMS, message)
+        self.result = result
+
+
 class Server(Protocol):
     """What the application supplies. Each method may raise `ProtocolError` for a request it
-    cannot make sense of; anything else it raises is reported and answered as an internal error."""
+    cannot make sense of (`call_tool` raises `InvalidArguments` for arguments that fail the tool's
+    schema); anything else it raises is reported and answered as an internal error."""
 
     def server_info(self) -> dict[str, Any]: ...
 
@@ -313,7 +331,7 @@ def _route(
     if method == "tools/list":
         return _decorate(_tools_list(server, params), era, server, TOOLS_LIST_CACHE)
     if method == "tools/call":
-        return _decorate(_tools_call(server, params), era, server)
+        return _decorate(_tools_call(server, params, era), era, server)
     if era.modern:
         # `initialize` and `ping` belong to the handshake eras; the modern revision removed both.
         raise not_found
@@ -466,7 +484,7 @@ def _tools_list(server: Server, params: dict[str, Any]) -> dict[str, Any]:
     return {"tools": server.list_tools()}
 
 
-def _tools_call(server: Server, params: dict[str, Any]) -> dict[str, Any]:
+def _tools_call(server: Server, params: dict[str, Any], era: Era) -> dict[str, Any]:
     name = params.get("name")
     if not isinstance(name, str) or not name:
         raise _invalid_params("tools/call needs the name of the tool.")
@@ -474,5 +492,11 @@ def _tools_call(server: Server, params: dict[str, Any]) -> dict[str, Any]:
     if arguments is None:
         arguments = {}
     if not isinstance(arguments, dict):
+        # Not even an object: the request itself is malformed, in every revision.
         raise _invalid_params("The arguments must be an object.")
-    return server.call_tool(name, arguments)
+    try:
+        return server.call_tool(name, arguments)
+    except InvalidArguments as exc:
+        if era.version >= ARGUMENT_ERRORS_ARE_RESULTS_FROM:
+            return exc.result
+        raise

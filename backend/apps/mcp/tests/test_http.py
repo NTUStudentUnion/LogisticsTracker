@@ -561,13 +561,49 @@ def test_a_batch_of_only_notifications_is_a_202(mcp, secret):
     assert mcp(secret, [notification, notification]).status == 202
 
 
-def test_an_unknown_tool_and_bad_arguments_are_invalid_params(mcp, secret):
+def test_an_unknown_tool_is_invalid_params_in_every_revision(mcp, secret):
     unknown = mcp(secret, modern("tools/call", {"name": "delete_everything", "arguments": {}}))
     assert unknown.error["code"] == protocol.INVALID_PARAMS
     assert "Unknown tool" in unknown.error["message"]
-    bad = mcp(secret, modern("tools/call", {"name": "whoami", "arguments": {"user_id": 1}}))
-    assert bad.error["code"] == protocol.INVALID_PARAMS
-    assert "Invalid arguments for whoami" in bad.error["message"]
+    for version in ("2025-11-25", "2025-06-18"):
+        old = mcp(
+            secret,
+            legacy("tools/call", {"name": "delete_everything"}),
+            headers={"MCP-Protocol-Version": version},
+        )
+        assert old.error["code"] == protocol.INVALID_PARAMS, version
+
+
+def test_bad_arguments_are_a_tool_error_the_model_can_read_from_2025_11_25(mcp, secret):
+    # The revisions from 2025-11-25 on make input validation a tool execution error (an `isError`
+    # result), because a JSON-RPC error would not reach the model, so it could not correct itself.
+    message = modern("tools/call", {"name": "whoami", "arguments": {"user_id": 1}})
+    modern_reply = mcp(secret, message)
+    assert modern_reply.status == 200 and "error" not in modern_reply.body
+    assert modern_reply.result["isError"] is True
+    assert modern_reply.result["resultType"] == "complete"
+    text = modern_reply.result["content"][0]["text"]
+    assert "Invalid arguments for whoami" in text and "user_id" in text
+    assert modern_reply.structured["error"] == {"code": "invalid_arguments", "detail": text}
+
+    legacy_message = legacy("tools/call", {"name": "whoami", "arguments": {"user_id": 1}})
+    newer = mcp(secret, legacy_message, headers={"MCP-Protocol-Version": "2025-11-25"})
+    assert newer.status == 200 and "error" not in newer.body
+    assert newer.result["isError"] is True
+    assert newer.result["content"][0]["text"] == text
+    assert "resultType" not in newer.result  # a legacy result has the plain shape
+
+
+def test_bad_arguments_are_invalid_params_in_the_older_revisions(mcp, secret):
+    message = legacy("tools/call", {"name": "whoami", "arguments": {"user_id": 1}})
+    for headers in (
+        {"MCP-Protocol-Version": "2025-06-18"},
+        {"MCP-Protocol-Version": "2025-03-26"},
+        {},
+    ):
+        old = mcp(secret, message, headers=headers)
+        assert old.error["code"] == protocol.INVALID_PARAMS, headers
+        assert "Invalid arguments for whoami" in old.error["message"]
 
 
 # --- Tools: access and failure through the endpoint --------------------------------------------

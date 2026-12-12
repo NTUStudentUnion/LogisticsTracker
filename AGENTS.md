@@ -508,7 +508,12 @@ entries, two "mcp-live-*" users) is harmless and its keys were revoked.
    cannot use is not described to it through the complaints about its arguments.
 3. Arguments are validated against the tool's `inputSchema`, and any string in them holding a NUL or an
    unpaired surrogate is refused (`schemas.unstorable_text`: valid JSON, but PostgreSQL and UTF-8 cannot
-   take it); a mismatch is `-32602` "Invalid arguments for ...". Nothing is run first.
+   take it). A mismatch is "Invalid arguments for ...", and nothing is run. How it is sent depends on the
+   revision the client speaks (`protocol.InvalidArguments`): from 2025-11-25 on, input validation is a
+   *tool execution error*, so it is an `isError` result (`code` `invalid_arguments`) that the model reads and
+   corrects; in 2025-06-18 and 2025-03-26 (and a request with no version header, taken as 2025-03-26) it is
+   a `-32602` protocol error. Arguments that are not even an object, and an unknown tool, are `-32602` in
+   every revision.
 4. The handler runs in `with audit.via("MCP: <key name>"), transaction.atomic()`: its own savepoint,
    inside the request's transaction. The result is built (and size-checked) inside it too.
 5. A `DomainError` / `Conflict`, a Django or DRF `ValidationError`, `PermissionDenied`, `Http404` or DRF
@@ -1254,8 +1259,9 @@ Recorded so they can be revisited; none contradict section 2.
   start-up, not a surprise on the first call.
 - The access check runs **before** argument validation: a tool the key cannot use is answered with
   "You do not have permission" (an `isError` result, so the model reads it) and never with schema
-  complaints that would describe it. An unknown tool and bad arguments are `-32602` protocol errors,
-  as the spec says; every business failure is an `isError` result so the assistant can adjust.
+  complaints that would describe it. An unknown tool is a `-32602` protocol error, as the spec says; every
+  business failure is an `isError` result so the assistant can adjust, and so is (from revision 2025-11-25)
+  an argument that breaks the input schema: see the next item.
 - Tool arguments are validated with `jsonschema` against the very schema the assistant was shown, so
   the contract and its enforcement cannot drift. Every input schema must be a closed object
   (`additionalProperties: false`); results are capped at 64 KB and lists at 50 rows a page, because a
@@ -1294,8 +1300,17 @@ Recorded so they can be revisited; none contradict section 2.
   `data.code` slug (and the standard `-32600`), not Django's HTML or DRF's `{"detail"}`, so a client
   parsing JSON-RPC never meets another shape. The `404` of the kill switch is the one exception: a plain
   `{"detail"}`, like any missing route.
-- Arguments holding NUL or an unpaired surrogate are refused as `-32602` by the dispatcher for every
-  tool, instead of each tool guarding against what PostgreSQL and UTF-8 cannot take.
+- Arguments holding NUL or an unpaired surrogate are refused by the dispatcher for every tool (as invalid
+  arguments, see below), instead of each tool guarding against what PostgreSQL and UTF-8 cannot take.
+- **Invalid arguments are an `isError` result from revision 2025-11-25 on, and `-32602` before it.** The
+  brief asked for `-32602`, which was what revisions 2025-06-18 and 2025-03-26 say ("Invalid arguments" is a
+  protocol error there). Revisions 2025-11-25 and 2026-07-28 moved input validation to *tool execution
+  errors* ("Invalid tool arguments are instead reported as tool execution errors, with `isError` set to
+  true"), because a JSON-RPC error never reaches the model and so it cannot correct itself. Found when the
+  responses were compared with the live specification. `McpServer.call_tool` raises
+  `protocol.InvalidArguments` (a `ProtocolError` carrying both forms) and the protocol layer, which knows the
+  era, sends the form that revision wants. An unknown tool, a missing tool name and `arguments` that are not
+  an object remain `-32602` in every revision (a request that fails the `CallToolRequest` schema).
 - Read tools **borrow the REST API's queryset builder, `FilterSet`, `SearchFilter` and serializer** instead
   of writing their own queries. The builders were extracted from the viewsets (`item_queryset()` and
   friends) so that REST and MCP call one function; a tool cannot drift from what the web app shows, and a

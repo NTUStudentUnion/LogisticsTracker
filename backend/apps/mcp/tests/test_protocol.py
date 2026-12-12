@@ -18,6 +18,7 @@ from apps.mcp.protocol import (
     PARSE_ERROR,
     SUPPORTED_VERSIONS,
     UNSUPPORTED_PROTOCOL_VERSION,
+    InvalidArguments,
     ProtocolError,
     Transport,
 )
@@ -27,6 +28,12 @@ CAPS = protocol.META_CLIENT_CAPABILITIES
 SERVER_INFO = {"name": "fake-server", "version": "9.9"}
 ECHO_TOOL = {"name": "echo", "description": "Echo", "inputSchema": {"type": "object"}}
 OK_RESULT = {"content": [{"type": "text", "text": "ok"}], "isError": False}
+BAD_ARGUMENTS_TEXT = "Invalid arguments for picky: limit: 999 is greater than the maximum of 50"
+BAD_ARGUMENTS_RESULT = {
+    "content": [{"type": "text", "text": BAD_ARGUMENTS_TEXT}],
+    "structuredContent": {"error": {"code": "invalid_arguments", "detail": BAD_ARGUMENTS_TEXT}},
+    "isError": True,
+}
 
 
 class FakeServer:
@@ -50,6 +57,8 @@ class FakeServer:
             raise RuntimeError("secret table name leaked")
         if name == "missing":
             raise ProtocolError(INVALID_PARAMS, "Unknown tool: missing")
+        if name == "picky":
+            raise InvalidArguments(BAD_ARGUMENTS_TEXT, BAD_ARGUMENTS_RESULT)
         return OK_RESULT
 
 
@@ -503,6 +512,54 @@ def test_a_protocol_error_from_the_application_is_passed_on(server):
         "id": 4,
         "error": {"code": INVALID_PARAMS, "message": "Unknown tool: missing"},
     }
+
+
+# --- Arguments that fail the schema: a result or a JSON-RPC error, by revision -------------------
+# 2025-11-25 and 2026-07-28 make input validation a tool execution error, so the model sees the
+# complaint and corrects itself; 2025-06-18 and 2025-03-26 call it a protocol error.
+def test_bad_arguments_are_an_error_result_in_the_modern_revision(server):
+    reply = run(modern("tools/call", 6, name="picky"), server, headers("tools/call", "picky"))
+    assert reply.status == 200
+    result = reply.body["result"]
+    assert reply.body["id"] == 6 and "error" not in reply.body
+    assert result["isError"] is True
+    assert result["content"] == BAD_ARGUMENTS_RESULT["content"]
+    assert result["resultType"] == "complete"  # decorated like any other modern result
+    assert result["_meta"] == {protocol.META_SERVER_INFO: SERVER_INFO}
+
+
+def test_bad_arguments_are_an_error_result_in_revision_2025_11_25(server):
+    reply = run(legacy("tools/call", 6, name="picky"), server, headers(version="2025-11-25"))
+    assert reply.status == 200
+    assert reply.body == {"jsonrpc": "2.0", "id": 6, "result": BAD_ARGUMENTS_RESULT}
+
+
+@pytest.mark.parametrize("version", ["2025-06-18", "2025-03-26"])
+def test_bad_arguments_are_invalid_params_before_revision_2025_11_25(server, version):
+    reply = run(legacy("tools/call", 6, name="picky"), server, headers(version=version))
+    assert reply.status == 200
+    assert reply.body == {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "error": {"code": INVALID_PARAMS, "message": BAD_ARGUMENTS_TEXT},
+    }
+
+
+def test_bad_arguments_without_a_version_header_are_taken_as_the_oldest_revision(server):
+    reply = run(legacy("tools/call", 6, name="picky"), server)  # no MCP-Protocol-Version header
+    assert error_of(reply) == {"code": INVALID_PARAMS, "message": BAD_ARGUMENTS_TEXT}
+
+
+def test_a_malformed_tools_call_is_invalid_params_in_every_revision(server):
+    for version in SUPPORTED_VERSIONS:
+        message = (
+            modern("tools/call", name="echo", arguments=[1])
+            if version == LATEST_VERSION
+            else legacy("tools/call", name="echo", arguments=[1])
+        )
+        reply = run(message, server, headers("tools/call", "echo", version=version))
+        assert error_of(reply)["code"] == INVALID_PARAMS, version
+    assert server.calls == []
 
 
 # --- Internal errors ---------------------------------------------------------------------------

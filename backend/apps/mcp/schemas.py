@@ -1,8 +1,8 @@
 """Checking a tool call's arguments against the tool's `inputSchema` (JSON Schema 2020-12).
 
 The schema is the contract the assistant was shown, so it is also what is enforced: a call that
-breaks it is refused as invalid params before any handler runs, and a handler can rely on the shape
-(types, enums, limits, no unknown keys) without re-checking it.
+breaks it is refused before any handler runs (`protocol.InvalidArguments`), and a handler can rely
+on the shape (types, enums, limits, no unknown keys) without re-checking it.
 """
 
 import re

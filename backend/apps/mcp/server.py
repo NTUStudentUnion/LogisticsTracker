@@ -6,7 +6,9 @@ through the same steps every time, whichever tool it is:
 1. the tool must exist (an unknown name is a protocol error, `-32602`);
 2. the key must be allowed to use it (`registry.refusal`: its scope, then its owner's current
    permissions), otherwise an `isError` result that says so;
-3. the arguments must match the tool's input schema (`-32602` if not);
+3. the arguments must match the tool's input schema (otherwise `InvalidArguments`, which the
+   protocol layer answers as an `isError` result or as `-32602`, whichever the client's revision
+   calls for);
 4. the handler runs inside its own savepoint, tagged `via` the key, so a refusal part-way through
    leaves nothing behind (`ATOMIC_REQUESTS` cannot know about a failure that is only a result);
 5. a failure the person can act on (a broken rule, a validation message, a missing record) becomes
@@ -31,7 +33,7 @@ from apps.accounts.models import AccessToken
 from apps.core.exceptions import DomainError
 
 from . import registry, results, schemas
-from .protocol import INVALID_PARAMS, ProtocolError
+from .protocol import INVALID_PARAMS, InvalidArguments, ProtocolError
 
 logger = logging.getLogger(__name__)
 
@@ -114,8 +116,12 @@ class McpServer:
         if not found and (where := schemas.unstorable_text(arguments)) is not None:
             found = [f"{where}: text may not contain NUL or unpaired surrogate characters"]
         if found:
-            raise ProtocolError(
-                INVALID_PARAMS, f"Invalid arguments for {spec.name}: {'; '.join(found)}"
+            message = f"Invalid arguments for {spec.name}: {'; '.join(found)}"
+            # Nothing has run. How the complaint reaches the client depends on the protocol revision
+            # it speaks (an `isError` result from 2025-11-25 on, `-32602` before), which only the
+            # protocol layer knows, so both forms are handed to it.
+            raise InvalidArguments(
+                message, self._finish(spec, results.fail(message, code="invalid_arguments"))
             )
 
         context = registry.ToolContext(self.token)
