@@ -25,6 +25,9 @@ x-backend-env: &backend-env
   SMTP_HOST: ${SMTP_HOST:-mailpit}
   SMTP_PORT: ${SMTP_PORT:-1025}
   SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+  # Equipment photos: a directory on the `media` volume (below) unless this says gcs.
+  MEDIA_BACKEND: ${MEDIA_BACKEND:-filesystem}
+  GS_BUCKET_NAME: ${GS_BUCKET_NAME:-}
 
 x-backend: &backend
   build:
@@ -67,8 +70,16 @@ services:
       db:
         condition: service_healthy
 
+  # The only service that reads or writes equipment photos, so it alone mounts the `media` volume
+  # (keeping the bind mount of the source, which a `volumes:` key here would otherwise replace).
   api:
     <<: *backend
+    environment:
+      <<: *backend-env
+      MEDIA_ROOT: /data/media
+    volumes:
+      - ./backend:/app
+      - media:/data/media
     ports:
       - "127.0.0.1:8000:8000"
 
@@ -104,3 +115,4 @@ services:
 
 volumes:
   pgdata:
+  media: # equipment photos; `docker compose down -v` wipes it with the database

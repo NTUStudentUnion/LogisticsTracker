@@ -48,6 +48,11 @@ COPY --chown=app:app . .
 RUN SECRET_KEY=build-only DATABASE_URL=sqlite:////tmp/build.db \
     python manage.py collectstatic --noinput \
     && rm -f /tmp/build.db
+# Equipment photos (MEDIA_BACKEND=filesystem) live on a volume mounted here. Docker gives a fresh
+# named volume the ownership of the image's directory at the mount point, so creating it owned by
+# the app user is what makes the volume writable by uid 10001. A volume that already exists, or a
+# host directory bind-mounted instead, keeps its own ownership and must be chowned to 10001.
+RUN mkdir -p /data/media && chown app:app /data/media
 USER app
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

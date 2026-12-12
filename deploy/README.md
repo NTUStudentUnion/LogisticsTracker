@@ -6,10 +6,12 @@ Docker Engine and the Compose plugin, and nothing else.
 ```
 internet ──► web (Caddy: serves the SPA, proxies /api /static /django-admin)
                  └──► api (gunicorn) ──► db (PostgreSQL)
+                          └──► media volume (equipment photos)
              worker (sends queued emails, runs reminders and the weekly digest) ──► db
 ```
 
 Only `web` is published. The API and the database are reachable only on Compose's internal network.
+Two Docker volumes hold state: `pgdata` (the database) and `media` (the equipment photos).
 
 ## 1. First deployment
 
@@ -48,6 +50,27 @@ Set `SITE_ADDRESS` to choose how Caddy listens:
 Session and CSRF cookies are HTTPS-only (`SECURE_COOKIES=true`). If you try the stack over plain HTTP
 with no TLS anywhere, set `SECURE_COOKIES=false` or sign-in will appear to succeed and then drop you
 back at the login page. Do not run that way in production.
+
+### Equipment photos
+
+Photos (up to 8 per item, each re-encoded and stripped of metadata such as GPS location) are private:
+there is no public URL and no `/media/` route, and the API serves a photo only to a signed-in person
+who may see equipment. `MEDIA_BACKEND` chooses where the files are kept:
+
+| `MEDIA_BACKEND` | Where the files live | What you do |
+|---|---|---|
+| `filesystem` (the default) | The `media` Docker volume, mounted at `/data/media` in the `api` container | Nothing. `./deploy/backup.sh` includes it (section 4). |
+| `gcs` | A Google Cloud Storage bucket named by `GS_BUCKET_NAME` | Create a **private** bucket (public access prevention on). There is no key in `.env`: credentials are Application Default Credentials, so on a Compose host the VM needs an attached service account that can read, write and delete objects in the bucket. The `media` volume stays unused. The backup script cannot see the bucket, so protect it yourself (object versioning, or scheduled copies). |
+
+The API image runs as a non-root user (uid 10001) and creates `/data/media` owned by it. Docker gives
+a *new* named volume the ownership of the directory it is mounted over, which is why the `media`
+volume is writable with no setup. If you replace the volume with a bind mount (for example
+`./media:/data/media`) or reuse a volume that already exists, Docker keeps that directory's own
+owner, and you must hand it over once: `sudo chown -R 10001:10001 ./media`. The symptom of getting it
+wrong is a failed photo upload with `Permission denied` under `/data/media` in
+`docker compose -f compose.prod.yaml logs api`.
+
+Only `api` mounts the volume; the worker never touches photos.
 
 ## 2. Microsoft Entra ID (sign-in and email)
 
@@ -169,3 +192,4 @@ digest day, low-stock level) live under *Settings* in the app.
 | Emails stay "waiting to send" | The `worker` is not running, or the transport is misconfigured; see *Email outbox* for the error. |
 | 400 Bad Request on every page | `ALLOWED_HOSTS` does not include the hostname people use. |
 | 403 on saving anything | `CSRF_TRUSTED_ORIGINS` (defaults to `PUBLIC_BASE_URL`) does not match the address in the browser. |
+| Uploading a photo fails with a server error, and `logs api` says `Permission denied` under `/data/media` | The media directory is not owned by uid 10001 (a bind mount or an older volume). `chown -R 10001:10001` it; see *Equipment photos*. |

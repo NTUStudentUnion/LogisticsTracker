@@ -15,7 +15,6 @@ venv/
 htmlcov/
 *.egg-info/
 backend/staticfiles/
-backend/media/
 backend/schema.yml
 
 # Node
@@ -39,6 +38,10 @@ Thumbs.db
 pgdata/
 *.log
 *.sqlite3
+
+# Uploaded equipment photos (MEDIA_ROOT outside Docker defaults to backend/media; a bind-mounted or
+# copied-out media directory is covered too). Never commit uploads.
+media/
 
 # Claude Code local state
 .claude/settings.local.json

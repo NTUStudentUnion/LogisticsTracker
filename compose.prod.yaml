@@ -31,6 +31,11 @@ x-backend-env: &backend-env
   SMTP_USER: ${SMTP_USER:-}
   SMTP_PASSWORD: ${SMTP_PASSWORD:-}
   SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+  # Equipment photos: files on the `media` volume (below), or a private Cloud Storage bucket with
+  # MEDIA_BACKEND=gcs and GS_BUCKET_NAME (credentials come from the host's Application Default
+  # Credentials, not from this file). Photos are never served from a public URL either way.
+  MEDIA_BACKEND: ${MEDIA_BACKEND:-filesystem}
+  GS_BUCKET_NAME: ${GS_BUCKET_NAME:-}
 
 x-backend: &backend
   build:
@@ -69,9 +74,18 @@ services:
       db:
         condition: service_healthy
 
+  # The image's own healthcheck probes /healthz; it is what `web` waits for.
+  #
+  # The only service that reads or writes equipment photos, so it alone mounts the `media` volume.
+  # The image creates /data/media owned by its non-root user (uid 10001), and a fresh named volume
+  # inherits that, so no manual chown is needed.
   api:
     <<: *backend
-    # The image's own healthcheck probes /healthz; it is what `web` waits for.
+    environment:
+      <<: *backend-env
+      MEDIA_ROOT: /data/media
+    volumes:
+      - media:/data/media
 
   # Sends queued emails and runs the scheduled reminders and weekly digest. It serves no HTTP, so
   # the image's HTTP healthcheck does not apply.
@@ -103,5 +117,6 @@ services:
 
 volumes:
   pgdata:
+  media: # equipment photos (MEDIA_BACKEND=filesystem); deploy/backup.sh archives it with the database
   caddy_data:
   caddy_config:

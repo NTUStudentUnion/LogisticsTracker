@@ -66,8 +66,8 @@ per-user preferences, equipment photos (up to eight per item) and an audit log.
 ```
 AGENTS.md              this file
 README.md              short human intro and quick start
-compose.yaml           DEV stack (hot reload, Mailpit, bind mounts)
-compose.prod.yaml      PRODUCTION stack (built images, Caddy, restart policies)
+compose.yaml           DEV stack (hot reload, Mailpit, bind mounts, `media` volume for photos)
+compose.prod.yaml      PRODUCTION stack (built images, Caddy, restart policies, `media` volume)
 .env.example           every environment variable, documented
 backend/               Django project (see backend/README or section 6)
 frontend/              React SPA
@@ -135,9 +135,13 @@ Everything runs in Docker, so no Python is needed on the host. Frontend commands
 
 ```sh
 docker compose up --build           # db, migrate + seed, api, worker, frontend, mailpit
-docker compose down -v              # stop everything and wipe the database
+docker compose down -v              # stop everything and wipe the database AND the photos
 docker compose logs -f api worker frontend
 ```
+
+Equipment photos live on the named volume `media`, mounted at `/data/media` in the `api` service
+only (it sets `MEDIA_ROOT`; the worker never touches photos). It survives `down` and rebuilds.
+The dev `api` runs as root, so the volume needs no setup; the production image does not (below).
 
 | URL | What |
 |---|---|
@@ -537,10 +541,15 @@ and `ALLOWED_HOSTS`; production refuses the development `SECRET_KEY`. Cookies ar
 (`SECURE_COOKIES`) and the Django admin is off (`ENABLE_ADMIN`) unless set. Back up with
 `deploy/backup.sh`; restore with `deploy/restore.sh <file> --yes`.
 
-Photo storage is set by `MEDIA_BACKEND` (`filesystem` by default, with `MEDIA_ROOT`; or `gcs` with
-`GS_BUCKET_NAME`). With the filesystem backend the media directory must be a volume that is
-included in backups and writable by the container's user; with `gcs` the bucket must be private
-(public access prevention on) and the service account needs object read, write and delete on it.
+Photo storage is set by `MEDIA_BACKEND` (`filesystem` by default; or `gcs` with `GS_BUCKET_NAME`),
+passed through by both Compose files and documented in `.env.example`. With the filesystem backend
+the files are on the named volume `media`, mounted at `/data/media` in `api` only, where the
+Compose file sets `MEDIA_ROOT` (it is not read from `.env`). The prod image runs as uid 10001 and its
+Dockerfile creates `/data/media` owned by that user: Docker gives a **new** named volume the
+ownership of the image's directory, so the volume is writable with no setup. A volume that already
+exists, or a bind-mounted host directory, keeps its own owner and needs `chown -R 10001:10001`.
+With `gcs` the bucket must be private (public access prevention on) and the service account (ADC;
+no key in the environment) needs object read, write and delete on it.
 
 ## 14. Gotchas
 
@@ -557,6 +566,10 @@ included in backups and writable by the container's user; with `gcs` the bucket 
   `${VAR:-default}` does not work in `package.json` scripts on Windows.
 - **Bind mounts and file watching.** Docker Desktop does not forward file events, so the dev
   container turns Vite polling on (`VITE_USE_POLLING`).
+- **`localhost` can hang on Windows after a container restart.** Docker Desktop's IPv6 port forward
+  (`[::1]`) can stall a published port once its container has been recreated (symptom: `curl
+  http://localhost:8080` times out while `http://127.0.0.1:8080` answers at once). Use `127.0.0.1`
+  when testing from the host; it is not a bug in the stack.
 - **Dev server binds to localhost** on the host. Only the container binds `0.0.0.0`. Do not expose
   the dev server (dev login) to a network.
 - **Dev users look "invited".** Dev login bypasses Microsoft, so `microsoft_oid` stays empty and the
@@ -582,6 +595,9 @@ included in backups and writable by the container's user; with `gcs` the bucket 
   `media.save` treats a rename as an error and undoes it; call it rather than `save()` directly.
 - **Empty directories stay.** Deleting a photo's files leaves `items/<id>/` behind on the
   filesystem backend. That is harmless and invisible on GCS.
+- **The media volume's owner is set once, by the image.** A volume that already exists, or a bind
+  mount, is not re-chowned when the image changes, so uploads fail with `Permission denied` under
+  `/data/media` (see section 13). The Dockerfile's `chown` only helps a volume created afterwards.
 
 ## 15. Decisions made while building (not asked of the owner)
 
@@ -596,6 +612,10 @@ Recorded so they can be revisited; none contradict section 2.
 - Rows in lists (committees, locations, conditions, items) are switched off, not deleted.
 - Garet is wired as an optional font slot (files not supplied); Poppins stands in until then.
 - Yarn classic 1.x, as requested; the lockfile is `yarn.lock`.
+- Photos live on a named Docker volume (not a host bind mount) in both stacks, mounted in `api` only:
+  a named volume takes its ownership from the image, so the non-root production user can write to
+  it with no host-side `chown`, and it works the same on Linux and Docker Desktop. `MEDIA_ROOT` is
+  fixed by the Compose files rather than read from `.env`, because it must match the mount path.
 - Photos keep **no original**: they are decoded, rebuilt from pixels and re-encoded as WebP, so
   metadata cannot leak and there is one format to serve. The cost is that an upload cannot be
   re-processed later (for example to a bigger size); ask for the photo again if that is needed.

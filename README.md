@@ -31,7 +31,7 @@ docker compose up --build
 The first start applies migrations and loads the default roles, committees, locations and return
 conditions. Source is bind-mounted, so edits to the backend and frontend reload automatically.
 
-To start again from an empty database: `docker compose down -v`.
+To start again from an empty database (and no photos): `docker compose down -v`.
 
 ## Deploy it
 
