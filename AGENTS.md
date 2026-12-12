@@ -345,6 +345,16 @@ and is not part of the REST API.
   lists and the audit log).
 - **Revoking** is soft: `revoked_at` is set and the row stays for the audit trail. It is idempotent
   and only the owner may do it. Deactivating the user is the administrator's kill switch.
+- **Managing keys** is `AccessTokenViewSet` (`/api/v1/me/tokens/`, in `api.py`): list, create, and
+  `DELETE` to revoke, for any signed-in person's *own* keys (other people's are a `404`). It names
+  `SessionAuthentication401` as its only authentication class, so a key can never mint, list or
+  revoke keys. The create response is the only place the key appears and is sent `Cache-Control:
+  no-store`. See section 10 for the shapes.
+- **Keys are useless on the REST API, and a test enforces it.** `test_token_api.py` walks every DRF
+  endpoint under `/api/v1/` and `/api/auth/` (`EndpointEnumerator`, so a new route is covered without
+  anyone remembering) and requires each to answer a request carrying an administrator's key exactly as
+  it answers a stranger, and `401` unless it is on the short list of public endpoints. Adding an
+  endpoint that answers without sign-in therefore fails that test until the list is updated on purpose.
 - **Audit.** `token.created` and `token.revoked` against the token (entity `accesstoken`): the summary
   holds the name and the scope, never the secret or the hash.
 - **The secret must not leak.** `IssuedToken.secret` is left out of `repr`; `create_token` and
@@ -553,8 +563,9 @@ it checks what ships. Status tones are also held apart from one another by a col
   writes need the CSRF token from the `csrftoken` cookie in an `X-CSRFToken` header.
 - `401` = not signed in (the SPA sends the user to sign-in). `403` = signed in but not allowed.
 - Lists are paginated `{count, next, previous, results}` (25 per page, `?page=`), except the small
-  catalogue lists (committees, locations, conditions), roles, the permission catalogue and an item's
-  photos (at most 8), which return plain arrays. Settings is a single object.
+  catalogue lists (committees, locations, conditions), roles, the permission catalogue, an item's
+  photos (at most 8) and the signed-in person's access keys, which return plain arrays. Settings is
+  a single object.
   Filtering, `?search=` and `?ordering=` are available where the schema lists them.
 - Workflow steps are `POST` actions, not state PATCHes: `loans/{id}/approve|reject|cancel|issue|returns`
   and `storage/entries/{id}/approve|reject|cancel|complete`. Loans and storage entries have no
@@ -574,6 +585,16 @@ it checks what ships. Status tones are also held apart from one another by a col
   /api/v1/me/`, where only `display_name`, `phone` and `theme` are writable. An unknown `theme` is a
   `400` keyed on `theme`. Name and phone changes are audited as `profile.updated`; theme changes
   are not, because switching appearance is a preference, not a change to the record.
+- **Access keys** (`/api/v1/me/tokens/`; session sign-in only, any signed-in person, their own keys):
+  `GET` lists them as a plain array, newest first, including revoked and expired ones (`id`, `name`,
+  `prefix`, `scope` `read` or `read_write`, `status` `active`, `expired` or `revoked`, `expires_at`,
+  `created_at`, `last_used_at`, `revoked_at`; never the key or its hash). `POST` takes `name` (required,
+  at most 60), `scope` (default `read`) and `expires_in_days` (30, 90 default, or 365) and answers `201`
+  with the same fields plus `token`, the key itself: **the only time it is ever shown** (the response
+  is `no-store`). Errors: a bad name, scope or lifetime is a `400` keyed on that field; an eleventh
+  active key is a `409` `token_limit`. `DELETE .../{id}/` revokes (`204`, also when already revoked; a
+  key that is not yours is a `404`). There is no `GET`, `PATCH` or `PUT` on one key. Creating and
+  revoking are audited as `token.created` and `token.revoked`.
 - The OpenAPI schema is the contract: `/api/schema/`. Keep it warning-free (`--fail-on-warn`).
 
 ### Permission codes
@@ -838,3 +859,11 @@ Recorded so they can be revisited; none contradict section 2.
   Revoking someone else's key is out of scope: administrators deactivate the user instead.
 - A key's name may not contain `lt_pat_`, so a person who pastes the key into the name box (the most
   likely accident) cannot put the secret into the key list or the audit log.
+- The key list is a plain array (not paginated) that also shows revoked and expired keys, because the
+  Profile page lists them with their status; the cap of ten applies to *active* keys, so the list stays
+  short in practice. Revoking is `DELETE` (soft), idempotent (`204` again, one audit entry), and a
+  key that is not yours is a `404` rather than a `403`, so ids of other people's keys are not
+  confirmed. The `expires_in_days` field is an integer enum (30, 90, 365) in the OpenAPI schema.
+- The security-critical rule "a key works only at the MCP endpoint" is enforced by what the REST API
+  *does not* have (no token authentication class) and proven by a walk over every endpoint, rather than
+  by a deny-list of header values that a new endpoint could forget.

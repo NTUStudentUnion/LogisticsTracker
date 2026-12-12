@@ -571,6 +571,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/tokens/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The signed-in person's own access keys, newest first, including revoked and expired ones. A key itself is never included: it is shown once, when it is created. */
+        get: operations["me_tokens_list"];
+        put?: never;
+        /** @description Create an access key. The key itself is in the `token` field of this response only: it is not stored and cannot be shown again. */
+        post: operations["me_tokens_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/tokens/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Revoke an access key at once. Revoking a key that is already revoked is fine. */
+        delete: operations["me_tokens_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/permissions/": {
         parameters: {
             query?: never;
@@ -931,6 +966,65 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description One of the signed-in person's access keys. Never carries the key itself or its hash. */
+        AccessToken: {
+            readonly id: number;
+            /** @description What the key is for, e.g. 'Laptop assistant'. */
+            readonly name: string;
+            /** @description The first characters of the key, for display. */
+            readonly prefix: string;
+            readonly scope: components["schemas"]["TokenScopeEnum"];
+            readonly status: components["schemas"]["TokenStatusEnum"];
+            /** Format: date-time */
+            readonly expires_at: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly last_used_at: string | null;
+            /** Format: date-time */
+            readonly revoked_at: string | null;
+        };
+        AccessTokenCreateRequest: {
+            /** @description What the key is for, e.g. 'Laptop assistant'. */
+            name: string;
+            /**
+             * @description Read only can look things up; read and act can also make requests and decisions.
+             *
+             *     * `read` - Read only
+             *     * `read_write` - Read and act
+             * @default read
+             */
+            scope?: components["schemas"]["TokenScopeEnum"];
+            /**
+             * @description How long the key works for. There is no key that never expires.
+             *
+             *     * `30` - 30 days
+             *     * `90` - 90 days
+             *     * `365` - 365 days
+             * @default 90
+             */
+            expires_in_days?: components["schemas"]["ExpiresInDaysEnum"];
+        };
+        /** @description The response to creating a key: the key, once, and then never again. */
+        AccessTokenCreated: {
+            readonly id: number;
+            /** @description What the key is for, e.g. 'Laptop assistant'. */
+            readonly name: string;
+            /** @description The first characters of the key, for display. */
+            readonly prefix: string;
+            readonly scope: components["schemas"]["TokenScopeEnum"];
+            readonly status: components["schemas"]["TokenStatusEnum"];
+            /** Format: date-time */
+            readonly expires_at: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly last_used_at: string | null;
+            /** Format: date-time */
+            readonly revoked_at: string | null;
+            /** @description The key itself. It is shown here once and cannot be recovered; copy it now. */
+            readonly token: string;
+        };
         ApproveRequest: {
             /** @default  */
             note?: string;
@@ -1062,6 +1156,13 @@ export interface components {
          * @enum {string}
          */
         EmailStatusEnum: "pending" | "sent" | "failed" | "cancelled";
+        /**
+         * @description * `30` - 30 days
+         *     * `90` - 90 days
+         *     * `365` - 365 days
+         * @enum {integer}
+         */
+        ExpiresInDaysEnum: 30 | 90 | 365;
         InventorySummary: {
             item_count: number;
             low_stock_count: number;
@@ -1792,6 +1893,19 @@ export interface components {
          * @enum {string}
          */
         ThemeEnum: "system" | "light" | "dark";
+        /**
+         * @description * `read` - Read only
+         *     * `read_write` - Read and act
+         * @enum {string}
+         */
+        TokenScopeEnum: "read" | "read_write";
+        /**
+         * @description * `active` - Active
+         *     * `expired` - Expired
+         *     * `revoked` - Revoked
+         * @enum {string}
+         */
+        TokenStatusEnum: "active" | "expired" | "revoked";
         User: {
             readonly id: number;
             /** Format: email */
@@ -3134,6 +3248,69 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Preference"][];
                 };
+            };
+        };
+    };
+    me_tokens_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessToken"][];
+                };
+            };
+        };
+    };
+    me_tokens_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessTokenCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessTokenCreated"];
+                };
+            };
+        };
+    };
+    me_tokens_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this access token. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

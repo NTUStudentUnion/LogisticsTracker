@@ -1,8 +1,9 @@
 """Administration API: users (invitations), roles and the permission catalogue."""
 
 from django.db.models import Count
+from django.utils.cache import add_never_cache_headers
 from drf_spectacular.utils import extend_schema
-from rest_framework import generics, serializers
+from rest_framework import generics, mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -13,10 +14,19 @@ from apps.core.exceptions import Conflict
 from apps.core.permissions import RolePermission
 from apps.core.viewsets import AuditedModelViewSet, diff, snapshot
 
+from .authentication import SessionAuthentication401
 from .emails import send_invitation
-from .models import Role, User
+from .models import AccessToken, Role, User
 from .permissions import PERMISSION_CODES
-from .serializers import MeSerializer, PermissionDefSerializer, permission_catalogue
+from .serializers import (
+    AccessTokenCreatedSerializer,
+    AccessTokenCreateSerializer,
+    AccessTokenSerializer,
+    MeSerializer,
+    PermissionDefSerializer,
+    permission_catalogue,
+)
+from .services import create_token, revoke_token
 
 
 def _other_active_admins(exclude: User):
@@ -234,3 +244,63 @@ class PermissionCatalogueView(APIView):
     @extend_schema(responses=PermissionDefSerializer(many=True))
     def get(self, request):
         return Response(permission_catalogue())
+
+
+class AccessTokenViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
+    """`/me/tokens/`: the signed-in person's own access keys for AI assistants.
+
+    Session sign-in only. An access key can never create or manage keys, so this is not left to
+    the project default: the one authentication class is named here, and a `Bearer` header is
+    simply not looked at. Any signed-in person may manage their own keys; nobody can see or revoke
+    anyone else's (they are not in the queryset, so they are a 404).
+    """
+
+    authentication_classes = [SessionAuthentication401]
+    permission_classes = [RolePermission]
+    permission_map = {"list": (), "create": (), "destroy": ()}
+    serializer_class = AccessTokenSerializer
+    pagination_class = None
+    filter_backends: list = []
+    queryset = AccessToken.objects.all()
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):  # schema generation has no signed-in user
+            return AccessToken.objects.none()
+        return AccessToken.objects.filter(user=self.request.user).order_by("-created_at", "-id")
+
+    @extend_schema(
+        description=(
+            "The signed-in person's own access keys, newest first, including revoked and expired "
+            "ones. A key itself is never included: it is shown once, when it is created."
+        )
+    )
+    def list(self, request, *args, **kwargs):
+        return super().list(request, *args, **kwargs)
+
+    @extend_schema(
+        request=AccessTokenCreateSerializer,
+        responses={201: AccessTokenCreatedSerializer},
+        description=(
+            "Create an access key. The key itself is in the `token` field of this response only: "
+            "it is not stored and cannot be shown again."
+        ),
+    )
+    def create(self, request):
+        form = AccessTokenCreateSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        issued = create_token(request.user, **form.validated_data)
+        data = {**AccessTokenCreatedSerializer(issued.token).data, "token": issued.secret}
+        response = Response(data, status=status.HTTP_201_CREATED)
+        add_never_cache_headers(response)  # the one response that holds a secret: never cached
+        return response
+
+    @extend_schema(
+        request=None,
+        responses={204: None},
+        description="Revoke an access key at once. Revoking a key that is already revoked is fine.",
+    )
+    def destroy(self, request, *args, **kwargs):
+        return super().destroy(request, *args, **kwargs)
+
+    def perform_destroy(self, instance):
+        revoke_token(instance, self.request.user)

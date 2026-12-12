@@ -3,7 +3,13 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
-from apps.accounts.api import PermissionCatalogueView, ProfileView, RoleViewSet, UserViewSet
+from apps.accounts.api import (
+    AccessTokenViewSet,
+    PermissionCatalogueView,
+    ProfileView,
+    RoleViewSet,
+    UserViewSet,
+)
 from apps.audit.api import AuditViewSet
 from apps.catalog.api import CommitteeViewSet, ConditionViewSet, LocationViewSet
 from apps.core.api import PublicSettingsView, SiteSettingsView
@@ -27,6 +33,7 @@ router.register(r"items/(?P<item_id>[0-9]+)/images", ItemImageViewSet, basename=
 router.register("loans", LoanViewSet, basename="loan")
 router.register("storage/entries", StorageEntryViewSet, basename="storage-entry")
 router.register("emails", EmailMessageViewSet, basename="email")
+router.register("me/tokens", AccessTokenViewSet, basename="my-token")
 
 urlpatterns = [
     path("me/", ProfileView.as_view(), name="profile"),

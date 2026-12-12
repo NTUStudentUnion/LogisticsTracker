@@ -194,6 +194,8 @@ SPECTACULAR_SETTINGS = {
         "LoanStatusEnum": "apps.loans.models.LoanStatus",
         "EmailStatusEnum": "apps.notifications.models.EmailMessage.Status",
         "StorageStatusEnum": "apps.storage.models.StorageStatus",
+        "TokenScopeEnum": "apps.accounts.models.TokenScope",
+        "TokenStatusEnum": "apps.accounts.models.TokenStatus",
     },
 }
 
