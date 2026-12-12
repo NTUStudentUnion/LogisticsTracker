@@ -8,6 +8,12 @@ ones; administrators can tick it for custom roles in the UI).
 Scoping convention
     `<module>.view`      see rows belonging to the user's own committees only
     `<module>.view_all`  see every committee's rows
+
+Read-only permissions
+    A permission that can only *look* is marked `read_only=True`. A personal access token with the
+    "read" scope holds only those (see `READ_ONLY_CODES`), whatever its owner's role grants. The
+    default is False, so a new permission is never usable through a read-only token until someone
+    decides it should be.
 """
 
 from dataclasses import dataclass
@@ -19,6 +25,7 @@ class PermissionDef:
     label: str
     group: str
     description: str
+    read_only: bool = False
 
 
 PERMISSIONS: tuple[PermissionDef, ...] = (
@@ -28,6 +35,7 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
         "View inventory",
         "Inventory",
         "See union equipment and how many of each are available to borrow.",
+        read_only=True,
     ),
     PermissionDef(
         "inventory.manage",
@@ -41,12 +49,14 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
         "View own committee's loans",
         "Loans",
         "See loans and requests belonging to the user's own committees.",
+        read_only=True,
     ),
     PermissionDef(
         "loans.view_all",
         "View all loans",
         "Loans",
         "See every committee's loans and requests.",
+        read_only=True,
     ),
     PermissionDef(
         "loans.request",
@@ -66,12 +76,14 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
         "View own committee's storage",
         "Storage",
         "See items stored by, and storage requests from, the user's own committees.",
+        read_only=True,
     ),
     PermissionDef(
         "storage.view_all",
         "View all storage",
         "Storage",
         "See every committee's stored items and storage requests.",
+        read_only=True,
     ),
     PermissionDef(
         "storage.request",
@@ -109,6 +121,7 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
         "View audit log",
         "Administration",
         "See who changed what, and when.",
+        read_only=True,
     ),
     PermissionDef(
         "settings.manage",
@@ -126,6 +139,9 @@ PERMISSIONS: tuple[PermissionDef, ...] = (
 )
 
 PERMISSION_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS)
+
+# The codes a personal access token with the "read" scope may hold: looking, never changing.
+READ_ONLY_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS if p.read_only)
 
 
 def is_valid_code(code: str) -> bool:

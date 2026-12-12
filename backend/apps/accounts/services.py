@@ -1,14 +1,29 @@
-"""Who may sign in. Invite-only: a Microsoft account is accepted only if an administrator has
-already registered its email (or it was bound to an invited user before)."""
+"""Who may sign in, and the personal access tokens people use to let an AI assistant act as them.
 
-from dataclasses import dataclass
+Sign-in is invite-only: a Microsoft account is accepted only if an administrator has already
+registered its email (or it was bound to an invited user before).
+
+Personal access tokens (the bottom of this file) are created by a signed-in person, shown once,
+stored only as a hash and usable only at the MCP endpoint. The raw token must never reach a log, an
+exception message, an audit entry or any response except the one that creates it: nothing here
+formats it into text, and the functions that hold it hide their variables from Django's error
+reports.
+"""
+
+from dataclasses import dataclass, field
+from datetime import timedelta
 from enum import StrEnum
 
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
 
 from apps import audit
+from apps.core.exceptions import Conflict, DomainError
 
-from .models import User
+from . import tokens
+from .models import AccessToken, TokenScope, User
 
 
 class SignInError(StrEnum):
@@ -71,3 +86,146 @@ def resolve_microsoft_sign_in(claims: dict) -> SignInResult:
     user.save()
     audit.record(user, "auth.sign_in", user, f"{user.email} signed in with Microsoft")
     return SignInResult(user=user)
+
+
+# --- Personal access tokens -----------------------------------------------------------------------
+MAX_ACTIVE_TOKENS = 10
+# The lifetimes offered to people, in days. There is deliberately no "never expires".
+TOKEN_EXPIRY_DAYS = (30, 90, 365)
+DEFAULT_TOKEN_EXPIRY_DAYS = 90
+TOKEN_NAME_MAX_LENGTH = AccessToken._meta.get_field("name").max_length
+# `last_used_at` is written at most this often per token, so a busy assistant does not make every
+# call a write.
+LAST_USED_RESOLUTION = timedelta(minutes=1)
+
+
+@dataclass(frozen=True)
+class IssuedToken:
+    """A freshly created token together with its secret, which is shown to the person once."""
+
+    token: AccessToken
+    # Left out of repr() so the pair cannot leak through a log line or a debugger's summary.
+    secret: str = field(repr=False)
+
+
+def clean_token_name(name: str | None) -> str:
+    """The trimmed name, or a DomainError saying what is wrong with it."""
+    name = (name or "").strip()
+    if not name:
+        raise DomainError(
+            "Give the key a name so you can recognise it later.", code="name_required"
+        )
+    if len(name) > TOKEN_NAME_MAX_LENGTH:
+        raise DomainError(
+            f"Keep the key's name to {TOKEN_NAME_MAX_LENGTH} characters or fewer.",
+            code="name_too_long",
+        )
+    if tokens.TOKEN_PREFIX in name:
+        # Someone pasted the key into the wrong box. The name is shown in lists and written to the
+        # audit log, so refusing it keeps the secret out of both.
+        raise DomainError(
+            "That looks like the key itself. Name it after where it is used, such as "
+            "'Laptop assistant'.",
+            code="name_looks_like_key",
+        )
+    return name
+
+
+@transaction.atomic
+@sensitive_variables()
+def create_token(
+    user: User,
+    *,
+    name: str,
+    scope: str = TokenScope.READ,
+    expires_in_days: int = DEFAULT_TOKEN_EXPIRY_DAYS,
+) -> IssuedToken:
+    """Create a token for `user` and return it with its secret. The secret exists only here."""
+    name = clean_token_name(name)
+    if scope not in TokenScope.values:
+        raise DomainError("Choose either read only or read and act.", code="bad_scope")
+    scope = TokenScope(scope).value
+    if expires_in_days not in TOKEN_EXPIRY_DAYS:
+        choices = ", ".join(str(days) for days in TOKEN_EXPIRY_DAYS)
+        raise DomainError(f"Choose an expiry of {choices} days.", code="bad_expiry")
+
+    # Lock the owner's row so two requests made together cannot both slip under the limit.
+    User.objects.select_for_update().get(pk=user.pk)
+    now = timezone.now()
+    if AccessToken.objects.filter(user=user).active(now).count() >= MAX_ACTIVE_TOKENS:
+        raise Conflict(
+            f"You already have {MAX_ACTIVE_TOKENS} active keys. Revoke one you no longer use "
+            "before creating another.",
+            code="token_limit",
+        )
+
+    secret = tokens.generate_token()
+    token = AccessToken.objects.create(
+        user=user,
+        name=name,
+        token_hash=tokens.hash_token(secret),
+        prefix=tokens.display_prefix(secret),
+        scope=scope,
+        expires_at=now + timedelta(days=expires_in_days),
+    )
+    audit.record(
+        user,
+        "token.created",
+        token,
+        f'Created access key "{name}" ({TokenScope(scope).label.lower()})',
+        {"scope": scope, "expires_at": token.expires_at.isoformat()},
+    )
+    return IssuedToken(token=token, secret=secret)
+
+
+@transaction.atomic
+def revoke_token(token: AccessToken, actor: User) -> AccessToken:
+    """Switch a token off for good. Revoking one that is already revoked changes nothing."""
+    if token.user_id != actor.pk:
+        raise DomainError("You can only revoke your own keys.", code="not_yours", status_code=403)
+    token = AccessToken.objects.select_for_update().get(pk=token.pk)
+    if token.revoked_at is None:
+        token.revoked_at = timezone.now()
+        token.save(update_fields=["revoked_at"])
+        audit.record(
+            actor,
+            "token.revoked",
+            token,
+            f'Revoked access key "{token.name}" ({TokenScope(token.scope).label.lower()})',
+            {"scope": token.scope},
+        )
+    return token
+
+
+@sensitive_variables()
+def authenticate_bearer(raw: str | None) -> tuple[AccessToken, User] | None:
+    """The token and its owner for a raw token string, or None.
+
+    None for anything that is not a usable token: unknown, malformed, revoked, expired, or owned by
+    someone who has been deactivated. The caller answers 401 for all of them alike, so nobody can
+    tell which it was. The token is found by its hash, never by comparing secrets.
+    """
+    if not tokens.has_token_format(raw):
+        return None
+    token = (
+        AccessToken.objects.select_related("user__role")
+        .filter(token_hash=tokens.hash_token(raw))
+        .first()
+    )
+    now = timezone.now()
+    if token is None or token.status_at(now) != "active" or not token.user.is_active:
+        return None
+    _touch_last_used(token, now)
+    return token, token.user
+
+
+def _touch_last_used(token: AccessToken, now) -> None:
+    """Record that the token was used, at most once per `LAST_USED_RESOLUTION`."""
+    last = token.last_used_at
+    if last is not None and now - last < LAST_USED_RESOLUTION:
+        return
+    # A conditional update, so two calls arriving together write once and no row is locked for long.
+    cutoff = now - LAST_USED_RESOLUTION
+    stale = Q(last_used_at__isnull=True) | Q(last_used_at__lte=cutoff)
+    if AccessToken.objects.filter(stale, pk=token.pk).update(last_used_at=now):
+        token.last_used_at = now

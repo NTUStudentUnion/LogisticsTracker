@@ -2,11 +2,12 @@ from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models.functions import Lower
+from django.utils import timezone
 from django.utils.functional import cached_property
 
 from apps.core.models import TimeStampedModel
 
-from .permissions import PERMISSION_CODES
+from .permissions import PERMISSION_CODES, READ_ONLY_CODES
 
 
 class Role(TimeStampedModel):
@@ -158,3 +159,92 @@ class User(TimeStampedModel, AbstractBaseUser):
 
     def has_module_perms(self, app_label: str) -> bool:
         return self.is_staff
+
+
+class TokenScope(models.TextChoices):
+    """What a personal access token may do, whatever its owner's role allows."""
+
+    READ = "read", "Read only"
+    READ_WRITE = "read_write", "Read and act"
+
+
+class TokenStatus(models.TextChoices):
+    ACTIVE = "active", "Active"
+    EXPIRED = "expired", "Expired"
+    REVOKED = "revoked", "Revoked"
+
+
+class AccessTokenQuerySet(models.QuerySet["AccessToken"]):
+    def active(self, now=None) -> "AccessTokenQuerySet":
+        """Tokens that can still be used: not revoked and not yet expired."""
+        return self.filter(revoked_at__isnull=True, expires_at__gt=now or timezone.now())
+
+
+class AccessToken(models.Model):
+    """A personal access token: lets one person's AI assistant use the MCP endpoint as them.
+
+    Only the SHA-256 digest of the token is stored (`token_hash`), plus a short non-secret `prefix`
+    for display; the token itself is shown once, when it is created, and cannot be recovered. A
+    token never holds permissions of its own: what it may do is the owner's *current* role
+    permissions, narrowed by its scope (see `effective_permissions`). Revoked rows are kept for the
+    audit trail.
+    """
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="access_tokens")
+    name = models.CharField(
+        max_length=60, help_text="What the key is for, e.g. 'Laptop assistant'."
+    )
+    token_hash = models.CharField(max_length=64, unique=True, editable=False)
+    prefix = models.CharField(
+        max_length=12, editable=False, help_text="The first characters of the key, for display."
+    )
+    scope = models.CharField(max_length=12, choices=TokenScope.choices, default=TokenScope.READ)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    last_used_at = models.DateTimeField(null=True, blank=True, editable=False)
+    revoked_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    objects = AccessTokenQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        # Never the hash or the token: this ends up in logs, the Django admin and error reports.
+        return f"{self.name} ({self.user_id})"
+
+    def status_at(self, now=None) -> str:
+        now = now or timezone.now()
+        if self.revoked_at is not None:
+            return TokenStatus.REVOKED
+        if self.expires_at <= now:
+            return TokenStatus.EXPIRED
+        return TokenStatus.ACTIVE
+
+    @property
+    def status(self) -> str:
+        return self.status_at()
+
+    @property
+    def is_active(self) -> bool:
+        return self.status == TokenStatus.ACTIVE
+
+    @property
+    def allows_write(self) -> bool:
+        return self.scope == TokenScope.READ_WRITE
+
+    @property
+    def effective_permissions(self) -> frozenset[str]:
+        """What this token may do: the owner's role permissions as they are *now* (nothing at all
+        once the owner is deactivated), narrowed to the read-only ones for a "read" token.
+
+        Read it from a token loaded for this request: the owner's permissions are cached on the
+        instance, so a long-lived token object would hold a stale answer."""
+        codes = self.user.permission_codes
+        return codes if self.allows_write else codes & READ_ONLY_CODES
+
+    def has_permission(self, code: str) -> bool:
+        return code in self.effective_permissions
+
+    def has_any_permission(self, *codes: str) -> bool:
+        return any(code in self.effective_permissions for code in codes)

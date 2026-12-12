@@ -191,7 +191,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 
 | App | Owns |
 |---|---|
-| `accounts` | `User`, `Role`, the permission registry, Microsoft sign-in, invitations, users/roles API |
+| `accounts` | `User`, `Role`, `AccessToken`, the permission registry, Microsoft sign-in, invitations, users/roles API, personal access tokens |
 | `catalog` | `Committee`, `Location`, `Condition` (the editable lists) |
 | `inventory` | `Item` (equipment the union owns), `ItemImage` (its photos), image processing and storage |
 | `loans` | `Loan`, `LoanLine`, `LoanReturn`, the request / approval / return workflow, reminders |
@@ -305,6 +305,54 @@ is configured. It sends `Content-Type: image/webp`, `X-Content-Type-Options: nos
 `Last-Modified` (a photo's bytes never change, a new upload is a new row) with `304` support. It
 ignores the `Accept` header, so a browser never gets a `406`. URLs in payloads are these relative
 paths (`urls.thumb`, `urls.full`, and `cover` on items).
+
+### Personal access tokens (`apps/accounts`)
+
+A person lets their AI assistant act as them with a *personal access token* (shown to people as an
+"access key"). This section is the credential; the MCP endpoint that accepts it is a separate app
+and is not part of the REST API.
+
+| File | Role |
+|---|---|
+| `tokens.py` | Pure helpers, no database: the format (`TOKEN_PREFIX`), `generate_token`, `hash_token`, `has_token_format`, `display_prefix`, `parse_bearer_header`. |
+| `models.py` | `AccessToken`, `TokenScope` (`read`, `read_write`), `TokenStatus` (`active`, `expired`, `revoked`). |
+| `services.py` | `create_token(user, name=, scope=, expires_in_days=)` returning `IssuedToken(token, secret)`, `revoke_token(token, actor)`, `authenticate_bearer(raw)` returning `(token, user)` or `None`, `clean_token_name`. |
+
+**Rules.**
+
+- **Format and storage.** `lt_pat_` plus 43 URL-safe characters from `secrets.token_urlsafe(32)` (256 bits).
+  Only the SHA-256 hex digest is stored (`token_hash`, unique, so it is also the lookup index) with an
+  eight-character non-secret `prefix` for display. The raw token comes out of `create_token` exactly once and
+  can never be recovered; a lost key is replaced, not looked up.
+- **Valid only at `/api/mcp`.** DRF's only authentication class is the session
+  (`SessionAuthentication401`), so a `Bearer` header is ignored by every REST and `/api/auth` endpoint
+  and the request is a `401`. Only the MCP view calls `authenticate_bearer`, and it accepts nothing else.
+- **Effective permissions** (`AccessToken.effective_permissions`) are the owner's **current** role
+  permissions (none once the owner is deactivated) intersected with the token's scope, evaluated from a
+  token loaded for the request, so a role edit or a deactivation takes effect on the next call. A
+  `read` token holds only `READ_ONLY_CODES`: the permissions flagged `read_only=True` in
+  `apps/accounts/permissions.py` (the `*.view*` codes and `audit.view`). The flag defaults to False, so a
+  new permission stays out of reach of read tokens until someone decides otherwise. A token never has
+  permissions of its own, and committee scoping stays the owner's.
+- **Authentication** (`authenticate_bearer`) answers `None` for an unknown, malformed, revoked or
+  expired token and for one whose owner is inactive; the caller answers one identical `401`, so nobody
+  learns which. It looks the token up by hash. `last_used_at` is written at most once a minute with a
+  conditional `UPDATE`.
+- **Limits.** At most 10 active (not revoked, not expired) tokens per person (`MAX_ACTIVE_TOKENS`, a
+  `409` `token_limit`; the owner's row is locked so two requests cannot both slip under). Expiry is
+  30, 90 (default) or 365 days (`TOKEN_EXPIRY_DAYS`); there is no never-expiring token. The name is
+  required, at most 60 characters, and may not contain `lt_pat_` (a pasted key would otherwise land in
+  lists and the audit log).
+- **Revoking** is soft: `revoked_at` is set and the row stays for the audit trail. It is idempotent
+  and only the owner may do it. Deactivating the user is the administrator's kill switch.
+- **Audit.** `token.created` and `token.revoked` against the token (entity `accesstoken`): the summary
+  holds the name and the scope, never the secret or the hash.
+- **The secret must not leak.** `IssuedToken.secret` is left out of `repr`; `create_token` and
+  `authenticate_bearer` carry `@sensitive_variables()` (Django's debug page and error reports then
+  show their locals as asterisks; keep it the decorator nearest the `def`, inside `@transaction.atomic`);
+  `AccessToken.__str__` is the name and owner id; nothing logs a token or its hash; there is no
+  admin registration for the model. The test that feeds a failing `create_token` through Django's
+  error-report filter was checked to fail when the decorator is removed.
 
 ## 8. Design system and frontend
 
@@ -488,6 +536,7 @@ it checks what ships. Status tones are also held apart from one another by a col
 |---|---|
 | `Role` | `name`, `permissions` (list of codes), `grants_all`, `is_system`. System roles cannot be renamed or deleted. |
 | `User` | email (unique, case-insensitive), `role`, `committees`, `microsoft_oid` (null until first sign-in, which is what "invitation pending" means), `is_active`, `theme` (`system` default, `light` or `dark`: the person's colour scheme, saved on the account so it follows them between devices; the user edits it through `/api/v1/me/`, administrators cannot, and it is not audited). No passwords except the break-glass superuser. |
+| `AccessToken` | A person's personal access token for an AI assistant: `user` (cascade), `name` (at most 60), `token_hash` (SHA-256 hex, unique; the token itself is never stored), `prefix` (eight non-secret characters for display), `scope` (`read` or `read_write`), `expires_at` (required, 30/90/365 days out), `created_at`, `last_used_at` (touched at most once a minute), `revoked_at` (soft revoke; rows are kept). Its status is derived: revoked, else expired, else active. Created and revoked only through `apps.accounts.services`. See section 7. |
 | `Committee` / `Location` / `Condition` | Named, `is_active`; never deleted (history refers to them). `Condition.stock_effect` is `none`, `damaged` or `lost`. |
 | `Item` | `owner` (committee), `location`, `owned_qty`, `damaged_qty`, `is_active`. Edits that contradict current loans are refused. Has up to 8 `ItemImage`s. |
 | `ItemImage` | One photo of an item: `item` (cascade), `token` (uuid, unique; the stored keys are derived from it), `caption` (at most 120 characters), `position` (0, 1, 2, ... without gaps; unique per item, deferred; position 0 is the cover), `width` and `height` of the full-size image, `uploaded_by`. The bytes are two WebP files in the media storage, not in the database. Created, reordered and deleted only through `apps.inventory.services`. |
@@ -544,6 +593,11 @@ it checks what ships. Status tones are also held apart from one another by a col
 
 Seeded roles (`seed_defaults`, idempotent, never overwrites edits): Admin (everything), OSC Manager,
 OSC Staff, Committee Member, Viewer.
+
+A personal access token with the `read` scope holds only the permissions flagged `read_only=True` in
+the registry: `inventory.view`, `loans.view`, `loans.view_all`, `storage.view`, `storage.view_all` and
+`audit.view`. A `read_write` token holds its owner's whole current role. See "Personal access tokens"
+in section 7.
 
 ## 11. Notifications
 
@@ -771,3 +825,16 @@ Recorded so they can be revisited; none contradict section 2.
   and `record` call: the loan and storage services stay ignorant of how they were reached, and a new
   entry point (the MCP endpoint) is tagged by one `with` around the call. `via` is a short free-text
   label, not a foreign key, so it survives the key being revoked; the label is cut to 80 characters.
+- Access tokens are stored as an unsalted SHA-256 digest, not a slow password hash: the secret is 256
+  bits of randomness, so there is nothing to brute-force, and the digest must be a plain indexed
+  lookup because the token is the only thing the client sends (no id to find the row by). The
+  `lt_pat_` prefix makes the key recognisable to secret scanners and lets malformed input be refused
+  before any database call.
+- A read-scope token is narrowed by permission code (`read_only` on the registry entry), not by
+  trusting each tool to remember to check the scope. The default is "not read-only", so forgetting
+  to flag a new permission fails closed.
+- Expiry is required and limited to 30, 90 or 365 days; revoking is soft and idempotent; the cap is ten
+  active tokens per person, so a forgotten key costs little and a runaway client cannot fill the table.
+  Revoking someone else's key is out of scope: administrators deactivate the user instead.
+- A key's name may not contain `lt_pat_`, so a person who pastes the key into the name box (the most
+  likely accident) cannot put the secret into the key list or the audit log.
