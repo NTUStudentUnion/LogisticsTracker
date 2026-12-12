@@ -433,6 +433,22 @@ it checks what ships. Status tones are also held apart from one another by a col
   visible, and the caption block is a polite live region so changing photo is announced. The thumbnail
   (already cached) stands in while the full-size photo loads; the neighbours are preloaded. It uses only
   surface tokens, never a black backdrop, so it follows the theme.
+- **Manager controls** (`inventory.manage`; the API enforces it regardless) are in `ItemGallery`: under each
+  photo, *Move earlier*, *Move later*, *Edit caption* (`CaptionDialog`) and *Delete* (`ConfirmDialog`). They
+  are explicit buttons, never drag only. Moving sends the complete new order to
+  `POST .../images/reorder/` (a `409 images_changed` refreshes the gallery), and moving a photo to the front
+  is how the cover is changed. The buttons are disabled while a move is saving, and afterwards focus is put
+  back by hand (on the moved photo's button, or on the next photo after a delete) because the elements are
+  re-created. Each button's name says which photo it is for ("Delete (photo 3)").
+- **Uploading** (`PhotoUploader`, `usePhotoUploads`): a *Choose photos* button (several files) and a drop
+  zone. Files go through `photoProblem` / `planUploads` first (type, size, free places), the ones that pass
+  are sent **one at a time**, in the order chosen, so photos land in that order and the server's item lock
+  is never contended, and every file keeps its own status and error in a list (errors stay until
+  dismissed; finished uploads tidy themselves away). The queue runs on `postForm` in `api/client.ts`: the
+  typed client only sends JSON, so uploads use `fetch` with a `FormData` body, the same `X-CSRFToken` header
+  and the same 401 handling, and no `Content-Type` (the browser adds the multipart boundary). `fetch` cannot
+  report upload progress, so a file shows "Uploading" with an indeterminate bar, then "Added" or the reason it
+  was refused. Progress is also announced in a polite live region.
 - **`ItemThumb`** is the small cover photo used in lists and pickers: a fixed-size box (so nothing jumps),
   `loading="lazy"`, alt text the item's name, and a neutral placeholder icon when the item has no photo or
   the picture fails to load. It takes the `cover` URL straight from the API. The inventory list puts it

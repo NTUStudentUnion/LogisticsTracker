@@ -68,6 +68,8 @@ function describe(error: unknown, status: number): ApiError {
   }
   if (status === 403) return new ApiError(status, "You do not have permission to do that.");
   if (status === 404) return new ApiError(status, "That could not be found.");
+  // The web server refuses an oversized upload before the API sees it, with a page rather than JSON.
+  if (status === 413) return new ApiError(status, "That file is too big to upload.");
   if (status >= 500) return new ApiError(status, "Something went wrong on the server. Please try again.");
   return new ApiError(status, "The request could not be completed.");
 }
@@ -91,6 +93,31 @@ export async function call<T>(
     throw describe(result.error, result.response.status);
   }
   return result.data as T;
+}
+
+/**
+ * POST a `FormData` body (a file upload) and return the JSON reply, or throw an `ApiError`. The typed
+ * client above sends JSON only, so uploads use `fetch` directly, with the same CSRF header and the same
+ * 401 handling. Do not set `Content-Type`: the browser adds it, with the multipart boundary.
+ */
+export async function postForm<T>(url: string, body: FormData): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      body,
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "X-CSRFToken": csrfToken() },
+    });
+  } catch {
+    throw new ApiError(0, "Could not reach the server. Check your connection and try again.");
+  }
+  if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORISED_EVENT));
+  if (!response.ok) {
+    const error: unknown = await response.json().catch(() => undefined);
+    throw describe(error, response.status);
+  }
+  return (await response.json()) as T;
 }
 
 export function errorMessage(error: unknown): string {
