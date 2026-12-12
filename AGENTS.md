@@ -453,7 +453,12 @@ it checks what ships. Status tones are also held apart from one another by a col
   typed client only sends JSON, so uploads use `fetch` with a `FormData` body, the same `X-CSRFToken` header
   and the same 401 handling, and no `Content-Type` (the browser adds the multipart boundary). `fetch` cannot
   report upload progress, so a file shows "Uploading" with an indeterminate bar, then "Added" or the reason it
-  was refused. Progress is also announced in a polite live region.
+  was refused. Progress is also announced in a polite live region. A live region speaks only the text it
+  ends up holding, and the hook sets several messages in one synchronous run (the batch summary then the
+  first "Uploading ...", or "a.jpg added." then the next file's "Uploading ..."), so every announcement goes
+  through `createAnnouncer` (`lib/images.ts`), which joins what is said in one run into a single message.
+  Never `setAnnouncement` directly there: the later message would silently replace the earlier one, and a
+  refused file has no row in a live region of its own.
 - **`ItemThumb`** is the small cover photo used in lists and pickers: a fixed-size box (so nothing jumps),
   `loading="lazy"`, alt text the item's name, and a neutral placeholder icon when the item has no photo or
   the picture fails to load. It takes the `cover` URL straight from the API. The inventory list puts it
@@ -465,7 +470,8 @@ it checks what ships. Status tones are also held apart from one another by a col
   `CAPTION_MAX_LENGTH`; keep them equal to `apps/inventory/images.py`) and holds the pure helpers with their
   tests: `photoProblem` / `planUploads` (pre-upload checks with plain-English reasons), `moveId` / `canMove`
   (reordering), `photoAlt`, `formatFileSize`, and the screen-reader messages (`batchAnnouncement`,
-  `moveAnnouncement`). The server remains the authority.
+  `uploadingAnnouncement`, `uploadedAnnouncement`, `uploadFailedAnnouncement`, `moveAnnouncement`) with
+  `createAnnouncer`, which joins the messages of one run. The server remains the authority.
 
 ## 9. Data model
 

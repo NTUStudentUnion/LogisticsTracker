@@ -5,12 +5,16 @@ import {
   MAX_UPLOAD_BYTES,
   batchAnnouncement,
   canMove,
+  createAnnouncer,
   formatFileSize,
   moveAnnouncement,
   moveId,
   photoAlt,
   photoProblem,
   planUploads,
+  uploadFailedAnnouncement,
+  uploadedAnnouncement,
+  uploadingAnnouncement,
 } from "./images";
 
 const photo = (name: string, size = 1_000_000, type = "image/jpeg") => ({ name, type, size });
@@ -176,6 +180,112 @@ describe("batchAnnouncement", () => {
   it("says so when none can be added, in the singular or plural", () => {
     expect(batchAnnouncement(1, 0)).toBe("The file could not be added.");
     expect(batchAnnouncement(4, 0)).toBe("None of the 4 files could be added.");
+  });
+});
+
+describe("the upload announcements", () => {
+  it("name the file", () => {
+    expect(uploadingAnnouncement("a.jpg")).toBe("Uploading a.jpg.");
+    expect(uploadedAnnouncement("a.jpg")).toBe("a.jpg added.");
+    expect(uploadFailedAnnouncement("a.jpg", "That file is too big.")).toBe(
+      "a.jpg could not be added. That file is too big.",
+    );
+  });
+});
+
+describe("createAnnouncer", () => {
+  /** A scheduler the test drives by hand: `endRun()` is the end of one synchronous run. */
+  const manual = () => {
+    const delivered: string[] = [];
+    let flush: (() => void) | null = null;
+    const announce = createAnnouncer(
+      (message) => delivered.push(message),
+      (callback) => {
+        flush = callback;
+      },
+    );
+    const endRun = () => {
+      const callback = flush;
+      flush = null;
+      callback?.();
+    };
+    return { announce, endRun, delivered };
+  };
+
+  it("delivers nothing until the run has ended", () => {
+    const { announce, delivered } = manual();
+    announce("One.");
+    expect(delivered).toEqual([]);
+  });
+
+  it("joins what is said in one run, in order, so none of it is lost", () => {
+    const { announce, endRun, delivered } = manual();
+    announce("One.");
+    announce("Two.");
+    announce("Three.");
+    endRun();
+    expect(delivered).toEqual(["One. Two. Three."]);
+  });
+
+  it("delivers a later run on its own, without repeating the earlier one", () => {
+    const { announce, endRun, delivered } = manual();
+    announce("One.");
+    endRun();
+    announce("Two.");
+    endRun();
+    expect(delivered).toEqual(["One.", "Two."]);
+  });
+
+  it("asks to be flushed once per run, however many messages there are", () => {
+    let scheduled = 0;
+    const announce = createAnnouncer(
+      () => {},
+      () => {
+        scheduled += 1;
+      },
+    );
+    announce("One.");
+    announce("Two.");
+    announce("Three.");
+    expect(scheduled).toBe(1);
+  });
+
+  it("ends a run at the end of the current microtask by default", async () => {
+    const delivered: string[] = [];
+    const announce = createAnnouncer((message) => delivered.push(message));
+    announce("One.");
+    announce("Two.");
+    expect(delivered).toEqual([]);
+    await Promise.resolve();
+    expect(delivered).toEqual(["One. Two."]);
+  });
+
+  // The calls usePhotoUploads makes: it sets the batch summary and then, in the same run, starts the
+  // first upload. Before they were joined, only "Uploading a.jpg." was ever heard.
+  it("keeps the summary of a partly refused batch when the first upload starts", () => {
+    const { announce, endRun, delivered } = manual();
+    const chosen = 5;
+    const accepted = ["a.jpg", "b.jpg", "c.jpg"];
+    announce(batchAnnouncement(chosen, accepted.length));
+    announce(uploadingAnnouncement(accepted[0]!));
+    endRun();
+    expect(delivered).toEqual(["3 of 5 photos will be added. 2 could not be. Uploading a.jpg."]);
+  });
+
+  it("keeps a file's result when the next file starts in the same breath", () => {
+    const { announce, endRun, delivered } = manual();
+    // a.jpg finished and the loop moves straight on to b.jpg, with no wait in between...
+    announce(uploadedAnnouncement("a.jpg"));
+    announce(uploadingAnnouncement("b.jpg"));
+    endRun();
+    // ...and so does a refusal, which has no row in a live region of its own.
+    announce(uploadFailedAnnouncement("b.jpg", "That image could not be read."));
+    announce(uploadingAnnouncement("c.jpg"));
+    endRun();
+    expect(delivered).toEqual([
+      "a.jpg added. Uploading b.jpg.",
+      "b.jpg could not be added. That image could not be read. Uploading c.jpg.",
+    ]);
   });
 });
 

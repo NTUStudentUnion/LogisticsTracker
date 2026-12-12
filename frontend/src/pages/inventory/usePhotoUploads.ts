@@ -2,7 +2,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, postForm } from "@/api/client";
 import type { ItemImage } from "@/api/types";
-import { MAX_IMAGES_PER_ITEM, batchAnnouncement, planUploads } from "@/lib/images";
+import {
+  MAX_IMAGES_PER_ITEM,
+  batchAnnouncement,
+  createAnnouncer,
+  planUploads,
+  uploadFailedAnnouncement,
+  uploadedAnnouncement,
+  uploadingAnnouncement,
+} from "@/lib/images";
 
 export type UploadStatus = "waiting" | "uploading" | "done" | "error";
 
@@ -27,12 +35,15 @@ const isActive = (entry: UploadEntry) => entry.status === "waiting" || entry.sta
  * in that order and the server never has to lock the item for two uploads at once. Each file has its own
  * status and error. The queue stops if the page is left; the upload already in flight finishes.
  *
- * `announcement` is the latest thing worth saying out loud, for a screen-reader live region.
+ * `announcement` is the latest thing worth saying out loud, for a screen-reader live region. What is
+ * said in one go is joined (see `createAnnouncer`), so the summary of a batch is not lost to the
+ * "Uploading ..." that follows it in the same breath, nor "a.jpg added." to the next file's.
  */
 export function usePhotoUploads(itemId: number, photoCount: number) {
   const queryClient = useQueryClient();
   const [entries, setEntries] = useState<UploadEntry[]>([]);
   const [announcement, setAnnouncement] = useState("");
+  const [announce] = useState(() => createAnnouncer(setAnnouncement));
   const queue = useRef<{ id: number; file: File }[]>([]);
   const running = useRef(false);
   const mounted = useRef(true);
@@ -61,7 +72,7 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
       for (let job = queue.current.shift(); job && mounted.current; job = queue.current.shift()) {
         const { id, file } = job;
         patch(id, { status: "uploading" });
-        setAnnouncement(`Uploading ${file.name}.`);
+        announce(uploadingAnnouncement(file.name));
         try {
           const body = new FormData();
           body.append("file", file);
@@ -73,7 +84,7 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
             queryClient.invalidateQueries({ queryKey: ["items"] }),
           ]);
           patch(id, { status: "done" });
-          setAnnouncement(`${file.name} added.`);
+          announce(uploadedAnnouncement(file.name));
           const timer = window.setTimeout(() => {
             timers.current.delete(timer);
             remove(id);
@@ -82,7 +93,7 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
         } catch (error) {
           const message = errorMessage(error);
           patch(id, { status: "error", message });
-          setAnnouncement(`${file.name} could not be added. ${message}`);
+          announce(uploadFailedAnnouncement(file.name, message));
           // A "full" or "changed" answer means the page's count is out of date.
           void queryClient.invalidateQueries({ queryKey: ["item", itemId] });
         }
@@ -110,7 +121,8 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
     setEntries((current) => [...current, ...acceptedEntries, ...rejectedEntries]);
     queue.current.push(...acceptedEntries.map((entry, index) => ({ id: entry.id, file: accepted[index]! })));
 
-    setAnnouncement(batchAnnouncement(files.length, accepted.length));
+    // `run` starts the first upload (and announces it) before this returns, so the two are joined.
+    announce(batchAnnouncement(files.length, accepted.length));
     void run();
   };
 

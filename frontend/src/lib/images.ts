@@ -130,6 +130,38 @@ export function batchAnnouncement(chosen: number, accepted: number): string {
   return `${accepted} of ${chosen} photos will be added. ${rejected} could not be.`;
 }
 
+/** What a screen reader hears when a file starts uploading, finishes, or is refused by the server. */
+export const uploadingAnnouncement = (name: string) => `Uploading ${name}.`;
+export const uploadedAnnouncement = (name: string) => `${name} added.`;
+export const uploadFailedAnnouncement = (name: string, reason: string) =>
+  `${name} could not be added. ${reason}`;
+
+/**
+ * Says things aloud through a live region without losing any. A live region speaks the text it ends
+ * up holding, so when two messages are set in the same synchronous run (the summary of a batch and
+ * then the first "Uploading ...", or "a.jpg added." and then "Uploading b.jpg.") React renders only the
+ * last and the first is never heard. This collects the messages of one run, in order, and delivers
+ * them as ONE message, joined with a space, once the run has ended.
+ *
+ * `schedule` says when the run has ended: the end of the current microtask by default.
+ */
+export function createAnnouncer(
+  deliver: (message: string) => void,
+  schedule: (flush: () => void) => void = queueMicrotask,
+): (message: string) => void {
+  let pending: string[] = [];
+  return (message) => {
+    if (pending.length === 0) {
+      schedule(() => {
+        const text = pending.join(" ");
+        pending = [];
+        deliver(text);
+      });
+    }
+    pending.push(message);
+  };
+}
+
 /** What a screen reader hears after a photo is moved. `place` counts from one. */
 export function moveAnnouncement(by: -1 | 1, place: number, total: number): string {
   return `Photo moved ${by < 0 ? "earlier" : "later"}. It is now photo ${place} of ${total}${place === 1 ? ", the cover" : ""}.`;
