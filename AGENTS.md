@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidance for AI coding agents (and humans) working on **LogisticsTracker**, the internal
-store-room logistics tracker for the NTU Students' Union (NTUSU) Operations Committee.
+store-room logistics tracker for the NTU Students' Union (NTUSU) Operations Support Committee.
 
 > Keep this file current. If you change architecture, commands, conventions or the data model,
 > update the relevant section in the same commit.
@@ -26,7 +26,11 @@ per-user preferences, and an audit log.
 ## 2. Product decisions (already agreed with the owner, do not re-litigate)
 
 - **Workflow**: self-service requests with OSC approval. Committee members request loans and
-  storage changes; OSC (Operations Committee) staff approve, issue, record returns.
+  storage changes; OSC (Operations Support Committee) staff approve, issue, record returns.
+- **Naming**: OSC stands for the **Operations Support Committee**, never "Operations Committee".
+  Write the full name in sentences ("Ask the Operations Support Committee") and "OSC" in short
+  labels ("OSC email", "Stock alerts (OSC)"). Code identifiers keep their names (`is_operations`,
+  `operations_email`, `notifications.ops`, `ops_*`); only the words people read change.
 - **Sign-in**: Microsoft Entra ID (OAuth 2.0 authorization code flow). **Invite-only**: an admin
   pre-registers a user's email and role; anyone else who authenticates is rejected.
 - **Roles**: configurable. Roles are sets of permission codes chosen from a fixed registry in code.
@@ -304,7 +308,7 @@ instructions). Tokens are in `frontend/src/index.css` under `@theme`.
 | `users.manage` / `roles.manage` | Invite and edit users / edit roles |
 | `audit.view` | Read the audit log |
 | `settings.manage` | Site settings and the email outbox |
-| `notifications.ops` | Be offered and sent the operations emails |
+| `notifications.ops` | Be offered and sent the OSC emails |
 
 Seeded roles (`seed_defaults`, idempotent, never overwrites edits): Admin (everything), OSC Manager,
 OSC Staff, Committee Member, Viewer.
