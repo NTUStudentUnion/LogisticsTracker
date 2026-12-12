@@ -65,6 +65,7 @@ INSTALLED_APPS = [
     "apps.loans",
     "apps.storage",
     "apps.dashboard",
+    "apps.mcp",
 ]
 
 AUTH_USER_MODEL = "accounts.User"

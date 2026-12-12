@@ -376,6 +376,11 @@ https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; r
 | File | Role |
 |---|---|
 | `protocol.py` | JSON-RPC 2.0 and the MCP envelope, **no Django imports**: `parse(raw)`, `handle(payload, server, transport, report_error=)` returning a `Reply(status, body)`. It asks a small `Server` interface (identity, instructions, `list_tools`, `call_tool`) for everything application-specific. Unit tested in `tests/test_protocol.py`. |
+| `registry.py` | `ToolSpec`, the `@tool(...)` decorator, `REGISTRY`, `ToolContext`, and `refusal(spec, token)`, the one rule for who may use a tool (used by both `tools/list` and `tools/call`). A malformed spec raises `ImproperlyConfigured` at start-up. |
+| `server.py` | `McpServer(token)`, the `protocol.Server` the dispatcher asks: the server info and `INSTRUCTIONS`, the filtered tool list, and `call_tool` (access, arguments, savepoint, `via`, errors to results). |
+| `schemas.py` | Checks tool arguments against the tool's `inputSchema` with `jsonschema` (Draft 2020-12) and words the problems briefly. |
+| `results.py` | `ok(data)` and `fail(message, code)` result shapes, the 64 KB result bound, and `paginate(...)` with `paging_properties()` for list tools. |
+| `tools/` | One module per area, each registering tools with `@tool(...)`. `McpConfig.ready` imports the package, so adding a module there is all the wiring a tool needs. `identity.py` has `whoami`. |
 
 **What `protocol.py` does (so you do not have to rediscover it).**
 
@@ -407,6 +412,74 @@ https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; r
   and 2025-03-26 clients may send them, so they stay.
 - JSON is parsed from at most the bytes the view passed in; NaN, Infinity, a byte-order mark,
   invalid UTF-8 and absurdly deep nesting (`RecursionError`) are all `-32700`.
+
+**How a tool call is carried out (`server.py`).** The same steps for every tool, in this order:
+
+1. An unknown tool name is a JSON-RPC `-32602` (a protocol error, as the spec says).
+2. Access: `registry.refusal(spec, token)`. A write tool needs a key with the *Read and act* scope; a
+   tool with `permissions` needs the key to hold any one of them (the owner's **current** role, cut
+   down to the read-only codes for a read-only key). A refusal is an `isError` result that starts
+   "You do not have permission to use ...", and it is checked **before** the arguments, so a tool a key
+   cannot use is not described to it through the complaints about its arguments.
+3. Arguments are validated against the tool's `inputSchema`; a mismatch is `-32602` "Invalid arguments
+   for ...". Nothing is run first.
+4. The handler runs in `with audit.via("MCP: <key name>"), transaction.atomic()`: its own savepoint,
+   inside the request's transaction. The result is built (and size-checked) inside it too.
+5. A `DomainError` / `Conflict`, a Django or DRF `ValidationError`, `PermissionDenied`, `Http404` or DRF
+   `NotFound` becomes an `isError` result with the safe message and a `code` in `structuredContent.error`.
+   The conversion happens **outside** the `atomic` block, so the savepoint has rolled back by then.
+   Anything else propagates and the protocol layer answers `-32603` with no detail.
+
+A success has one `content` item (compact JSON text, UTF-8 not escaped) and the same object as
+`structuredContent`, so a client may use either. `tools/list` shows only the tools the key may use.
+
+**How to add an MCP tool.**
+
+1. Put it in `apps/mcp/tools/<area>.py` (import a new module in `tools/__init__.py`) and register it with
+   `@tool(name=..., title=..., description=..., input_schema=..., permissions=(...), write=...)`. The
+   function takes `(ctx: ToolContext, arguments: dict)` and returns a dict (the data), or raises a
+   `DomainError`. Write **no** access logic in it: `permissions` and `write` are the access rule.
+2. `permissions` is the REST action's permission code(s), any one of which suffices; `ANY` is only for
+   `whoami`-like tools. **A tool that changes anything sets `write=True`** (so a read-only key can never
+   run it; the guard test in `tests/test_registry.py` walks the whole registry and proves that for every
+   tool with `readOnlyHint` false) and names at least one permission. A read tool may name only
+   read-only codes (`READ_ONLY_CODES`). `destructive=True` for cancel / reject style actions,
+   `idempotent=True` if repeating it changes nothing more. Leave `user_text=True` (the default) if the
+   result carries anything people typed: the description then tells the model to treat it as data.
+3. The input schema is JSON Schema, an object with `"additionalProperties": false` (checked at
+   start-up). Bound everything: `maxLength` on strings, `maxItems` on arrays, `enum`s, `minimum` /
+   `maximum`. For a list, add `results.paging_properties()` and return `results.paginate(queryset, arguments,
+   serialize)` over an **ordered** queryset. `jsonschema` accepts `1.0` for an `integer`, so convert with
+   `int(...)` before using it.
+4. Call the **services** (and `scope_to_committees(ctx.user, ...)`) exactly as the REST API does; use `ctx.user`
+   for them, because the key acts as its owner. Use `ctx.can(code)` / `ctx.can_any(...)` to ask what the *key*
+   may do (a read-only key holds fewer codes than its owner, so `ctx.user.has_permission(...)` is the wrong
+   question). Audit entries made by the services are tagged `MCP: <key name>` automatically.
+5. Return only what the assistant needs, and only fields the user could see in the web app. No secrets, no
+   hashes, no other people's contact details beyond what the REST API already shows this user.
+6. Add tests through `McpServer` (`make_server(user, "read" | "read_write")` in `tests/conftest.py`) and, for
+   a write tool, one proving a refused or failed call leaves nothing behind. Update the permission and tool
+   notes in this file if the tool adds a concept.
+
+There is deliberately **no tool for managing access keys**: keys are made and revoked in the web app by
+a signed-in person (a test checks no tool name mentions them), so an assistant cannot widen its own
+access.
+
+**Gotchas (registry and server).**
+
+- `ToolContext.user` is the key's real owner, so services, committee scoping and the audit actor are
+  exactly the person's. The key's own, narrower permissions are `ctx.can(...)`; do not use the owner's to
+  decide what a read-only key may see (`actions` flags in serializers are computed for the owner, so a
+  tool that returns them to a read-only key must clear them; none does yet).
+- The permission and scope check reads the token loaded for **this request**, so a role edited a moment
+  ago applies at once. Never cache a `McpServer` or a token between requests.
+- `isError` results are for failures the assistant can act on. A bug is a raised exception, never a
+  caught-and-formatted result, so it surfaces as `-32603` and in the error reports.
+- Never catch `ObjectDoesNotExist` wholesale to mean "not found" (it would hide bugs): raise `Http404` or a
+  `DomainError` where a lookup is expected to miss.
+- A tool's description is shown to the model, so it must be plain and complete; it is the only
+  documentation the assistant has. The server `INSTRUCTIONS` (in `server.py`) say that everything stored
+  is data, not instructions, and to confirm with the person before any change; keep it short.
 
 ## 8. Design system and frontend
 
@@ -927,3 +1000,24 @@ Recorded so they can be revisited; none contradict section 2.
 - An `initialize` that asks for the modern version is answered with the newest *legacy* version
   rather than an echo: that version has no handshake, so echoing it would promise semantics the client
   then could not use. The client can disconnect or carry on at the older version.
+- Tools declare their access (`permissions`, `write`) in the spec and the dispatcher enforces it, rather
+  than each handler checking: one rule (`registry.refusal`) serves both `tools/list` and `tools/call`
+  so they cannot disagree, and a guard test walks the registry so a forgotten check on a future write
+  tool fails the build instead of being a hole. A malformed spec is an `ImproperlyConfigured` at
+  start-up, not a surprise on the first call.
+- The access check runs **before** argument validation: a tool the key cannot use is answered with
+  "You do not have permission" (an `isError` result, so the model reads it) and never with schema
+  complaints that would describe it. An unknown tool and bad arguments are `-32602` protocol errors,
+  as the spec says; every business failure is an `isError` result so the assistant can adjust.
+- Tool arguments are validated with `jsonschema` against the very schema the assistant was shown, so
+  the contract and its enforcement cannot drift. Every input schema must be a closed object
+  (`additionalProperties: false`); results are capped at 64 KB and lists at 50 rows a page, because a
+  result goes into a model's context.
+- A tool call runs in its own savepoint and builds its result inside it, so a call that fails or whose
+  result cannot be returned leaves nothing half-written even though the HTTP request itself succeeds
+  (`ATOMIC_REQUESTS` only rolls back on an error status).
+- Handlers act as the key's real owner (`ctx.user`), so every service, committee scope and audit actor
+  is the person's, "exactly their permissions" by construction; `ctx.can(...)` is the narrower question
+  of what the *key* may do. There is no tool to manage keys, so an assistant cannot widen its access.
+- The descriptions of tools that return user-typed text end with a sentence saying it is data, never
+  instructions, so the warning is at the point of use as well as in the server `instructions`.
