@@ -140,12 +140,24 @@ Django admin off in normal operation.
 
 ## 4. Backups
 
-The database is the only state that matters; the images are rebuilt from git.
+Two things hold state: the database and, with the default `MEDIA_BACKEND=filesystem`, the `media`
+volume of equipment photos. The images are rebuilt from git. One command backs up both into a single
+archive, so a database and the photos it refers to cannot get separated:
 
 ```sh
-./deploy/backup.sh                        # writes ./backups/logistics-YYYYMMDD-HHMMSS.sql.gz
+./deploy/backup.sh                        # writes ./backups/logistics-YYYYMMDD-HHMMSS.tar.gz
 BACKUP_DIR=/mnt/backups KEEP_DAYS=30 ./deploy/backup.sh
 ```
+
+The archive holds `database.sql` (a `pg_dump`) and `media/` (a copy of the photo volume); `tar -tzf`
+lists it. The host needs only Docker, `tar` and `gzip`. The photos are read by a throwaway container
+of the API image, so the backup works whether or not the API is running. The database is dumped first
+and the photos second, so a photo uploaded while the backup runs can at worst be a file that no row
+refers to (the `prune_item_images` command removes it). The script needs free disk space in
+`BACKUP_DIR` of about the size of the uncompressed data, for its scratch copy.
+
+With `MEDIA_BACKEND=gcs` the photos are in the bucket, which the script cannot see: the archive then
+holds the database only, and the bucket needs its own protection (object versioning, or copies).
 
 Schedule it, for example nightly at 02:00:
 
@@ -153,12 +165,23 @@ Schedule it, for example nightly at 02:00:
 0 2 * * *  cd /srv/logistics-tracker && ./deploy/backup.sh >> backups/backup.log 2>&1
 ```
 
-Copy the files off the machine as well. To restore (this **replaces all current data**, so it
-requires `--yes`):
+Copy the files off the machine as well. To restore (this **replaces all current data**: the database,
+and the photo files, so photos added since the backup are removed; it requires `--yes`):
 
 ```sh
-./deploy/restore.sh backups/logistics-20261212-020000.sql.gz --yes
+./deploy/restore.sh backups/logistics-20261212-020000.tar.gz --yes
 ```
+
+It opens and checks the backup first and only then stops the API and worker, so a wrong or damaged
+file changes nothing. It then restores the database, replaces the contents of the photo volume (the
+files end up owned by the API's user, exactly as if it had written them) and starts everything again.
+It unpacks the backup under `TMPDIR` (default `/tmp`), which needs room for it.
+
+A database-only backup from before photos existed (`logistics-*.sql.gz`) is still accepted. It
+restores the database and leaves the photo volume alone; afterwards run
+`docker compose -f compose.prod.yaml exec api python manage.py prune_item_images --min-age-hours 0`
+to remove files that no photo refers to. A backup made with `MEDIA_BACKEND=gcs` has no photos in it,
+so restoring it also leaves them alone.
 
 Test a restore on a spare machine before you need one.
 
@@ -169,8 +192,9 @@ git pull
 docker compose -f compose.prod.yaml up -d --build
 ```
 
-Migrations run automatically before the new API starts. Take a backup first if the release notes
-mention a migration. To roll back, check out the previous version and run the same command; if a
+Migrations run automatically before the new API starts. The first upgrade that includes equipment
+photos creates the `media` volume by itself; there is nothing to set up. Take a backup first if the
+release notes mention a migration. To roll back, check out the previous version and run the same command; if a
 migration changed the schema, restore the backup taken before the upgrade.
 
 ## 6. Operations

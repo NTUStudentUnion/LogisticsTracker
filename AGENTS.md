@@ -71,7 +71,7 @@ compose.prod.yaml      PRODUCTION stack (built images, Caddy, restart policies, 
 .env.example           every environment variable, documented
 backend/               Django project (see backend/README or section 6)
 frontend/              React SPA
-deploy/                Caddyfile, backup scripts, deployment notes
+deploy/                Caddyfile, backup and restore scripts (database and photos), deployment notes
 docs/reference/        the original spreadsheet, kept for reference
 ```
 
@@ -541,6 +541,22 @@ and `ALLOWED_HOSTS`; production refuses the development `SECRET_KEY`. Cookies ar
 (`SECURE_COOKIES`) and the Django admin is off (`ENABLE_ADMIN`) unless set. Back up with
 `deploy/backup.sh`; restore with `deploy/restore.sh <file> --yes`.
 
+**Backup and restore** cover the database **and** the photo volume in one archive,
+`logistics-YYYYMMDD-HHMMSS.tar.gz`, holding `database.sql` (a `pg_dump`) and `media/`. Both scripts
+read and write the volume through a throwaway `docker compose run --rm --no-deps -T api sh -c ...`
+container (so it works with the API stopped, runs as uid 10001 so restored files have the right
+owner, and takes the path from the container's `MEDIA_ROOT`, never a literal). The database is
+dumped before the photos are copied, so a concurrent upload is at worst an orphan file for
+`prune_item_images`. `restore.sh` unpacks and checks the backup **before** stopping anything, then
+restores the database, empties and refills the volume (photos added since are removed), and starts
+the stack; it still refuses without `--yes`. An old database-only `.sql.gz` is still accepted and
+leaves the volume alone. With `MEDIA_BACKEND=gcs` a backup holds the database only (the bucket needs
+its own versioning or copies). Round trip verified against a real production stack (upload through
+the service layer, `backup.sh`, delete the row and its files, add a later photo, `restore.sh --yes`):
+the rows and every file came back byte for byte, the later photo and a stray file were gone, files
+were owned by uid 10001, and the file endpoint served them through Caddy (200, matching SHA-256,
+`304` on `If-None-Match`).
+
 Photo storage is set by `MEDIA_BACKEND` (`filesystem` by default; or `gcs` with `GS_BUCKET_NAME`),
 passed through by both Compose files and documented in `.env.example`. With the filesystem backend
 the files are on the named volume `media`, mounted at `/data/media` in `api` only, where the
@@ -611,6 +627,10 @@ refuses it with its own `413 file_too_large`.
 - **The media volume's owner is set once, by the image.** A volume that already exists, or a bind
   mount, is not re-chowned when the image changes, so uploads fail with `Permission denied` under
   `/data/media` (see section 13). The Dockerfile's `chown` only helps a volume created afterwards.
+- **GNU tar reads `C:/...` as a remote host.** `tar -f C:/x.tar` fails with "Cannot connect to C"
+  under Git Bash on Windows, so `deploy/backup.sh` and `restore.sh` pass archives through stdin and
+  stdout (`tar -xf - < file`) instead of `-f <path>`. Keep it that way if you edit them, and test
+  them with `MSYS_NO_PATHCONV=1` set so Git Bash does not rewrite `/data/...` arguments for docker.
 
 ## 15. Decisions made while building (not asked of the owner)
 
@@ -630,6 +650,11 @@ Recorded so they can be revisited; none contradict section 2.
   a named volume takes its ownership from the image, so the non-root production user can write to
   it with no host-side `chown`, and it works the same on Linux and Docker Desktop. `MEDIA_ROOT` is
   fixed by the Compose files rather than read from `.env`, because it must match the mount path.
+- Backups are **one archive** with the database and the photos, not two files, so a restore cannot
+  pair a database with the wrong photos, and the old `--yes` safety carries over unchanged. The
+  scripts reach the volume through a throwaway container of the api image rather than the Docker
+  volume's host path (which does not exist on Docker Desktop and needs root on Linux). The database
+  dump goes to a file, not a pipe, so a failed `pg_dump` aborts the backup instead of being gzipped.
 - Photos keep **no original**: they are decoded, rebuilt from pixels and re-encoded as WebP, so
   metadata cannot leak and there is one format to serve. The cost is that an upload cannot be
   re-processed later (for example to a bigger size); ask for the photo again if that is needed.
