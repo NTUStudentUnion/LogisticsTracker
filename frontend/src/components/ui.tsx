@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useId,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
@@ -478,6 +479,25 @@ export function Tabs<T extends string>({
 }
 
 // --- Dialog --------------------------------------------------------------------------------------
+/**
+ * Radix puts focus back on a `Dialog.Trigger` when a dialog closes. This app opens dialogs from state
+ * (a button sets `open`), so there is no trigger and focus would drop to the top of the page, which
+ * loses a keyboard user's place. Spread the result onto `Dialog.Content`: it remembers the element
+ * that had focus as the dialog opened and returns focus there on close (unless it has since gone).
+ */
+export function useRestoreFocus() {
+  const opener = useRef<HTMLElement | null>(null);
+  return {
+    onOpenAutoFocus: () => {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    },
+    onCloseAutoFocus: (event: Event) => {
+      event.preventDefault();
+      if (opener.current?.isConnected) opener.current.focus();
+    },
+  };
+}
+
 export function Modal({
   open,
   onOpenChange,
@@ -495,11 +515,13 @@ export function Modal({
   footer?: ReactNode;
   wide?: boolean;
 }) {
+  const restoreFocus = useRestoreFocus();
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
         <Dialog.Content
+          {...restoreFocus}
           className={cn(
             "fixed top-1/2 left-1/2 z-50 max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto",
             "rounded-card border border-line bg-surface-raised p-6 text-ink shadow-xl",
