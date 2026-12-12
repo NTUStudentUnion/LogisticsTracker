@@ -21,7 +21,7 @@ Logistics Tracker"). The spreadsheet has four working tabs, which map to app mod
 
 Beyond the spreadsheet, the system adds: Microsoft sign-in, invite-only users, configurable roles
 with committee scoping, a self-service request and approval workflow, email notifications with
-per-user preferences, and an audit log.
+per-user preferences, equipment photos (up to eight per item) and an audit log.
 
 ## 2. Product decisions (already agreed with the owner, do not re-litigate)
 
@@ -41,6 +41,12 @@ per-user preferences, and an audit log.
 - **Design**: the NTUSU brand system (https://claude.ai/artifact/Q2sfb6jdRiz8etantp7dVF).
   Formal pairing 2: Garet (headings) + Poppins (body). Primary blue `#171B60`, primary red `#86090F`.
   British English, dates like `3 Nov 2020`, times like `08:30am`. See section 8.
+- **Equipment photos**: an item has up to **8** photos (`MAX_IMAGES_PER_ITEM`), each with an
+  optional caption of at most 120 characters. The first is the cover shown in lists; changing the
+  cover means reordering. `inventory.manage` uploads, captions, reorders and deletes;
+  `inventory.view` sees them; retired items keep theirs. Only JPEG, PNG and WebP are accepted (no
+  SVG, GIF or HEIC), up to 10 MB each. Photos are private: they are only served by an
+  authenticated API endpoint, never by a public URL. See section 7, "Equipment photos".
 - **Language**: British English in UI copy, code comments and docs.
 
 ## 3. Tech stack
@@ -50,6 +56,7 @@ per-user preferences, and an audit log.
 | Backend | Python, Django, Django REST Framework, drf-spectacular (OpenAPI), PostgreSQL |
 | Auth | Server-side Microsoft OAuth (`msal`), Django session cookie, same-origin SPA (no tokens in the browser) |
 | Background work | PostgreSQL-backed email outbox plus a single `worker` process (no Redis, no Celery) |
+| Images and media | Pillow (decode, re-encode, strip metadata); Django `STORAGES` with the filesystem (default) or Google Cloud Storage (`django-storages[google]`), chosen by `MEDIA_BACKEND` |
 | Frontend | React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS (NTUSU tokens), Radix UI primitives |
 | Package managers | `uv` (backend, `uv.lock`), **Yarn classic 1.x** (frontend, `yarn.lock`) |
 | Packaging | Docker everywhere: dev and production Compose stacks, multi-stage Dockerfiles |
@@ -154,6 +161,7 @@ docker compose exec api ruff format --check .       # drop --check to fix
 docker compose exec api python manage.py makemigrations --check --dry-run
 docker compose exec api python manage.py spectacular --file schema.yml --validate --fail-on-warn
 docker compose exec api python manage.py run_worker --once   # one pass of jobs and delivery
+docker compose exec api python manage.py prune_item_images --dry-run  # stray photo files (safety net)
 docker compose run --rm --no-deps api uv add <package>       # then rebuild: docker compose build
 ```
 
@@ -181,7 +189,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 |---|---|
 | `accounts` | `User`, `Role`, the permission registry, Microsoft sign-in, invitations, users/roles API |
 | `catalog` | `Committee`, `Location`, `Condition` (the editable lists) |
-| `inventory` | `Item` (equipment the union owns) |
+| `inventory` | `Item` (equipment the union owns), `ItemImage` (its photos), image processing and storage |
 | `loans` | `Loan`, `LoanLine`, `LoanReturn`, the request / approval / return workflow, reminders |
 | `storage` | `StorageEntry` ledger, stored-items view, request workflow, removal reminders |
 | `notifications` | email outbox, preferences, transports, the worker and its job registry |
@@ -218,6 +226,69 @@ Put rules in services so the API, the worker and tests all share them.
   Never add columns for these.
 - **Ordering.** Django ignores `Meta.ordering` on grouped/annotated queries; order explicitly.
 - **British English** in user-facing text, comments and docs. Dates as `3 Nov 2020`, times `08:30am`.
+
+### Equipment photos (`apps/inventory`)
+
+| File | Role |
+|---|---|
+| `images.py` | The limits (`MAX_IMAGES_PER_ITEM = 8`, 10 MB, 40 megapixels, `FULL_EDGE` 2048, `THUMB_EDGE` 400) and `process_upload(bytes)`, the whole pipeline. No Django models in it. |
+| `media.py` | The thin storage layer over `storages["default"]`: server-generated keys, `save`, `open_for_reading`, `delete`. |
+| `services.py` | `add_image`, `set_caption`, `delete_image`, `reorder_images`: locking, limit, positions, audit. |
+| `signals.py` | `post_delete` on `ItemImage` removes its files once the deleting transaction commits. |
+| `api.py` | `ItemImageViewSet` (nested under `items/{item_id}/images/`), plus `cover` and `image_count` on item payloads. |
+| `management/commands/prune_item_images.py` | Deletes stray files that no row refers to (see below). |
+
+**Processing (never trust the client).** The upload is decoded by Pillow by its *content*
+(`Image.open(..., formats=["JPEG", "PNG", "WEBP"])`; the file name and declared type are never
+read), so a text file renamed `.jpg`, an SVG, a GIF or a HEIC is refused whatever it claims. The
+pixel count is checked from the header before anything is decoded (over 40 megapixels is refused;
+Pillow's own `DecompressionBombError` and warning are caught too). EXIF orientation is applied,
+an embedded colour profile is applied (converting to sRGB, so phone photos keep their colours) and
+dropped, and then the image is **rebuilt from its pixels alone** and re-encoded, so every piece of
+metadata (GPS, camera, XMP, ICC) is gone by construction rather than by stripping known tags. The
+original bytes are never stored or served. Two WebP derivatives come out: `full` (longest edge at
+most 2048 px) and `thumb` (at most 400 px). Multi-frame images use their first frame; phone "MPO"
+JPEGs count as JPEG. The decoded picture is transposed and shrunk in place, and big JPEGs are
+decoded at a reduced size, to keep the peak memory of one upload low (a 40 megapixel PNG still
+needs roughly its own decoded size, about 120 MB, so size the container for that).
+
+**Storage.** `STORAGES["default"]` is chosen by `MEDIA_BACKEND` (`config/media.py`): `filesystem`
+(default; the directory is `MEDIA_ROOT`) or `gcs` (`GS_BUCKET_NAME`; credentials are Application
+Default Credentials, so the Cloud Run service account; no key in settings). Objects are private: no
+ACL is ever set, there is no `MEDIA_URL` and no `/media/` route. Keys are
+`items/<item_id>/<uuid4>-full.webp` and `-thumb.webp`, derived from `ItemImage.token`; a
+client-supplied file name never becomes part of a key. `media.save` treats a renamed file as an
+error rather than leave a file that nothing refers to.
+
+**Rules (all in `services.py`).**
+
+- The **item row is the lock** (`select_for_update`) for add, delete and reorder, taken before any
+  photo row, so concurrent uploads cannot exceed the limit or repeat a position. Decoding happens
+  before the lock is taken. Positions are 0, 1, 2, ... without gaps (deleting renumbers), backed by a
+  deferred unique constraint on `(item, position)`.
+- **No orphaned files.** A deleted row's files are removed after the transaction commits
+  (`transaction.on_commit` in the `post_delete` receiver, so deleting an item cascades correctly and a
+  rolled-back delete keeps its files). Files written for an upload whose row then fails to save (or
+  whose audit entry fails) are removed immediately, as the upload runs in its own savepoint. Django
+  has no "on rollback" hook, so a failure after `add_image` has returned that rolls the whole request
+  back (a connection lost at commit, say) cannot clean up. Nor can a worker killed mid-request or a
+  storage outage during a delete. That is the job of `prune_item_images`, which only touches files
+  named like ours and, by default, only those older than a day. It is not scheduled; run it by hand
+  or from the host's cron.
+- Adding past the limit is a `409` (`image_limit`); a reorder whose ids are not exactly the item's
+  current set is a `409` (`images_changed`); an unreadable, wrong-type or too-large file is a `400`
+  (`unsupported_image_type`, `unreadable_image`, `image_too_many_pixels`, `empty_file`) or `413`
+  (`file_too_large`).
+- Every change is audited against the item: `item.image_added`, `item.image_updated` (caption),
+  `item.image_removed`, `item.images_reordered`.
+
+**Serving.** Bytes leave only through `GET /api/v1/items/{item_id}/images/{image_id}/file/?size=thumb|full`
+(default `thumb`), which needs `inventory.view` on every request and streams from whichever storage
+is configured. It sends `Content-Type: image/webp`, `X-Content-Type-Options: nosniff`,
+`Content-Disposition: inline`, `Cache-Control: private, max-age=86400`, and an exact `ETag` and
+`Last-Modified` (a photo's bytes never change, a new upload is a new row) with `304` support. It
+ignores the `Accept` header, so a browser never gets a `406`. URLs in payloads are these relative
+paths (`urls.thumb`, `urls.full`, and `cover` on items).
 
 ## 8. Design system and frontend
 
@@ -349,7 +420,8 @@ it checks what ships. Status tones are also held apart from one another by a col
 | `Role` | `name`, `permissions` (list of codes), `grants_all`, `is_system`. System roles cannot be renamed or deleted. |
 | `User` | email (unique, case-insensitive), `role`, `committees`, `microsoft_oid` (null until first sign-in, which is what "invitation pending" means), `is_active`, `theme` (`system` default, `light` or `dark`: the person's colour scheme, saved on the account so it follows them between devices; the user edits it through `/api/v1/me/`, administrators cannot, and it is not audited). No passwords except the break-glass superuser. |
 | `Committee` / `Location` / `Condition` | Named, `is_active`; never deleted (history refers to them). `Condition.stock_effect` is `none`, `damaged` or `lost`. |
-| `Item` | `owner` (committee), `location`, `owned_qty`, `damaged_qty`, `is_active`. Edits that contradict current loans are refused. |
+| `Item` | `owner` (committee), `location`, `owned_qty`, `damaged_qty`, `is_active`. Edits that contradict current loans are refused. Has up to 8 `ItemImage`s. |
+| `ItemImage` | One photo of an item: `item` (cascade), `token` (uuid, unique; the stored keys are derived from it), `caption` (at most 120 characters), `position` (0, 1, 2, ... without gaps; unique per item, deferred; position 0 is the cover), `width` and `height` of the full-size image, `uploaded_by`. The bytes are two WebP files in the media storage, not in the database. Created, reordered and deleted only through `apps.inventory.services`. |
 | `Loan` | reference `LN-00001`, `committee`, contact, `needed_from`, `due_date`, status (`requested`, `approved`, `rejected`, `cancelled`, `on_loan`, `partly_returned`, `returned`). |
 | `LoanLine` / `LoanReturn` | One loan has many lines; the spreadsheet's three fixed "return slots" became unlimited `LoanReturn` records, each with a quantity and condition. |
 | `StorageEntry` | The ledger: `put_in` / `took_out`, status (`requested`, `approved`, `completed`, `rejected`, `cancelled`), `remove_by` (put-ins only; drives reminders). Only `completed` rows count toward stored quantity. |
@@ -363,13 +435,22 @@ it checks what ships. Status tones are also held apart from one another by a col
   writes need the CSRF token from the `csrftoken` cookie in an `X-CSRFToken` header.
 - `401` = not signed in (the SPA sends the user to sign-in). `403` = signed in but not allowed.
 - Lists are paginated `{count, next, previous, results}` (25 per page, `?page=`), except the small
-  catalogue lists (committees, locations, conditions), roles and the permission catalogue, which
-  return plain arrays. Settings is a single object.
+  catalogue lists (committees, locations, conditions), roles, the permission catalogue and an item's
+  photos (at most 8), which return plain arrays. Settings is a single object.
   Filtering, `?search=` and `?ordering=` are available where the schema lists them.
 - Workflow steps are `POST` actions, not state PATCHes: `loans/{id}/approve|reject|cancel|issue|returns`
   and `storage/entries/{id}/approve|reject|cancel|complete`. Loans and storage entries have no
   `DELETE`; cancel instead, so history stays.
 - Records the user may act on carry an `actions` object of booleans; the SPA shows buttons from it.
+- **Item photos** (`/api/v1/items/{item_id}/images/`): `GET` lists them as a plain array in order
+  (`inventory.view`); `POST` uploads one (`inventory.manage`; **multipart**, field `file`, optional
+  `caption`; the only multipart endpoint, the view picks `MultiPartParser` itself because the API
+  default is JSON only); `PATCH .../{image_id}/` changes the caption only; `DELETE .../{image_id}/`
+  removes it; `POST .../reorder/` takes `{"ids": [...]}`, the complete ordered list of the item's
+  photo ids; `GET .../{image_id}/file/?size=thumb|full` streams the image (see section 7). Item
+  payloads gain `cover` (thumbnail URL or `null`) and `image_count`; the item **detail** adds
+  `images[]` (`id`, `caption`, `position`, `width`, `height`, `urls`, `created_at`). A request whose
+  declared size is over about 10 MB is refused with `413` before it is read.
 - The signed-in user is read from `GET /api/auth/me` (what the SPA loads on every page: identity,
   `permissions`, `committees` and `theme`, all read-only there) and edited through `PATCH
   /api/v1/me/`, where only `display_name`, `phone` and `theme` are writable. An unknown `theme` is a
@@ -381,7 +462,7 @@ it checks what ships. Status tones are also held apart from one another by a col
 
 | Code | Allows |
 |---|---|
-| `inventory.view` / `inventory.manage` | See equipment and availability / add, edit and retire it |
+| `inventory.view` / `inventory.manage` | See equipment, its photos and availability / add, edit and retire it, and upload, caption, reorder and delete its photos |
 | `loans.view` / `loans.view_all` | See own committees' loans / every committee's |
 | `loans.request` / `loans.manage` | Request and cancel own loans / approve, reject, hand over, record returns, record loans directly |
 | `storage.view` / `storage.view_all` | As loans, for storage |
@@ -429,6 +510,16 @@ are keyed by string) and this table.
   `backend/conftest.py` (`seeded`, `today`, `member`, `staff`, `make_user`, `api_client`) and each
   app's `conftest.py`. Test through the API for workflows and through services for rules. Tests that
   change behaviour ship in the same commit as the change.
+- Media in tests: the root `conftest.py` pins `STORAGES["default"]` to the filesystem and
+  `MEDIA_ROOT` to a throwaway directory for every test, whatever `MEDIA_BACKEND` says, so a test can
+  never reach a real bucket or write into the repository. `apps/inventory/tests/conftest.py` has
+  `make_image` (build JPEG/PNG/WebP bytes), `post_image` (multipart upload as a user), `add_photos`
+  and `stored_files`. Deletions remove files in `transaction.on_commit`, so wrap the call in
+  `django_capture_on_commit_callbacks(execute=True)`. The concurrency test needs
+  `django_db(transaction=True)`. **Real Google Cloud Storage is not exercised by any test**: the
+  settings path (`apps/core/tests/test_media_config.py`), the real `GoogleCloudStorage` class
+  against an in-memory bucket, and Django's `InMemoryStorage`
+  (`apps/inventory/tests/test_media_storage.py`) are.
 - Frontend: Vitest for pure logic (`src/**/*.test.ts`; the environment is Node, so no DOM). Verify
   pages in a browser against the dev stack (`docker compose up`). `src/theme/` tests also read
   `index.css`, `index.html` and `deploy/Caddyfile` from disk (the Caddyfile check is skipped where
@@ -445,6 +536,11 @@ published. Compose refuses to start without `SECRET_KEY`, `POSTGRES_PASSWORD`, `
 and `ALLOWED_HOSTS`; production refuses the development `SECRET_KEY`. Cookies are HTTPS-only
 (`SECURE_COOKIES`) and the Django admin is off (`ENABLE_ADMIN`) unless set. Back up with
 `deploy/backup.sh`; restore with `deploy/restore.sh <file> --yes`.
+
+Photo storage is set by `MEDIA_BACKEND` (`filesystem` by default, with `MEDIA_ROOT`; or `gcs` with
+`GS_BUCKET_NAME`). With the filesystem backend the media directory must be a volume that is
+included in backups and writable by the container's user; with `gcs` the bucket must be private
+(public access prevention on) and the service account needs object read, write and delete on it.
 
 ## 14. Gotchas
 
@@ -467,6 +563,25 @@ and `ALLOWED_HOSTS`; production refuses the development `SECRET_KEY`. Cookies ar
   Users page shows "Invited". That is expected in development.
 - **Tailwind classes conflict silently.** Use `cn()` so a later `w-56` beats an earlier `w-full`.
 - **Hooks in loops.** `yarn lint` (react-hooks rules) catches these; keep it green.
+- **Uploads are multipart, so the typed JSON client cannot send them.** `api/client.ts` is JSON
+  only, so a photo upload has to be a `fetch` with `FormData` and the `X-CSRFToken` header (do not
+  set `Content-Type` yourself, the browser adds the boundary).
+- **Session auth reads a POST body before the view runs.** DRF's CSRF check looks at `request.POST`,
+  which parses a multipart body (spooling a large file to disk) before permissions are checked.
+  `ItemImageViewSet.perform_authentication` therefore refuses an oversized declared
+  `Content-Length` first. Keep that if the upload view is refactored; a request-body limit at the
+  reverse proxy is the first line of defence, not the only one.
+- **Pillow limits are process-wide.** `images.py` sets `Image.MAX_IMAGE_PIXELS` at import so Pillow's
+  own bomb guard agrees with the 40 megapixel cap; it is the header check that actually enforces it.
+  A pixel bomb is a few kilobytes on the wire, so the byte limit alone is not enough.
+- **Delete photos through the ORM.** Photo files are removed by a `post_delete` receiver, which
+  is only called when Django loads the rows (it does, because a receiver is connected). Never delete
+  photos with `_raw_delete`, raw SQL or a database-level cascade: the files would be orphaned.
+- **Storage may rename.** `Storage.save()` can return a different name when one is taken (the
+  filesystem does; GCS overwrites by default). Keys are random, so it should never happen, and
+  `media.save` treats a rename as an error and undoes it; call it rather than `save()` directly.
+- **Empty directories stay.** Deleting a photo's files leaves `items/<id>/` behind on the
+  filesystem backend. That is harmless and invisible on GCS.
 
 ## 15. Decisions made while building (not asked of the owner)
 
@@ -481,6 +596,20 @@ Recorded so they can be revisited; none contradict section 2.
 - Rows in lists (committees, locations, conditions, items) are switched off, not deleted.
 - Garet is wired as an optional font slot (files not supplied); Poppins stands in until then.
 - Yarn classic 1.x, as requested; the lockfile is `yarn.lock`.
+- Photos keep **no original**: they are decoded, rebuilt from pixels and re-encoded as WebP, so
+  metadata cannot leak and there is one format to serve. The cost is that an upload cannot be
+  re-processed later (for example to a bigger size); ask for the photo again if that is needed.
+- Photos are served by the API rather than from a public or signed URL, so permissions are checked on
+  every request and the same code works for the filesystem and GCS. Browsers cache them for a day
+  (`private`), validated by an exact `ETag`.
+- Image keys derive from a random `token`, not from the row id or a file name: nothing can be guessed
+  or traversed, and the key never changes for the life of the row.
+- The item row, not the photo rows, is the lock for add, delete and reorder: it exists even when the
+  item has no photos yet, so the first two concurrent uploads are serialised too.
+- Positions are contiguous from 0 and renumbered on delete, with a *deferred* unique constraint, so a
+  reorder can rewrite them inside one transaction. The ninth photo and a stale reorder are `409`s.
+- The orphan sweeper (`prune_item_images`) is a command, not a worker job, because it deletes from
+  storage and should be a deliberate, observable action; it can be scheduled from the host if wanted.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.
 - The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather
