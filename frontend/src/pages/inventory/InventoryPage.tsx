@@ -1,10 +1,12 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { useCommittees, useLocations } from "@/api/hooks";
 import { PAGE_SIZE, type Item } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
+import { ItemThumb } from "@/components/ItemThumb";
 import {
   Badge,
   Button,
@@ -150,15 +152,22 @@ export function InventoryPage() {
                 {items.data.results.map((item) => (
                   <tr key={item.id} className="hover:bg-surface-hover">
                     <Td className="font-medium">
-                      {item.name}
-                      {!item.is_active && (
-                        <span className="ml-2">
-                          <Badge tone="neutral">Retired</Badge>
-                        </span>
-                      )}
-                      {item.remarks && (
-                        <span className="block text-xs font-normal text-ink-muted">{item.remarks}</span>
-                      )}
+                      <div className="flex items-start gap-3">
+                        <ItemThumb src={item.cover} name={item.name} />
+                        <div className="min-w-0 pt-0.5">
+                          <Link to={`/inventory/${item.id}`} className="text-brand hover:underline">
+                            {item.name}
+                          </Link>
+                          {!item.is_active && (
+                            <span className="ml-2">
+                              <Badge tone="neutral">Retired</Badge>
+                            </span>
+                          )}
+                          {item.remarks && (
+                            <span className="block text-xs font-normal text-ink-muted">{item.remarks}</span>
+                          )}
+                        </div>
+                      </div>
                     </Td>
                     <Td>{item.owner_name}</Td>
                     <Td>{item.location_name}</Td>

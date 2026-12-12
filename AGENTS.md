@@ -384,7 +384,7 @@ it checks what ships. Status tones are also held apart from one another by a col
 |---|---|
 | `api/` | `schema.d.ts` (generated), `client.ts` (typed fetch with CSRF + 401 handling), `hooks.ts`, `types.ts` |
 | `auth/` | `AuthContext` (current user, `can()`, `canAny()`, sign-out) |
-| `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `Logo.tsx` (the right lockup for the surface and theme) |
+| `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `ItemThumb.tsx` (an item's cover photo as a fixed-size square), `Logo.tsx` (the right lockup for the surface and theme) |
 | `layout/` | `AppShell` (sidebar, mobile drawer, user menu) |
 | `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
 | `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers) |
@@ -433,6 +433,10 @@ it checks what ships. Status tones are also held apart from one another by a col
   visible, and the caption block is a polite live region so changing photo is announced. The thumbnail
   (already cached) stands in while the full-size photo loads; the neighbours are preloaded. It uses only
   surface tokens, never a black backdrop, so it follows the theme.
+- **`ItemThumb`** is the small cover photo used in lists and pickers: a fixed-size box (so nothing jumps),
+  `loading="lazy"`, alt text the item's name, and a neutral placeholder icon when the item has no photo or
+  the picture fails to load. It takes the `cover` URL straight from the API. The inventory list puts it
+  beside the name, which links to the item page.
 - **`lib/images.ts`** mirrors the server's limits (`MAX_IMAGES_PER_ITEM`, `MAX_UPLOAD_BYTES`,
   `CAPTION_MAX_LENGTH`; keep them equal to `apps/inventory/images.py`) and holds the pure helpers with their
   tests: `photoProblem` / `planUploads` (pre-upload checks with plain-English reasons), `moveId` / `canMove`
