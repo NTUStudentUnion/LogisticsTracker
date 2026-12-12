@@ -1060,9 +1060,14 @@ production stack: 2 MB of JSON to `/api/v1/loans/` and to `images/reorder/` and 
 Caddy's `413`; a 2 MB and a 4 MB upload reach the API; an 11.5 MB upload reaches the API, which
 refuses it with its own `413 file_too_large`.
 
-The MCP endpoint (`/api/mcp`) needs nothing in Caddy: it is under the existing `/api/*` proxy, Caddy passes
-`Authorization` through, and Caddy's 1 MB body limit applies to it as to any non-upload route (the view
-enforces its own 1 MiB as well). `compose.prod.yaml` passes `MCP_ENABLED` and `MCP_RATE_LIMIT_PER_MINUTE`
+The MCP endpoint (`/api/mcp`) needs no route of its own in Caddy: it is under the existing `/api/*` proxy, Caddy
+passes `Authorization` through, and Caddy's 1 MB body limit applies to it as to any non-upload route (the
+view enforces its own 1 MiB as well). Caddy does answer the paths an OAuth-minded MCP client probes after a
+`401` (`/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register`) with a
+plain `404`, because this server has no OAuth and the single-page-app fallback would otherwise answer each
+with `index.html` and a `200`. All of it was checked through the repository's `Caddyfile` in a throwaway
+`caddy:2-alpine` container on the Compose network: a signed call, the trailing-slash path (no redirect), a
+`405` for `GET`, Caddy's own `413` for 1.5 MB, a chunked body reaching the view as `411`. `compose.prod.yaml` passes `MCP_ENABLED` and `MCP_RATE_LIMIT_PER_MINUTE`
 through, and `.env.example` documents them. To switch the whole endpoint off, set `MCP_ENABLED=false` and
 restart `api` (every key stays valid and works again afterwards); to stop one person's assistants at once,
 deactivate the user (the person can revoke a single key on their Profile page). The rate limit is per
@@ -1284,6 +1289,13 @@ Recorded so they can be revisited; none contradict section 2.
 - All unusable keys get one identical `401`, and the "no credential at all" case differs only by the
   RFC 6750 `error="invalid_token"` parameter, which the standard asks for. Nothing says whether a key
   is unknown, expired, revoked or its owner switched off.
+- Authorization is optional in the MCP specification and this server does not implement the OAuth flow it
+  describes (no protected-resource metadata, no authorization server, no client registration, no
+  `resource_metadata` in the `WWW-Authenticate` challenge, no `403 insufficient_scope`: a read-only key calling
+  a write tool gets an `isError` result that says what to do, which the model can read and a `403` header
+  cannot). This is a stated limit, not an oversight: a hosted connector UI that only speaks OAuth cannot use
+  this endpoint. So that such a client fails cleanly rather than parsing the single-page app as metadata,
+  `deploy/Caddyfile` answers the OAuth discovery paths with a `404` (see section 13).
 - The `Origin` rule is "absent is fine, present must be ours". The spec only requires the `403`; the
   choice of what is ours is `PUBLIC_BASE_URL` plus `CSRF_TRUSTED_ORIGINS` (one list an operator already
   maintains for the web app) plus loopback only under `DEBUG`, so a developer can use a browser-based

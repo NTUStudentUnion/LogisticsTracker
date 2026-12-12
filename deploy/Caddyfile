@@ -40,6 +40,16 @@
 		reverse_proxy api:8000
 	}
 
+	# This server does no OAuth: an MCP client is given an access key to send as a header (the MCP
+	# endpoint, /api/mcp, is under /api above). A client that is refused with a 401 may still probe the
+	# paths where OAuth metadata and the default OAuth endpoints would live, and the single-page-app
+	# fallback below would answer every one of them with index.html and a 200, which looks like broken
+	# metadata and ends in a baffling error. A plain 404 says "there is no OAuth here".
+	@noOAuth path /.well-known/oauth-* /.well-known/openid-configuration* /authorize /token /register
+	handle @noOAuth {
+		respond 404
+	}
+
 	# Everything else is the single-page app. Unknown paths fall back to index.html so that
 	# deep links and reloads (/loans/42) are handled by the client-side router.
 	handle {
