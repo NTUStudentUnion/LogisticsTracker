@@ -1,0 +1,107 @@
+# PRODUCTION stack. Everything is built into images; nothing is bind-mounted except Caddy's config.
+#
+#   cp .env.example .env      # then set the REQUIRED values (compose refuses to start without them)
+#   docker compose -f compose.prod.yaml up -d --build
+#
+# Only the `web` service (Caddy) is exposed. It serves the SPA and proxies /api, /static and
+# /django-admin to the API; the database and the API are reachable only on the internal network.
+# See deploy/README.md for TLS, Microsoft sign-in, backups and upgrades.
+
+name: logistics-tracker-prod
+
+x-backend-env: &backend-env
+  DEBUG: "false"
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+  DATABASE_URL: postgres://${POSTGRES_USER:-tracker}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-tracker}
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set PUBLIC_BASE_URL in .env, e.g. https://logistics.example.edu.sg}
+  ALLOWED_HOSTS: ${ALLOWED_HOSTS:?Set ALLOWED_HOSTS in .env, e.g. logistics.example.edu.sg}
+  CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-${PUBLIC_BASE_URL}}
+  # Cookies are HTTPS-only by default. Set SECURE_COOKIES=false only to try the stack over plain HTTP.
+  SECURE_COOKIES: ${SECURE_COOKIES:-true}
+  ENABLE_ADMIN: ${ENABLE_ADMIN:-false}
+  INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
+  MS_TENANT_ID: ${MS_TENANT_ID:-}
+  MS_CLIENT_ID: ${MS_CLIENT_ID:-}
+  MS_CLIENT_SECRET: ${MS_CLIENT_SECRET:-}
+  EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-graph}
+  EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-NTUSU LogisticsTracker}
+  EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+
+x-backend: &backend
+  build:
+    context: ./backend
+    target: prod
+  image: logistics-tracker-backend:${IMAGE_TAG:-latest}
+  environment: *backend-env
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tracker}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-tracker}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # One-shot job on every deploy: apply migrations, then add any missing default roles and lists
+  # (existing data is never overwritten). The API and worker wait for it to finish.
+  migrate:
+    <<: *backend
+    restart: "no"
+    command: ["sh", "-c", "python manage.py migrate --noinput && python manage.py seed_defaults"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    # The image's own healthcheck probes /healthz; it is what `web` waits for.
+
+  # Sends queued emails and runs the scheduled reminders and weekly digest. It serves no HTTP, so
+  # the image's HTTP healthcheck does not apply.
+  worker:
+    <<: *backend
+    command: ["python", "manage.py", "run_worker"]
+    healthcheck:
+      disable: true
+
+  web:
+    build:
+      context: ./frontend
+      target: prod
+    image: logistics-tracker-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # certificates: keep, or Caddy re-issues them on every restart
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
