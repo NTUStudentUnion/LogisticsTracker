@@ -114,7 +114,7 @@ export function ItemPage() {
                   <StockCard item={item} />
                 </div>
                 <div className="lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1">
-                  <ItemGallery item={item} manage={manage} />
+                  <ItemGallery key={item.id} item={item} manage={manage} />
                 </div>
                 <Card className="lg:col-start-3 lg:row-start-2">
                   <h2 className="section-title mb-3">Details</h2>
