@@ -216,7 +216,10 @@ export function InventoryPage() {
       <Card padded={false}>
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
           <div className="relative min-w-56 flex-1">
-            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-300" aria-hidden />
+            <Search
+              className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted"
+              aria-hidden
+            />
             <Input
               type="search"
               aria-label="Search equipment"
@@ -299,7 +302,7 @@ export function InventoryPage() {
               </thead>
               <tbody>
                 {items.data.results.map((item) => (
-                  <tr key={item.id} className="hover:bg-blue-50">
+                  <tr key={item.id} className="hover:bg-surface-hover">
                     <Td className="font-medium">
                       {item.name}
                       {!item.is_active && (
@@ -308,21 +311,21 @@ export function InventoryPage() {
                         </span>
                       )}
                       {item.remarks && (
-                        <span className="block text-xs font-normal text-ink-500">{item.remarks}</span>
+                        <span className="block text-xs font-normal text-ink-muted">{item.remarks}</span>
                       )}
                     </Td>
                     <Td>{item.owner_name}</Td>
                     <Td>{item.location_name}</Td>
                     <Td align="right">{item.owned_qty}</Td>
                     <Td align="right">{item.on_loan}</Td>
-                    <Td align="right" className={item.damaged_qty ? "text-primary-red" : undefined}>
+                    <Td align="right" className={item.damaged_qty ? "text-danger" : undefined}>
                       {item.damaged_qty}
                     </Td>
                     <Td align="right">{item.in_room}</Td>
                     <Td align="right" className="font-semibold">
                       {item.available}
                       {item.reserved > 0 && (
-                        <span className="block text-xs font-normal text-ink-500">
+                        <span className="block text-xs font-normal text-ink-muted">
                           {item.reserved} reserved
                         </span>
                       )}

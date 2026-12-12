@@ -52,7 +52,6 @@ const NOT_YET_MIGRATED: string[] = [
   "pages/admin/ListsPage.tsx",
   "pages/admin/RolesPage.tsx",
   "pages/admin/UsersPage.tsx",
-  "pages/inventory/InventoryPage.tsx",
   "pages/settings/NotificationsPage.tsx",
 ];
 
