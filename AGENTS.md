@@ -162,6 +162,9 @@ yarn gen:api                   # regenerate src/api/schema.d.ts from the running
 yarn gen:api:file              # ...or from backend/schema.yml (see the spectacular command above)
 ```
 
+Run the two `gen:api*` scripts **on the host**: inside the `frontend` container only `frontend/` is
+mounted, so `../backend/schema.yml` does not exist there (and `localhost:8000` is not the API).
+
 **After any API change** (endpoint, serializer, filter, enum): run `spectacular`, then
 `yarn gen:api:file`, and commit `frontend/src/api/schema.d.ts` with the change. CI fails otherwise.
 
