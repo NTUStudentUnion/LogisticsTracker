@@ -602,8 +602,14 @@ and `ALLOWED_HOSTS`; production refuses the development `SECRET_KEY`. Cookies ar
 read and write the volume through a throwaway `docker compose run --rm --no-deps -T api sh -c ...`
 container (so it works with the API stopped, runs as uid 10001 so restored files have the right
 owner, and takes the path from the container's `MEDIA_ROOT`, never a literal). The database is
-dumped before the photos are copied, so a concurrent upload is at worst an orphan file for
-`prune_item_images`. `restore.sh` unpacks and checks the backup **before** stopping anything, then
+dumped before the photos are copied and the two are not one snapshot, so a change during the backup can
+leave them out of step: an upload is at worst an orphan file (for `prune_item_images`), but a *delete*
+can leave a row whose file is missing (after a restore that photo is listed and will not load; delete it
+and upload it again). Run backups when nobody is editing (the documented cron entry is 02:00). The
+script sets `umask 077`, so the archive (database plus every private photo) is mode `0600` in a `0700`
+directory; it extracts the photo copy with `tar -p` so the photos keep their own modes. An existing
+backup directory keeps its old mode (`chmod 700` it once), and copying the archive off the host needs
+the same user or `sudo`. `restore.sh` unpacks and checks the backup **before** stopping anything, then
 restores the database, empties and refills the volume (photos added since are removed), and starts
 the stack; it still refuses without `--yes`. An old database-only `.sql.gz` is still accepted and
 leaves the volume alone. With `MEDIA_BACKEND=gcs` a backup holds the database only (the bucket needs
@@ -693,6 +699,12 @@ refuses it with its own `413 file_too_large`.
   under Git Bash on Windows, so `deploy/backup.sh` and `restore.sh` pass archives through stdin and
   stdout (`tar -xf - < file`) instead of `-f <path>`. Keep it that way if you edit them, and test
   them with `MSYS_NO_PATHCONV=1` set so Git Bash does not rewrite `/data/...` arguments for docker.
+- **File modes cannot be checked on Windows.** NTFS under Git Bash stores no POSIX modes, so a
+  `backup.sh` archive made there looks `0644` and the photos inside show `0600`, whatever the script
+  did. Test permission changes on a Linux filesystem: a container of the API image run as uid 10001
+  (`docker run --user 10001 ... logistics-tracker-backend`) with a stand-in `docker` script on `PATH`
+  that answers the `compose exec`/`run` calls is enough, and was how the `0600` archive, the `0700`
+  directory and `tar -p` were checked.
 
 ## 15. Decisions made while building (not asked of the owner)
 

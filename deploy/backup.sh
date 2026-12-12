@@ -6,9 +6,16 @@
 #
 # The archive holds database.sql (a pg_dump) and media/ (a copy of the photo volume). One file means
 # the database and the photos it refers to cannot drift apart; restore.sh puts both back. The
-# database is dumped first and the photos copied second, so a photo uploaded while the backup runs
-# can at worst be a file that no row refers to (prune_item_images removes it), never a row whose
-# file is missing.
+# archive is private to the user who runs this (mode 0600, in a directory made 0700): it holds the
+# whole database and every equipment photo.
+#
+# The database is dumped first and the photos copied second, and the two are not one snapshot, so a
+# change made while the backup runs can leave them slightly out of step:
+#   - a photo uploaded meanwhile can be a file that no row refers to (harmless;
+#     `manage.py prune_item_images` removes it);
+#   - a photo deleted meanwhile can leave a row whose file is missing: after a restore that photo is
+#     listed but will not load (delete it and upload it again).
+# So run the backup when nobody is editing (the nightly 02:00 cron entry in deploy/README.md does).
 #
 # With MEDIA_BACKEND=gcs the photos are in a Cloud Storage bucket, which this script cannot see:
 # the archive then holds the database only, and the bucket needs its own protection (object
@@ -20,6 +27,11 @@
 # are rebuilt from git.
 
 set -eu
+
+# Everything written below (the scratch copy, the archive, a new backup directory) is readable by
+# this user only. Without it the archive would take the usual umask (0644), and any other account on
+# the host could read the whole database and every private photo.
+umask 077
 
 cd "$(dirname "$0")/.."
 
@@ -64,7 +76,8 @@ if [ "$MEDIA_BACKEND" = "filesystem" ]; then
     > "$WORK/media.tar"
   mkdir "$WORK/media"
   # (Archives go through stdin/stdout, never `-f <path>`: GNU tar reads "C:/..." as a remote host.)
-  tar -C "$WORK/media" -xf - < "$WORK/media.tar"
+  # -p keeps the photos' own modes: the umask above would otherwise strip them to 0600/0700.
+  tar -C "$WORK/media" -xpf - < "$WORK/media.tar"
   rm "$WORK/media.tar"
   CONTENTS="$CONTENTS media"
   PHOTOS="$(find "$WORK/media" -type f | wc -l | tr -d ' ') photo file(s)"

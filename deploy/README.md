@@ -151,10 +151,21 @@ BACKUP_DIR=/mnt/backups KEEP_DAYS=30 ./deploy/backup.sh
 
 The archive holds `database.sql` (a `pg_dump`) and `media/` (a copy of the photo volume); `tar -tzf`
 lists it. The host needs only Docker, `tar` and `gzip`. The photos are read by a throwaway container
-of the API image, so the backup works whether or not the API is running. The database is dumped first
-and the photos second, so a photo uploaded while the backup runs can at worst be a file that no row
-refers to (the `prune_item_images` command removes it). The script needs free disk space in
-`BACKUP_DIR` of about the size of the uncompressed data, for its scratch copy.
+of the API image, so the backup works whether or not the API is running. The script needs free disk
+space in `BACKUP_DIR` of about the size of the uncompressed data, for its scratch copy.
+
+**Run it when nobody is editing.** The database is dumped first and the photos copied second, and the
+two are not one snapshot, so a change made while the backup runs can leave them slightly out of step.
+A photo *uploaded* meanwhile can be a file that no row refers to, which is harmless (the
+`prune_item_images` command removes it). A photo *deleted* meanwhile can leave a row whose file is
+missing: after a restore that photo is listed but does not load, and you delete it and upload it
+again. The nightly entry below runs at 02:00 for this reason.
+
+**The archive is private.** It holds the whole database (people, emails, the audit log) and every
+equipment photo, so the script makes it readable by the user who runs it only (mode `0600`, in a
+directory it creates as `0700`). A backup directory that already exists keeps its old mode: run
+`chmod 700 backups` (or your `BACKUP_DIR`) once, and copy the archives off the machine as the same
+user (or with `sudo`), since other accounts cannot read them.
 
 With `MEDIA_BACKEND=gcs` the photos are in the bucket, which the script cannot see: the archive then
 holds the database only, and the bucket needs its own protection (object versioning, or copies).
