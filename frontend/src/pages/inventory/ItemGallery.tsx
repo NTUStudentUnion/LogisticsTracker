@@ -78,6 +78,14 @@ export function ItemGallery({ item, manage }: { item: ItemDetail; manage: boolea
     });
   };
 
+  // The mutation outlives the dialog (the focus effect below reads it), so a failed delete's error would
+  // still be on it the next time a Delete dialog opens, even for another photo. Clear it on the way in,
+  // so every dialog starts afresh, as the other dialogs do by being mounted only while open.
+  const askToDelete = (image: ItemImage) => {
+    remove.reset();
+    setDeleting(image);
+  };
+
   const confirmDelete = (image: ItemImage) => {
     const index = ids.indexOf(image.id);
     // Focus goes to the photo that takes its place (or the one before, or the heading if none are left).
@@ -204,7 +212,7 @@ export function ItemGallery({ item, manage }: { item: ItemDetail; manage: boolea
                         variant="secondary"
                         size="sm"
                         className="text-danger"
-                        onClick={() => setDeleting(image)}
+                        onClick={() => askToDelete(image)}
                       >
                         <Trash2 className="size-4" aria-hidden />
                         Delete

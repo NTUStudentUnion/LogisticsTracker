@@ -442,7 +442,9 @@ it checks what ships. Status tones are also held apart from one another by a col
   `POST .../images/reorder/` (a `409 images_changed` refreshes the gallery), and moving a photo to the front
   is how the cover is changed. The buttons are disabled while a move is saving, and afterwards focus is put
   back by hand (on the moved photo's button, or on the next photo after a delete) because the elements are
-  re-created. Each button's name says which photo it is for ("Delete (photo 3)").
+  re-created. Each button's name says which photo it is for ("Delete (photo 3)"). The delete mutation lives
+  in `ItemGallery` (the focus code reads its `isPending`), not in the dialog, so it is `reset()` each time
+  Delete is pressed (`askToDelete`): otherwise a failed delete's error would greet the next dialog.
 - **Uploading** (`PhotoUploader`, `usePhotoUploads`): a *Choose photos* button (several files) and a drop
   zone. Files go through `photoProblem` / `planUploads` first (type, size, free places), the ones that pass
   are sent **one at a time**, in the order chosen, so photos land in that order and the server's item lock
