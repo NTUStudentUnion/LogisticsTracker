@@ -111,6 +111,8 @@ class McpServer:
             return self._finish(spec, results.fail(reason, code="forbidden"))
 
         found = schemas.problems(spec.validator, arguments)
+        if not found and (where := schemas.unstorable_text(arguments)) is not None:
+            found = [f"{where}: text may not contain NUL or unpaired surrogate characters"]
         if found:
             raise ProtocolError(
                 INVALID_PARAMS, f"Invalid arguments for {spec.name}: {'; '.join(found)}"

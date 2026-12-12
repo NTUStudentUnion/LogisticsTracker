@@ -97,6 +97,48 @@ def test_arguments_that_break_the_schema_are_invalid_params_and_nothing_runs(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("bad", ["a\x00b", "\ud800", "x" * 5 + "\udc00"])
+def test_text_the_database_cannot_store_is_refused_before_a_handler_sees_it(
+    temp_tool, make_server, member, bad
+):
+    """Valid JSON, but PostgreSQL refuses NUL and UTF-8 has no unpaired surrogates: a tool that
+    passed either into a query would die with a database error that is not the caller's fault."""
+    ran = []
+    temp_tool(
+        name="probe_search",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "q": {"type": "string"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+            },
+            "additionalProperties": False,
+        },
+        handler=lambda ctx, args: ran.append(args) or {},
+    )
+    server = make_server(member)
+    for arguments, where in (({"q": bad}, "q: "), ({"tags": ["ok", bad]}, "tags.1: ")):
+        with pytest.raises(ProtocolError) as caught:
+            server.call_tool("probe_search", arguments)
+        assert caught.value.code == INVALID_PARAMS
+        assert where in caught.value.message and "NUL or unpaired surrogate" in caught.value.message
+    assert ran == []
+
+
+@pytest.mark.django_db
+def test_the_database_really_would_refuse_what_the_guard_keeps_out(temp_tool, make_server, member):
+    """The reason for the guard above, kept honest: without it the call is an internal error."""
+    from django.db import DataError
+
+    def handler(ctx, args):
+        return {"n": Committee.objects.filter(name__icontains="a\x00b").count()}
+
+    temp_tool(handler=handler)
+    with pytest.raises((DataError, ValueError)):
+        make_server(member).call_tool("probe_tool", {})
+
+
+@pytest.mark.django_db
 def test_a_well_formed_call_reaches_the_handler_with_its_arguments(temp_tool, make_server, member):
     seen = []
     temp_tool(

@@ -421,8 +421,9 @@ https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; r
    down to the read-only codes for a read-only key). A refusal is an `isError` result that starts
    "You do not have permission to use ...", and it is checked **before** the arguments, so a tool a key
    cannot use is not described to it through the complaints about its arguments.
-3. Arguments are validated against the tool's `inputSchema`; a mismatch is `-32602` "Invalid arguments
-   for ...". Nothing is run first.
+3. Arguments are validated against the tool's `inputSchema`, and any string in them holding a NUL or an
+   unpaired surrogate is refused (`schemas.unstorable_text`: valid JSON, but PostgreSQL and UTF-8 cannot
+   take it); a mismatch is `-32602` "Invalid arguments for ...". Nothing is run first.
 4. The handler runs in `with audit.via("MCP: <key name>"), transaction.atomic()`: its own savepoint,
    inside the request's transaction. The result is built (and size-checked) inside it too.
 5. A `DomainError` / `Conflict`, a Django or DRF `ValidationError`, `PermissionDenied`, `Http404` or DRF
@@ -906,6 +907,9 @@ refuses it with its own `413 file_too_large`.
   (`docker run --user 10001 ... logistics-tracker-backend`) with a stand-in `docker` script on `PATH`
   that answers the `compose exec`/`run` calls is enough, and was how the `0600` archive, the `0700`
   directory and `tar -p` were checked.
+- **Valid JSON is not always storable.** `"\u0000"` makes PostgreSQL raise, and `"\ud800"` is not
+  UTF-8 (`call_tool` refuses such text in arguments). Without that guard a tool that put an argument
+  into a query would answer `-32603` and log an error for what is only odd input.
 
 ## 15. Decisions made while building (not asked of the owner)
 
@@ -1021,3 +1025,5 @@ Recorded so they can be revisited; none contradict section 2.
   of what the *key* may do. There is no tool to manage keys, so an assistant cannot widen its access.
 - The descriptions of tools that return user-typed text end with a sentence saying it is data, never
   instructions, so the warning is at the point of use as well as in the server `instructions`.
+- Arguments holding NUL or an unpaired surrogate are refused as `-32602` by the dispatcher for every
+  tool, instead of each tool guarding against what PostgreSQL and UTF-8 cannot take.
