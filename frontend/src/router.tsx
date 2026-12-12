@@ -53,8 +53,8 @@ function ErrorScreen() {
             </a>
           }
         >
-          An unexpected error stopped this page from loading. Reloading usually fixes it. If it keeps happening,
-          tell the Operations Committee what you were doing.
+          An unexpected error stopped this page from loading. Reloading usually fixes it. If it keeps
+          happening, tell the Operations Committee what you were doing.
         </EmptyState>
       </Card>
     </div>
@@ -93,60 +93,98 @@ export const router = createBrowserRouter([
               { index: true, element: <DashboardPage /> },
               {
                 element: <RequirePermission anyOf={["inventory.view", "inventory.manage"]} />,
-                children: [{ path: "inventory", lazy: page(() => import("@/pages/inventory/InventoryPage"), "InventoryPage") }],
+                children: [
+                  {
+                    path: "inventory",
+                    lazy: page(() => import("@/pages/inventory/InventoryPage"), "InventoryPage"),
+                  },
+                ],
               },
               {
                 element: <RequirePermission anyOf={["loans.view", "loans.view_all", "loans.manage"]} />,
                 children: [
                   { path: "loans", lazy: page(() => import("@/pages/loans/LoansPage"), "LoansPage") },
-                  { path: "loans/:id", lazy: page(() => import("@/pages/loans/LoanDetailPage"), "LoanDetailPage") },
+                  {
+                    path: "loans/:id",
+                    lazy: page(() => import("@/pages/loans/LoanDetailPage"), "LoanDetailPage"),
+                  },
                 ],
               },
               {
                 element: <RequirePermission anyOf={["loans.request", "loans.manage"]} />,
-                children: [{ path: "loans/new", lazy: page(() => import("@/pages/loans/LoanFormPage"), "LoanFormPage") }],
+                children: [
+                  {
+                    path: "loans/new",
+                    lazy: page(() => import("@/pages/loans/LoanFormPage"), "LoanFormPage"),
+                  },
+                ],
               },
               {
                 element: <RequirePermission anyOf={["storage.view", "storage.view_all", "storage.manage"]} />,
                 children: [
                   { path: "storage", lazy: page(() => import("@/pages/storage/StoragePage"), "StoragePage") },
-                  { path: "storage/requests/:id", lazy: page(() => import("@/pages/storage/StorageDetailPage"), "StorageDetailPage") },
+                  {
+                    path: "storage/requests/:id",
+                    lazy: page(() => import("@/pages/storage/StorageDetailPage"), "StorageDetailPage"),
+                  },
                 ],
               },
               {
                 element: <RequirePermission anyOf={["storage.request", "storage.manage"]} />,
-                children: [{ path: "storage/new", lazy: page(() => import("@/pages/storage/StorageFormPage"), "StorageFormPage") }],
+                children: [
+                  {
+                    path: "storage/new",
+                    lazy: page(() => import("@/pages/storage/StorageFormPage"), "StorageFormPage"),
+                  },
+                ],
               },
               {
                 path: "admin",
                 children: [
                   {
                     element: <RequirePermission anyOf={["users.manage"]} />,
-                    children: [{ path: "users", lazy: page(() => import("@/pages/admin/UsersPage"), "UsersPage") }],
+                    children: [
+                      { path: "users", lazy: page(() => import("@/pages/admin/UsersPage"), "UsersPage") },
+                    ],
                   },
                   {
                     element: <RequirePermission anyOf={["roles.manage"]} />,
-                    children: [{ path: "roles", lazy: page(() => import("@/pages/admin/RolesPage"), "RolesPage") }],
+                    children: [
+                      { path: "roles", lazy: page(() => import("@/pages/admin/RolesPage"), "RolesPage") },
+                    ],
                   },
                   {
                     element: <RequirePermission anyOf={["catalog.manage"]} />,
-                    children: [{ path: "lists", lazy: page(() => import("@/pages/admin/ListsPage"), "ListsPage") }],
+                    children: [
+                      { path: "lists", lazy: page(() => import("@/pages/admin/ListsPage"), "ListsPage") },
+                    ],
                   },
                   {
                     element: <RequirePermission anyOf={["audit.view"]} />,
-                    children: [{ path: "audit", lazy: page(() => import("@/pages/admin/AuditPage"), "AuditPage") }],
+                    children: [
+                      { path: "audit", lazy: page(() => import("@/pages/admin/AuditPage"), "AuditPage") },
+                    ],
                   },
                   {
                     element: <RequirePermission anyOf={["settings.manage"]} />,
                     children: [
                       { path: "emails", lazy: page(() => import("@/pages/admin/EmailsPage"), "EmailsPage") },
-                      { path: "settings", lazy: page(() => import("@/pages/admin/SettingsPage"), "SettingsPage") },
+                      {
+                        path: "settings",
+                        lazy: page(() => import("@/pages/admin/SettingsPage"), "SettingsPage"),
+                      },
                     ],
                   },
                 ],
               },
-              { path: "settings/notifications", lazy: page(() => import("@/pages/settings/NotificationsPage"), "NotificationsPage") },
-              { path: "settings/profile", lazy: page(() => import("@/pages/settings/ProfilePage"), "ProfilePage") },
+              {
+                path: "settings/notifications",
+                lazy: page(() => import("@/pages/settings/NotificationsPage"), "NotificationsPage"),
+              },
+              {
+                path: "settings/profile",
+                lazy: page(() => import("@/pages/settings/ProfilePage"), "ProfilePage"),
+              },
               { path: "*", element: <NotFound /> },
             ],
           },

@@ -54,11 +54,16 @@ export function LoanDetailPage() {
                 <>
                   {loan.actions.approve && <Button onClick={() => setDialog("approve")}>Approve</Button>}
                   {loan.actions.issue && (
-                    <Button variant={loan.actions.approve ? "secondary" : "primary"} onClick={() => setDialog("issue")}>
+                    <Button
+                      variant={loan.actions.approve ? "secondary" : "primary"}
+                      onClick={() => setDialog("issue")}
+                    >
                       Hand over
                     </Button>
                   )}
-                  {loan.actions.record_return && <Button onClick={() => setDialog("return")}>Record return</Button>}
+                  {loan.actions.record_return && (
+                    <Button onClick={() => setDialog("return")}>Record return</Button>
+                  )}
                   {loan.actions.reject && (
                     <Button variant="secondary" onClick={() => setDialog("reject")}>
                       Reject
@@ -79,13 +84,18 @@ export function LoanDetailPage() {
             />
 
             {loan.is_overdue && (
-              <div role="alert" className="mb-4 rounded-lg border border-secondary-coral bg-[#fde3de] px-4 py-3 text-[#7a2112]">
-                This loan is <strong>{dueLabel(loan.due_date)}</strong>. It was due back on {formatDate(loan.due_date)}.
+              <div
+                role="alert"
+                className="mb-4 rounded-lg border border-secondary-coral bg-[#fde3de] px-4 py-3 text-[#7a2112]"
+              >
+                This loan is <strong>{dueLabel(loan.due_date)}</strong>. It was due back on{" "}
+                {formatDate(loan.due_date)}.
               </div>
             )}
             {loan.status === "requested" && !manager && (
               <div className="mb-4 rounded-lg border border-line bg-yellow-100 px-4 py-3 text-yellow-800">
-                Your request is waiting for the Operations Committee. You will get an email as soon as it is decided.
+                Your request is waiting for the Operations Committee. You will get an email as soon as it is
+                decided.
               </div>
             )}
             {(loan.status === "rejected" || loan.status === "cancelled") && loan.decision_note && (
@@ -118,7 +128,11 @@ export function LoanDetailPage() {
                           <Td>{line.location_name}</Td>
                           <Td align="right">{line.qty}</Td>
                           <Td align="right">{line.returned_qty}</Td>
-                          <Td align="right">{loan.status === "on_loan" || loan.status === "partly_returned" ? line.outstanding : "–"}</Td>
+                          <Td align="right">
+                            {loan.status === "on_loan" || loan.status === "partly_returned"
+                              ? line.outstanding
+                              : "–"}
+                          </Td>
                         </tr>
                       ))}
                     </tbody>
@@ -150,7 +164,9 @@ export function LoanDetailPage() {
                             <Td>
                               {record.remarks}
                               {record.recorded_by_name && (
-                                <span className="block text-xs text-ink-500">by {record.recorded_by_name}</span>
+                                <span className="block text-xs text-ink-500">
+                                  by {record.recorded_by_name}
+                                </span>
                               )}
                             </Td>
                           </tr>
@@ -167,7 +183,10 @@ export function LoanDetailPage() {
                   <Detail label="Contact">
                     {loan.contact_name}
                     {loan.contact_email && (
-                      <a href={`mailto:${loan.contact_email}`} className="block text-primary-blue hover:underline">
+                      <a
+                        href={`mailto:${loan.contact_email}`}
+                        className="block text-primary-blue hover:underline"
+                      >
                         {loan.contact_email}
                       </a>
                     )}
@@ -176,7 +195,9 @@ export function LoanDetailPage() {
                   <Detail label="Collect from">{formatDate(loan.needed_from)}</Detail>
                   <Detail label="Due back">{formatDate(loan.due_date)}</Detail>
                   <Detail label="Handed over">{loan.date_out ? formatDate(loan.date_out) : null}</Detail>
-                  <Detail label="Fully returned">{loan.returned_at ? formatDateTime(loan.returned_at) : null}</Detail>
+                  <Detail label="Fully returned">
+                    {loan.returned_at ? formatDateTime(loan.returned_at) : null}
+                  </Detail>
                   <Detail label="What it is for">{loan.purpose}</Detail>
                   <Detail label="Remarks">{loan.remarks}</Detail>
                   {loan.status !== "rejected" && loan.status !== "cancelled" && (
@@ -184,11 +205,15 @@ export function LoanDetailPage() {
                   )}
                   <Detail label="Requested">
                     {formatDateTime(loan.created_at)}
-                    {loan.requested_by_name && <span className="block text-[13px] text-ink-500">by {loan.requested_by_name}</span>}
+                    {loan.requested_by_name && (
+                      <span className="block text-[13px] text-ink-500">by {loan.requested_by_name}</span>
+                    )}
                   </Detail>
                   <Detail label="Decided">
                     {loan.decided_at ? formatDateTime(loan.decided_at) : null}
-                    {loan.decided_by_name && <span className="block text-[13px] text-ink-500">by {loan.decided_by_name}</span>}
+                    {loan.decided_by_name && (
+                      <span className="block text-[13px] text-ink-500">by {loan.decided_by_name}</span>
+                    )}
                   </Detail>
                   <Detail label="Handed over by">{loan.issued_by_name}</Detail>
                 </dl>

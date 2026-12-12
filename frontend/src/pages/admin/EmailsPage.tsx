@@ -53,11 +53,13 @@ export function EmailsPage() {
   });
 
   const retry = useApiMutation(
-    (email: EmailMessage) => call(api.POST("/api/v1/emails/{id}/retry/", { params: { path: { id: email.id } } })),
+    (email: EmailMessage) =>
+      call(api.POST("/api/v1/emails/{id}/retry/", { params: { path: { id: email.id } } })),
     { invalidate: EMAIL_KEYS, success: "Queued to send again." },
   );
   const cancel = useApiMutation(
-    (email: EmailMessage) => call(api.POST("/api/v1/emails/{id}/cancel/", { params: { path: { id: email.id } } })),
+    (email: EmailMessage) =>
+      call(api.POST("/api/v1/emails/{id}/cancel/", { params: { path: { id: email.id } } })),
     { invalidate: EMAIL_KEYS, success: "Email cancelled." },
   );
 
@@ -112,13 +114,17 @@ export function EmailsPage() {
                     <Td className="whitespace-nowrap">{formatDateTime(email.created_at)}</Td>
                     <Td>
                       {email.to_name || email.to_email}
-                      {email.to_name && <span className="block text-[13px] text-ink-500">{email.to_email}</span>}
+                      {email.to_name && (
+                        <span className="block text-[13px] text-ink-500">{email.to_email}</span>
+                      )}
                     </Td>
                     <Td className="max-w-80">
                       {email.subject}
                       <span className="block text-xs text-ink-500">{email.event}</span>
                       {email.status === "failed" && email.last_error && (
-                        <span className="mt-1 block text-xs break-words text-primary-red">{email.last_error}</span>
+                        <span className="mt-1 block text-xs break-words text-primary-red">
+                          {email.last_error}
+                        </span>
                       )}
                     </Td>
                     <Td>
@@ -127,7 +133,9 @@ export function EmailsPage() {
                         <span className="mt-1 block text-xs text-ink-500">Attempt {email.attempts + 1}</span>
                       )}
                       {email.status === "sent" && email.sent_at && (
-                        <span className="mt-1 block text-xs text-ink-500">{formatDateTime(email.sent_at)}</span>
+                        <span className="mt-1 block text-xs text-ink-500">
+                          {formatDateTime(email.sent_at)}
+                        </span>
                       )}
                     </Td>
                     <Td align="right" className="whitespace-nowrap">
@@ -146,7 +154,12 @@ export function EmailsPage() {
                 ))}
               </tbody>
             </Table>
-            <Pagination page={page} count={emails.data.count} pageSize={PAGE_SIZE} onPage={(next) => set({ page: String(next) })} />
+            <Pagination
+              page={page}
+              count={emails.data.count}
+              pageSize={PAGE_SIZE}
+              onPage={(next) => set({ page: String(next) })}
+            />
           </>
         )}
       </Card>

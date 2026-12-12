@@ -1,13 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { clsx, type ClassValue } from "clsx";
-import {
-  ChevronLeft,
-  ChevronRight,
-  CircleCheck,
-  LoaderCircle,
-  TriangleAlert,
-  X,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleCheck, LoaderCircle, TriangleAlert, X } from "lucide-react";
 import {
   Children,
   createContext,
@@ -98,21 +91,23 @@ const controlClass =
   "w-full rounded-lg border border-line bg-white px-3 py-2 text-neutral-dark placeholder:text-ink-300 " +
   "focus-visible:border-primary-blue disabled:bg-blue-50 disabled:text-ink-500";
 
-export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
-  function Input({ className, ...rest }, ref) {
-    return <input ref={ref} className={cn(controlClass, className)} {...rest} />;
-  },
-);
+export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
+  { className, ...rest },
+  ref,
+) {
+  return <input ref={ref} className={cn(controlClass, className)} {...rest} />;
+});
 
-export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(
-  function Select({ className, children, ...rest }, ref) {
-    return (
-      <select ref={ref} className={cn(controlClass, "pr-8", className)} {...rest}>
-        {children}
-      </select>
-    );
-  },
-);
+export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select(
+  { className, children, ...rest },
+  ref,
+) {
+  return (
+    <select ref={ref} className={cn(controlClass, "pr-8", className)} {...rest}>
+      {children}
+    </select>
+  );
+});
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(
   function Textarea({ className, rows = 3, ...rest }, ref) {
@@ -191,13 +186,7 @@ export function Card({
   padded?: boolean;
 }) {
   return (
-    <div
-      className={cn(
-        "rounded-card border border-line bg-white shadow-card",
-        padded && "p-5",
-        className,
-      )}
-    >
+    <div className={cn("rounded-card border border-line bg-white shadow-card", padded && "p-5", className)}>
       {children}
     </div>
   );
@@ -397,12 +386,7 @@ export function Pagination({
         <span className="text-[13px] text-ink-500">
           Page {page} of {pages}
         </span>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={page >= pages}
-          onClick={() => onPage(page + 1)}
-        >
+        <Button variant="secondary" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>
           Next <ChevronRight className="size-4" aria-hidden />
         </Button>
       </div>

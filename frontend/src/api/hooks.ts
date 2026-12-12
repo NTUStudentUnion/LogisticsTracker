@@ -10,7 +10,12 @@ import { api, call, errorMessage } from "./client";
 
 /** Everything a loan change can make stale. */
 export const LOAN_KEYS: QueryKey[] = [["loans"], ["loan"], ["items"], ["dashboard"]];
-export const STORAGE_KEYS: QueryKey[] = [["storage-entries"], ["storage-entry"], ["storage-items"], ["dashboard"]];
+export const STORAGE_KEYS: QueryKey[] = [
+  ["storage-entries"],
+  ["storage-entry"],
+  ["storage-items"],
+  ["dashboard"],
+];
 
 interface MutationOptions<R, V> {
   /** Query keys to refetch after success. */

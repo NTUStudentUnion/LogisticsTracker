@@ -150,7 +150,9 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
         )}
         {entries.data && entries.data.results.length === 0 && (
           <EmptyState title="No storage requests here">
-            {state.q || state.committee ? "Nothing matches those filters." : "There is nothing in this view yet."}
+            {state.q || state.committee
+              ? "Nothing matches those filters."
+              : "There is nothing in this view yet."}
           </EmptyState>
         )}
         {entries.data && entries.data.results.length > 0 && (
@@ -171,7 +173,10 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
                 {entries.data.results.map((entry) => (
                   <tr key={entry.id} className="hover:bg-blue-50">
                     <Td>
-                      <Link to={`/storage/requests/${entry.id}`} className="font-semibold text-primary-blue hover:underline">
+                      <Link
+                        to={`/storage/requests/${entry.id}`}
+                        className="font-semibold text-primary-blue hover:underline"
+                      >
                         {entry.reference}
                       </Link>
                     </Td>
@@ -186,7 +191,9 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
                     <Td className="whitespace-nowrap">
                       {entry.remove_by ? formatDate(entry.remove_by) : "–"}
                       {entry.days_past_removal > 0 && entry.status === "completed" && (
-                        <span className="block text-xs text-primary-red">{entry.days_past_removal} days past</span>
+                        <span className="block text-xs text-primary-red">
+                          {entry.days_past_removal} days past
+                        </span>
                       )}
                     </Td>
                     <Td>
@@ -196,7 +203,12 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
                 ))}
               </tbody>
             </Table>
-            <Pagination page={page} count={entries.data.count} pageSize={PAGE_SIZE} onPage={(next) => set({ page: String(next) })} />
+            <Pagination
+              page={page}
+              count={entries.data.count}
+              pageSize={PAGE_SIZE}
+              onPage={(next) => set({ page: String(next) })}
+            />
           </>
         )}
       </Card>
@@ -212,7 +224,10 @@ function StoredTab({ showCommittee, canRequest }: { showCommittee: boolean; canR
       call(
         api.GET("/api/v1/storage/items/", {
           params: {
-            query: { search: state.q || undefined, committee: state.committee ? Number(state.committee) : undefined },
+            query: {
+              search: state.q || undefined,
+              committee: state.committee ? Number(state.committee) : undefined,
+            },
           },
         }),
       ),
@@ -230,7 +245,9 @@ function StoredTab({ showCommittee, canRequest }: { showCommittee: boolean; canR
       )}
       {items.data && items.data.length === 0 && (
         <EmptyState title="Nothing in storage">
-          {state.q || state.committee ? "Nothing matches those filters." : "No committee has items stored right now."}
+          {state.q || state.committee
+            ? "Nothing matches those filters."
+            : "No committee has items stored right now."}
         </EmptyState>
       )}
       {items.data && items.data.length > 0 && (
@@ -261,7 +278,9 @@ function StoredTab({ showCommittee, canRequest }: { showCommittee: boolean; canR
                   <Td align="right" className="font-semibold">
                     {item.stored_qty}
                   </Td>
-                  <Td className="whitespace-nowrap">{item.last_put_in ? formatDate(item.last_put_in) : "–"}</Td>
+                  <Td className="whitespace-nowrap">
+                    {item.last_put_in ? formatDate(item.last_put_in) : "–"}
+                  </Td>
                   {canRequest && (
                     <Td align="right">
                       <Link

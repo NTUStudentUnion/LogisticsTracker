@@ -58,7 +58,12 @@ function ItemDialog({ item, onClose }: { item: Item | null; onClose: () => void 
         ? call(api.PATCH("/api/v1/items/{id}/", { params: { path: { id: item.id } }, body }))
         : call(api.POST("/api/v1/items/", { body }));
     },
-    { invalidate: INVENTORY_KEYS, toastError: false, success: item ? "Item updated." : "Item added.", onSuccess: onClose },
+    {
+      invalidate: INVENTORY_KEYS,
+      toastError: false,
+      success: item ? "Item updated." : "Item added.",
+      onSuccess: onClose,
+    },
   );
   const fieldError = (name: string) => (save.error instanceof ApiError ? save.error.fields[name] : undefined);
 
@@ -93,7 +98,12 @@ function ItemDialog({ item, onClose }: { item: Item | null; onClose: () => void 
         }}
       >
         <Field label="Name" required error={fieldError("name")}>
-          <Input value={fields.name} onChange={(event) => set("name", event.target.value)} required maxLength={120} />
+          <Input
+            value={fields.name}
+            onChange={(event) => set("name", event.target.value)}
+            required
+            maxLength={120}
+          />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Belongs to" required error={fieldError("owner")}>
@@ -109,7 +119,11 @@ function ItemDialog({ item, onClose }: { item: Item | null; onClose: () => void 
             </Select>
           </Field>
           <Field label="Kept in" required error={fieldError("location")}>
-            <Select value={fields.location} onChange={(event) => set("location", event.target.value)} required>
+            <Select
+              value={fields.location}
+              onChange={(event) => set("location", event.target.value)}
+              required
+            >
               <option value="">Choose a location…</option>
               {locations.data
                 ?.filter((location) => location.is_active || location.id === item?.location)
@@ -129,7 +143,11 @@ function ItemDialog({ item, onClose }: { item: Item | null; onClose: () => void 
               required
             />
           </Field>
-          <Field label="How many are damaged" hint="Damaged items cannot be lent." error={fieldError("damaged_qty")}>
+          <Field
+            label="How many are damaged"
+            hint="Damaged items cannot be lent."
+            error={fieldError("damaged_qty")}
+          >
             <Input
               type="number"
               min={0}
@@ -139,7 +157,11 @@ function ItemDialog({ item, onClose }: { item: Item | null; onClose: () => void 
           </Field>
         </div>
         <Field label="Remarks" error={fieldError("remarks")}>
-          <Textarea value={fields.remarks} onChange={(event) => set("remarks", event.target.value)} rows={2} />
+          <Textarea
+            value={fields.remarks}
+            onChange={(event) => set("remarks", event.target.value)}
+            rows={2}
+          />
         </Field>
         {item && (
           <Checkbox
@@ -202,7 +224,12 @@ export function InventoryPage() {
               onChange={(event) => set({ q: event.target.value })}
             />
           </div>
-          <Select aria-label="Owner" className="w-48" value={state.owner} onChange={(event) => set({ owner: event.target.value })}>
+          <Select
+            aria-label="Owner"
+            className="w-48"
+            value={state.owner}
+            onChange={(event) => set({ owner: event.target.value })}
+          >
             <option value="">All owners</option>
             {committees.data?.map((committee) => (
               <option key={committee.id} value={committee.id}>
@@ -224,7 +251,12 @@ export function InventoryPage() {
             ))}
           </Select>
           {manage && (
-            <Select aria-label="Show" className="w-36" value={state.show} onChange={(event) => set({ show: event.target.value })}>
+            <Select
+              aria-label="Show"
+              className="w-36"
+              value={state.show}
+              onChange={(event) => set({ show: event.target.value })}
+            >
               <option value="active">In use</option>
               <option value="retired">Retired</option>
               <option value="all">Both</option>
@@ -267,7 +299,9 @@ export function InventoryPage() {
                           <Badge tone="neutral">Retired</Badge>
                         </span>
                       )}
-                      {item.remarks && <span className="block text-xs font-normal text-ink-500">{item.remarks}</span>}
+                      {item.remarks && (
+                        <span className="block text-xs font-normal text-ink-500">{item.remarks}</span>
+                      )}
                     </Td>
                     <Td>{item.owner_name}</Td>
                     <Td>{item.location_name}</Td>
@@ -279,7 +313,11 @@ export function InventoryPage() {
                     <Td align="right">{item.in_room}</Td>
                     <Td align="right" className="font-semibold">
                       {item.available}
-                      {item.reserved > 0 && <span className="block text-xs font-normal text-ink-500">{item.reserved} reserved</span>}
+                      {item.reserved > 0 && (
+                        <span className="block text-xs font-normal text-ink-500">
+                          {item.reserved} reserved
+                        </span>
+                      )}
                     </Td>
                     {manage && (
                       <Td align="right">
@@ -292,7 +330,12 @@ export function InventoryPage() {
                 ))}
               </tbody>
             </Table>
-            <Pagination page={page} count={items.data.count} pageSize={PAGE_SIZE} onPage={(next) => set({ page: String(next) })} />
+            <Pagination
+              page={page}
+              count={items.data.count}
+              pageSize={PAGE_SIZE}
+              onPage={(next) => set({ page: String(next) })}
+            />
           </>
         )}
       </Card>

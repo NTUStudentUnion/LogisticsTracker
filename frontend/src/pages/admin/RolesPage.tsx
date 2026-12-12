@@ -33,7 +33,9 @@ function RoleDialog({ role, onClose }: { role: Role | null; onClose: () => void 
   const [granted, setGranted] = useState<string[]>(role?.permissions ?? []);
   const locked = role?.grants_all ?? false;
   const toggle = (code: string) =>
-    setGranted(granted.includes(code) ? granted.filter((candidate) => candidate !== code) : [...granted, code]);
+    setGranted(
+      granted.includes(code) ? granted.filter((candidate) => candidate !== code) : [...granted, code],
+    );
 
   const save = useApiMutation(
     () => {
@@ -49,7 +51,8 @@ function RoleDialog({ role, onClose }: { role: Role | null; onClose: () => void 
       onSuccess: onClose,
     },
   );
-  const fieldError = (field: string) => (save.error instanceof ApiError ? save.error.fields[field] : undefined);
+  const fieldError = (field: string) =>
+    save.error instanceof ApiError ? save.error.fields[field] : undefined;
 
   // Group the flat catalogue for display, keeping the server's order.
   const groups: { name: string; items: NonNullable<typeof catalogue.data> }[] = [];
@@ -102,13 +105,20 @@ function RoleDialog({ role, onClose }: { role: Role | null; onClose: () => void 
           />
         </Field>
         <Field label="Description" error={fieldError("description")}>
-          <Textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={2} disabled={locked} />
+          <Textarea
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            rows={2}
+            disabled={locked}
+          />
         </Field>
         <QueryGate query={catalogue}>
           <div className="space-y-4">
             {groups.map((group) => (
               <fieldset key={group.name} className="rounded-lg border border-line p-3">
-                <legend className="px-1 text-xs font-semibold tracking-wide text-ink-500 uppercase">{group.name}</legend>
+                <legend className="px-1 text-xs font-semibold tracking-wide text-ink-500 uppercase">
+                  {group.name}
+                </legend>
                 <div className="space-y-2">
                   {group.items.map((permission) => (
                     <label key={permission.code} className="flex cursor-pointer items-start gap-3">
@@ -143,7 +153,12 @@ export function RolesPage() {
 
   const remove = useApiMutation(
     (role: Role) => call(api.DELETE("/api/v1/roles/{id}/", { params: { path: { id: role.id } } })),
-    { invalidate: ROLE_KEYS, toastError: false, success: "Role deleted.", onSuccess: () => setDeleting(null) },
+    {
+      invalidate: ROLE_KEYS,
+      toastError: false,
+      success: "Role deleted.",
+      onSuccess: () => setDeleting(null),
+    },
   );
 
   return (
@@ -174,7 +189,9 @@ export function RolesPage() {
                         <Badge tone="blue">Built in</Badge>
                       </span>
                     )}
-                    {role.description && <span className="block text-[13px] text-ink-500">{role.description}</span>}
+                    {role.description && (
+                      <span className="block text-[13px] text-ink-500">{role.description}</span>
+                    )}
                   </Td>
                   <Td>{role.grants_all ? "Everything" : `${role.permissions?.length ?? 0} allowed`}</Td>
                   <Td align="right">{role.user_count}</Td>

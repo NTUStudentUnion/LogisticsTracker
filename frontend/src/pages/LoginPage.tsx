@@ -80,7 +80,11 @@ function DevSignIn({ next }: { next: string }) {
       <ul className="mt-3 space-y-2">
         {users.data?.map((user) => (
           <li key={user.id}>
-            <Button variant="secondary" className="w-full justify-between" onClick={() => void signIn(user.email)}>
+            <Button
+              variant="secondary"
+              className="w-full justify-between"
+              onClick={() => void signIn(user.email)}
+            >
               <span className="truncate">{user.display_name}</span>
               <span className="text-xs text-ink-500">{user.role}</span>
             </Button>
@@ -110,7 +114,11 @@ export function LoginPage() {
       <div className="w-full max-w-md overflow-hidden rounded-card bg-white shadow-xl">
         <div className="h-1.5 bg-primary-red" aria-hidden />
         <div className="p-8">
-          <img src="/brand/ntusu-lockup-1-colour.png" alt="NTU Students' Union" className="mx-auto h-24 w-auto" />
+          <img
+            src="/brand/ntusu-lockup-1-colour.png"
+            alt="NTU Students' Union"
+            className="mx-auto h-24 w-auto"
+          />
           <h1 className="page-title mt-6 text-center">Store Room Logistics</h1>
           <p className="mt-2 text-center text-ink-500">
             Loans, storage and equipment for the Operations Committee and every committee we support.
@@ -135,7 +143,8 @@ export function LoginPage() {
           </div>
 
           <p className="mt-4 text-center text-xs text-ink-500">
-            Access is by invitation. If you cannot sign in, ask the Operations Committee to invite your email address.
+            Access is by invitation. If you cannot sign in, ask the Operations Committee to invite your email
+            address.
           </p>
 
           {config.data?.dev_login_enabled && <DevSignIn next={next} />}

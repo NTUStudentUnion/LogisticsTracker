@@ -91,11 +91,24 @@ export function DashboardPage() {
                   Loans
                 </h2>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-                  <Stat label="Waiting for a decision" value={dashboard.data.loans.waiting} to="/loans?view=requested" />
-                  <Stat label="Approved, to hand over" value={dashboard.data.loans.to_hand_over} to="/loans?view=approved" />
+                  <Stat
+                    label="Waiting for a decision"
+                    value={dashboard.data.loans.waiting}
+                    to="/loans?view=requested"
+                  />
+                  <Stat
+                    label="Approved, to hand over"
+                    value={dashboard.data.loans.to_hand_over}
+                    to="/loans?view=approved"
+                  />
                   <Stat label="Out on loan" value={dashboard.data.loans.out} to="/loans?view=out" />
                   <Stat label="Due back soon" value={dashboard.data.loans.due_soon} to="/loans?view=out" />
-                  <Stat label="Overdue" value={dashboard.data.loans.overdue} to="/loans?view=overdue" tone="alert" />
+                  <Stat
+                    label="Overdue"
+                    value={dashboard.data.loans.overdue}
+                    to="/loans?view=overdue"
+                    tone="alert"
+                  />
                 </div>
               </section>
             )}
@@ -104,12 +117,17 @@ export function DashboardPage() {
               {dashboard.data.loans && (
                 <ListCard title="Overdue loans" to="/loans?view=overdue">
                   {dashboard.data.loans.overdue_list.length === 0 ? (
-                    <EmptyState title="Nothing overdue">Every loan that is out is within its due date.</EmptyState>
+                    <EmptyState title="Nothing overdue">
+                      Every loan that is out is within its due date.
+                    </EmptyState>
                   ) : (
                     <ul className="divide-y divide-line">
                       {dashboard.data.loans.overdue_list.map((loan) => (
                         <li key={loan.id}>
-                          <Link to={`/loans/${loan.id}`} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-blue-50">
+                          <Link
+                            to={`/loans/${loan.id}`}
+                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-blue-50"
+                          >
                             <span>
                               <span className="block font-medium">
                                 {loan.reference} · {loan.committee_name}
@@ -135,11 +153,16 @@ export function DashboardPage() {
                     <ul className="divide-y divide-line">
                       {dashboard.data.loans.waiting_list.map((loan) => (
                         <li key={loan.id}>
-                          <Link to={`/loans/${loan.id}`} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-blue-50">
+                          <Link
+                            to={`/loans/${loan.id}`}
+                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-blue-50"
+                          >
                             <span className="font-medium">
                               {loan.reference} · {loan.committee_name}
                             </span>
-                            <span className="text-[13px] text-ink-500">Due back {formatDate(loan.due_date)}</span>
+                            <span className="text-[13px] text-ink-500">
+                              Due back {formatDate(loan.due_date)}
+                            </span>
                           </Link>
                         </li>
                       ))}
@@ -155,22 +178,43 @@ export function DashboardPage() {
                   Storage
                 </h2>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                  <Stat label="Requests waiting" value={dashboard.data.storage.waiting} to="/storage?tab=requests&view=requested" />
-                  <Stat label="Items in storage" value={dashboard.data.storage.stored_items} to="/storage?tab=stored" />
-                  <Stat label="Units in storage" value={dashboard.data.storage.stored_qty} to="/storage?tab=stored" />
-                  <Stat label="Past removal date" value={dashboard.data.storage.past_removal} to="/storage?tab=stored" tone="alert" />
+                  <Stat
+                    label="Requests waiting"
+                    value={dashboard.data.storage.waiting}
+                    to="/storage?tab=requests&view=requested"
+                  />
+                  <Stat
+                    label="Items in storage"
+                    value={dashboard.data.storage.stored_items}
+                    to="/storage?tab=stored"
+                  />
+                  <Stat
+                    label="Units in storage"
+                    value={dashboard.data.storage.stored_qty}
+                    to="/storage?tab=stored"
+                  />
+                  <Stat
+                    label="Past removal date"
+                    value={dashboard.data.storage.past_removal}
+                    to="/storage?tab=stored"
+                    tone="alert"
+                  />
                 </div>
                 {dashboard.data.storage.waiting_list.length > 0 && (
                   <Card padded={false} className="mt-4">
                     <ul className="divide-y divide-line">
                       {dashboard.data.storage.waiting_list.map((entry) => (
                         <li key={entry.id}>
-                          <Link to={`/storage/requests/${entry.id}`} className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-blue-50">
+                          <Link
+                            to={`/storage/requests/${entry.id}`}
+                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-blue-50"
+                          >
                             <span className="font-medium">
                               {entry.reference} · {entry.committee_name}
                             </span>
                             <span className="text-[13px] text-ink-500">
-                              {entry.direction === "put_in" ? "Put in" : "Take out"} {entry.qty} × {entry.name}
+                              {entry.direction === "put_in" ? "Put in" : "Take out"} {entry.qty} ×{" "}
+                              {entry.name}
                             </span>
                           </Link>
                         </li>
@@ -181,27 +225,29 @@ export function DashboardPage() {
               </section>
             )}
 
-            {dashboard.data.inventory && canAny("inventory.view") && dashboard.data.inventory.low_stock_count > 0 && (
-              <ListCard title="Low on stock" to="/inventory">
-                <ul className="divide-y divide-line">
-                  {dashboard.data.inventory.low_stock.map((item) => (
-                    <li key={item.id} className="flex items-center justify-between px-5 py-3">
-                      <span>
-                        <span className="font-medium">{item.name}</span>
-                        <span className="ml-2 text-[13px] text-ink-500">{item.location_name}</span>
-                      </span>
-                      <span className="font-medium text-primary-red">{item.in_room} usable</span>
-                    </li>
-                  ))}
-                </ul>
-              </ListCard>
-            )}
+            {dashboard.data.inventory &&
+              canAny("inventory.view") &&
+              dashboard.data.inventory.low_stock_count > 0 && (
+                <ListCard title="Low on stock" to="/inventory">
+                  <ul className="divide-y divide-line">
+                    {dashboard.data.inventory.low_stock.map((item) => (
+                      <li key={item.id} className="flex items-center justify-between px-5 py-3">
+                        <span>
+                          <span className="font-medium">{item.name}</span>
+                          <span className="ml-2 text-[13px] text-ink-500">{item.location_name}</span>
+                        </span>
+                        <span className="font-medium text-primary-red">{item.in_room} usable</span>
+                      </li>
+                    ))}
+                  </ul>
+                </ListCard>
+              )}
 
             {!dashboard.data.loans && !dashboard.data.storage && !dashboard.data.inventory && (
               <Card>
                 <EmptyState title="Nothing to show yet">
-                  Your role does not include access to loans, storage or inventory. Ask the Operations Committee if
-                  you need it.
+                  Your role does not include access to loans, storage or inventory. Ask the Operations
+                  Committee if you need it.
                 </EmptyState>
               </Card>
             )}

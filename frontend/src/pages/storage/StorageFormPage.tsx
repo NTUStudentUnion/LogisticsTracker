@@ -5,7 +5,17 @@ import { ApiError, api, call } from "@/api/client";
 import { STORAGE_KEYS, useApiMutation, useCommittees, useLocations } from "@/api/hooks";
 import type { StorageCreate } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
-import { Button, Card, Checkbox, ErrorNote, Field, Input, PageHeader, Select, Textarea } from "@/components/ui";
+import {
+  Button,
+  Card,
+  Checkbox,
+  ErrorNote,
+  Field,
+  Input,
+  PageHeader,
+  Select,
+  Textarea,
+} from "@/components/ui";
 import { todayISO } from "@/lib/format";
 
 export function StorageFormPage() {
@@ -44,13 +54,17 @@ export function StorageFormPage() {
   });
   const chosen = stored.data?.find((item) => item.name === name && String(item.location) === location);
 
-  const create = useApiMutation((body: StorageCreate) => call(api.POST("/api/v1/storage/entries/", { body })), {
-    invalidate: STORAGE_KEYS,
-    toastError: false,
-    success: "Storage entry saved.",
-    onSuccess: (entry) => navigate(`/storage/requests/${entry.id}`),
-  });
-  const fieldError = (field: string) => (create.error instanceof ApiError ? create.error.fields[field] : undefined);
+  const create = useApiMutation(
+    (body: StorageCreate) => call(api.POST("/api/v1/storage/entries/", { body })),
+    {
+      invalidate: STORAGE_KEYS,
+      toastError: false,
+      success: "Storage entry saved.",
+      onSuccess: (entry) => navigate(`/storage/requests/${entry.id}`),
+    },
+  );
+  const fieldError = (field: string) =>
+    create.error instanceof ApiError ? create.error.fields[field] : undefined;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -155,7 +169,9 @@ export function StorageFormPage() {
                   required
                   disabled={!committee}
                 >
-                  <option value="">{committee ? "Choose an item in storage…" : "Choose a committee first"}</option>
+                  <option value="">
+                    {committee ? "Choose an item in storage…" : "Choose a committee first"}
+                  </option>
                   {stored.data?.map((item) => (
                     <option key={`${item.location}|${item.name}`} value={`${item.location}|${item.name}`}>
                       {item.name} · {item.location_name} · {item.stored_qty} stored
@@ -170,7 +186,12 @@ export function StorageFormPage() {
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Item" required error={fieldError("name")}>
-                <Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={120} />
+                <Input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                  maxLength={120}
+                />
               </Field>
               <Field label="Where will it be kept?" required error={fieldError("location")}>
                 <Select value={location} onChange={(event) => setLocation(event.target.value)} required>
@@ -209,7 +230,12 @@ export function StorageFormPage() {
                 hint="Optional. We will remind you before this date."
                 error={fieldError("remove_by")}
               >
-                <Input type="date" value={removeBy} min={todayISO()} onChange={(event) => setRemoveBy(event.target.value)} />
+                <Input
+                  type="date"
+                  value={removeBy}
+                  min={todayISO()}
+                  onChange={(event) => setRemoveBy(event.target.value)}
+                />
               </Field>
             )}
           </div>
@@ -221,8 +247,16 @@ export function StorageFormPage() {
             <Field label="Contact person" required error={fieldError("contact_name")}>
               <Input value={contactName} onChange={(event) => setContactName(event.target.value)} required />
             </Field>
-            <Field label="Contact email" hint="Updates are also sent here." error={fieldError("contact_email")}>
-              <Input type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} />
+            <Field
+              label="Contact email"
+              hint="Updates are also sent here."
+              error={fieldError("contact_email")}
+            >
+              <Input
+                type="email"
+                value={contactEmail}
+                onChange={(event) => setContactEmail(event.target.value)}
+              />
             </Field>
           </div>
           <Field label="Remarks" error={fieldError("remarks")}>
@@ -238,7 +272,12 @@ export function StorageFormPage() {
               />
               {recordNow && (
                 <Field label="Happened on" required className="max-w-56" error={fieldError("date")}>
-                  <Input type="date" value={doneOn} max={todayISO()} onChange={(event) => setDoneOn(event.target.value)} />
+                  <Input
+                    type="date"
+                    value={doneOn}
+                    max={todayISO()}
+                    onChange={(event) => setDoneOn(event.target.value)}
+                  />
                 </Field>
               )}
             </>

@@ -95,7 +95,12 @@ export function RejectDialog({ loan, open, onClose }: DialogProps) {
           <Button variant="secondary" onClick={onClose}>
             Back
           </Button>
-          <Button variant="danger" loading={reject.isPending} disabled={!note.trim()} onClick={() => reject.mutate()}>
+          <Button
+            variant="danger"
+            loading={reject.isPending}
+            disabled={!note.trim()}
+            onClick={() => reject.mutate()}
+          >
             Reject request
           </Button>
         </>
@@ -171,7 +176,12 @@ export function IssueDialog({ loan, open, onClose }: DialogProps) {
       }
     >
       <Field label="Handed over on" required>
-        <Input type="date" value={dateOut} max={todayISO()} onChange={(event) => setDateOut(event.target.value)} />
+        <Input
+          type="date"
+          value={dateOut}
+          max={todayISO()}
+          onChange={(event) => setDateOut(event.target.value)}
+        />
       </Field>
       <ErrorNote error={issue.error} />
     </Modal>
@@ -188,7 +198,9 @@ interface ReturnRow {
 export function ReturnDialog({ loan, open, onClose }: DialogProps) {
   const conditions = useConditions();
   const active = (conditions.data ?? []).filter((condition) => condition.is_active);
-  const defaultCondition = String(active.find((condition) => condition.name === "Good")?.id ?? active[0]?.id ?? "");
+  const defaultCondition = String(
+    active.find((condition) => condition.name === "Good")?.id ?? active[0]?.id ?? "",
+  );
   const outstanding = loan.lines.filter((line) => line.outstanding > 0);
 
   const [date, setDate] = useState(todayISO());
@@ -373,12 +385,21 @@ export function EditDialog({ loan, open, onClose }: DialogProps) {
         }}
       >
         {beforeHandOver && (
-          <LinesEditor lines={lines} onChange={setLines} items={items.data ?? []} availableByItem={availableByItem} />
+          <LinesEditor
+            lines={lines}
+            onChange={setLines}
+            items={items.data ?? []}
+            availableByItem={availableByItem}
+          />
         )}
         <div className="grid gap-4 sm:grid-cols-2">
           {beforeHandOver && (
             <Field label="Collect from" error={fieldError("needed_from")}>
-              <Input type="date" value={fields.needed_from} onChange={(event) => set("needed_from", event.target.value)} />
+              <Input
+                type="date"
+                value={fields.needed_from}
+                onChange={(event) => set("needed_from", event.target.value)}
+              />
             </Field>
           )}
           <Field
@@ -386,23 +407,46 @@ export function EditDialog({ loan, open, onClose }: DialogProps) {
             hint={`Currently ${formatDate(loan.due_date)}.`}
             error={fieldError("due_date")}
           >
-            <Input type="date" value={fields.due_date} onChange={(event) => set("due_date", event.target.value)} />
+            <Input
+              type="date"
+              value={fields.due_date}
+              onChange={(event) => set("due_date", event.target.value)}
+            />
           </Field>
           <Field label="Contact person" error={fieldError("contact_name")}>
-            <Input value={fields.contact_name} onChange={(event) => set("contact_name", event.target.value)} />
+            <Input
+              value={fields.contact_name}
+              onChange={(event) => set("contact_name", event.target.value)}
+            />
           </Field>
           <Field label="Contact email" error={fieldError("contact_email")}>
-            <Input type="email" value={fields.contact_email} onChange={(event) => set("contact_email", event.target.value)} />
+            <Input
+              type="email"
+              value={fields.contact_email}
+              onChange={(event) => set("contact_email", event.target.value)}
+            />
           </Field>
           <Field label="Contact phone" error={fieldError("contact_phone")}>
-            <Input type="tel" value={fields.contact_phone} onChange={(event) => set("contact_phone", event.target.value)} />
+            <Input
+              type="tel"
+              value={fields.contact_phone}
+              onChange={(event) => set("contact_phone", event.target.value)}
+            />
           </Field>
         </div>
         <Field label="What is it for?">
-          <Textarea value={fields.purpose} onChange={(event) => set("purpose", event.target.value)} rows={2} />
+          <Textarea
+            value={fields.purpose}
+            onChange={(event) => set("purpose", event.target.value)}
+            rows={2}
+          />
         </Field>
         <Field label="Remarks">
-          <Textarea value={fields.remarks} onChange={(event) => set("remarks", event.target.value)} rows={2} />
+          <Textarea
+            value={fields.remarks}
+            onChange={(event) => set("remarks", event.target.value)}
+            rows={2}
+          />
         </Field>
         <ErrorNote error={save.error} />
       </form>

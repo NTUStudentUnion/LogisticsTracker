@@ -38,7 +38,12 @@ const VIEW_LABELS: Record<View, string> = {
 };
 
 /** What each tab asks the API for. */
-function viewQuery(view: View): { open?: boolean; overdue?: boolean; status?: LoanStatus[]; ordering?: string } {
+function viewQuery(view: View): {
+  open?: boolean;
+  overdue?: boolean;
+  status?: LoanStatus[];
+  ordering?: string;
+} {
   switch (view) {
     case "open":
       return { open: true, ordering: "due_date" };
@@ -140,7 +145,9 @@ export function LoansPage() {
         )}
         {loans.data && loans.data.results.length === 0 && (
           <EmptyState title="No loans here">
-            {state.q || state.committee ? "Nothing matches those filters." : "There is nothing in this view yet."}
+            {state.q || state.committee
+              ? "Nothing matches those filters."
+              : "There is nothing in this view yet."}
           </EmptyState>
         )}
         {loans.data && loans.data.results.length > 0 && (
@@ -160,7 +167,10 @@ export function LoansPage() {
                 {loans.data.results.map((loan) => (
                   <tr key={loan.id} className="hover:bg-blue-50">
                     <Td>
-                      <Link to={`/loans/${loan.id}`} className="font-semibold text-primary-blue hover:underline">
+                      <Link
+                        to={`/loans/${loan.id}`}
+                        className="font-semibold text-primary-blue hover:underline"
+                      >
                         {loan.reference}
                       </Link>
                     </Td>
@@ -180,7 +190,12 @@ export function LoansPage() {
                 ))}
               </tbody>
             </Table>
-            <Pagination page={page} count={loans.data.count} pageSize={PAGE_SIZE} onPage={(next) => set({ page: String(next) })} />
+            <Pagination
+              page={page}
+              count={loans.data.count}
+              pageSize={PAGE_SIZE}
+              onPage={(next) => set({ page: String(next) })}
+            />
           </>
         )}
       </Card>

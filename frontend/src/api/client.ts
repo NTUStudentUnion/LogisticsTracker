@@ -52,7 +52,11 @@ function describe(error: unknown, status: number): ApiError {
     // Validation errors: { field: ["message", ...], non_field_errors: [...] }
     const fields: Record<string, string> = {};
     for (const [key, value] of Object.entries(body)) {
-      const text = Array.isArray(value) ? value.map(String).join(" ") : typeof value === "string" ? value : "";
+      const text = Array.isArray(value)
+        ? value.map(String).join(" ")
+        : typeof value === "string"
+          ? value
+          : "";
       if (text) fields[key] = text;
     }
     if (Object.keys(fields).length > 0) {

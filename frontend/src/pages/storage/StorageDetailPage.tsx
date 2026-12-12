@@ -48,7 +48,10 @@ export function StorageDetailPage() {
                 <>
                   {entry.actions.approve && <Button onClick={() => setDialog("approve")}>Approve</Button>}
                   {entry.actions.complete && (
-                    <Button variant={entry.actions.approve ? "secondary" : "primary"} onClick={() => setDialog("complete")}>
+                    <Button
+                      variant={entry.actions.approve ? "secondary" : "primary"}
+                      onClick={() => setDialog("complete")}
+                    >
                       {entry.direction === "put_in" ? "Record put-in" : "Record take-out"}
                     </Button>
                   )}
@@ -73,13 +76,17 @@ export function StorageDetailPage() {
 
             {entry.status === "requested" && !manager && (
               <div className="mb-4 rounded-lg border border-line bg-yellow-100 px-4 py-3 text-yellow-800">
-                Your request is waiting for the Operations Committee. You will get an email as soon as it is decided.
+                Your request is waiting for the Operations Committee. You will get an email as soon as it is
+                decided.
               </div>
             )}
             {entry.status === "completed" && entry.days_past_removal > 0 && (
-              <div role="alert" className="mb-4 rounded-lg border border-secondary-coral bg-[#fde3de] px-4 py-3 text-[#7a2112]">
-                These items are <strong>{entry.days_past_removal} days past</strong> their expected removal date (
-                {formatDate(entry.remove_by)}).
+              <div
+                role="alert"
+                className="mb-4 rounded-lg border border-secondary-coral bg-[#fde3de] px-4 py-3 text-[#7a2112]"
+              >
+                These items are <strong>{entry.days_past_removal} days past</strong> their expected removal
+                date ({formatDate(entry.remove_by)}).
               </div>
             )}
             {(entry.status === "rejected" || entry.status === "cancelled") && entry.decision_note && (
@@ -100,12 +107,17 @@ export function StorageDetailPage() {
                 <Detail label="Contact">
                   {entry.contact_name}
                   {entry.contact_email && (
-                    <a href={`mailto:${entry.contact_email}`} className="block text-primary-blue hover:underline">
+                    <a
+                      href={`mailto:${entry.contact_email}`}
+                      className="block text-primary-blue hover:underline"
+                    >
                       {entry.contact_email}
                     </a>
                   )}
                 </Detail>
-                <Detail label="Expected removal">{entry.remove_by ? formatDate(entry.remove_by) : null}</Detail>
+                <Detail label="Expected removal">
+                  {entry.remove_by ? formatDate(entry.remove_by) : null}
+                </Detail>
                 <Detail label={entry.direction === "put_in" ? "Put in on" : "Taken out on"}>
                   {entry.date ? formatDate(entry.date) : null}
                 </Detail>
@@ -115,15 +127,21 @@ export function StorageDetailPage() {
                 )}
                 <Detail label="Requested">
                   {formatDateTime(entry.created_at)}
-                  {entry.requested_by_name && <span className="block text-[13px] text-ink-500">by {entry.requested_by_name}</span>}
+                  {entry.requested_by_name && (
+                    <span className="block text-[13px] text-ink-500">by {entry.requested_by_name}</span>
+                  )}
                 </Detail>
                 <Detail label="Decided">
                   {entry.decided_at ? formatDateTime(entry.decided_at) : null}
-                  {entry.decided_by_name && <span className="block text-[13px] text-ink-500">by {entry.decided_by_name}</span>}
+                  {entry.decided_by_name && (
+                    <span className="block text-[13px] text-ink-500">by {entry.decided_by_name}</span>
+                  )}
                 </Detail>
                 <Detail label="Recorded">
                   {entry.completed_at ? formatDateTime(entry.completed_at) : null}
-                  {entry.completed_by_name && <span className="block text-[13px] text-ink-500">by {entry.completed_by_name}</span>}
+                  {entry.completed_by_name && (
+                    <span className="block text-[13px] text-ink-500">by {entry.completed_by_name}</span>
+                  )}
                 </Detail>
               </dl>
             </Card>

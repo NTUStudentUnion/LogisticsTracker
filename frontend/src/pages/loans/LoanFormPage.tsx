@@ -34,9 +34,7 @@ export function LoanFormPage() {
   const defaultDays = settings.data?.loan_default_days ?? 7;
 
   const own = user?.committees ?? [];
-  const options = isManager
-    ? (committees.data ?? []).filter((committee) => committee.is_active)
-    : own;
+  const options = isManager ? (committees.data ?? []).filter((committee) => committee.is_active) : own;
 
   const [committee, setCommittee] = useState(own.length === 1 ? String(own[0]!.id) : "");
   const [contactName, setContactName] = useState(user?.display_name ?? "");
@@ -51,15 +49,12 @@ export function LoanFormPage() {
 
   const effectiveDue = due ?? addDays(collect, defaultDays);
 
-  const create = useApiMutation(
-    (body: LoanCreate) => call(api.POST("/api/v1/loans/", { body })),
-    {
-      invalidate: LOAN_KEYS,
-      toastError: false,
-      success: "Loan saved.",
-      onSuccess: (loan) => navigate(`/loans/${loan.id}`),
-    },
-  );
+  const create = useApiMutation((body: LoanCreate) => call(api.POST("/api/v1/loans/", { body })), {
+    invalidate: LOAN_KEYS,
+    toastError: false,
+    success: "Loan saved.",
+    onSuccess: (loan) => navigate(`/loans/${loan.id}`),
+  });
 
   const fieldError = (name: string) =>
     create.error instanceof ApiError ? create.error.fields[name] : undefined;
@@ -111,17 +106,29 @@ export function LoanFormPage() {
             )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Contact person" required error={fieldError("contact_name")}>
-                <Input value={contactName} onChange={(event) => setContactName(event.target.value)} required />
+                <Input
+                  value={contactName}
+                  onChange={(event) => setContactName(event.target.value)}
+                  required
+                />
               </Field>
               <Field
                 label="Contact email"
                 hint="Reminders and updates are also sent here."
                 error={fieldError("contact_email")}
               >
-                <Input type="email" value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} />
+                <Input
+                  type="email"
+                  value={contactEmail}
+                  onChange={(event) => setContactEmail(event.target.value)}
+                />
               </Field>
               <Field label="Contact phone" error={fieldError("contact_phone")}>
-                <Input type="tel" value={contactPhone} onChange={(event) => setContactPhone(event.target.value)} />
+                <Input
+                  type="tel"
+                  value={contactPhone}
+                  onChange={(event) => setContactPhone(event.target.value)}
+                />
               </Field>
             </div>
           </Card>
@@ -163,7 +170,11 @@ export function LoanFormPage() {
                 />
               </Field>
             </div>
-            <Field label="What is it for?" hint="For example the event or activity." error={fieldError("purpose")}>
+            <Field
+              label="What is it for?"
+              hint="For example the event or activity."
+              error={fieldError("purpose")}
+            >
               <Textarea value={purpose} onChange={(event) => setPurpose(event.target.value)} />
             </Field>
             <Field label="Remarks" error={fieldError("remarks")}>

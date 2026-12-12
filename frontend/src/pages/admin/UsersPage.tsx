@@ -52,7 +52,10 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
   const set = <K extends keyof typeof fields>(key: K, value: (typeof fields)[K]) =>
     setFields({ ...fields, [key]: value });
   const toggleCommittee = (id: number) =>
-    set("committees", fields.committees.includes(id) ? fields.committees.filter((c) => c !== id) : [...fields.committees, id]);
+    set(
+      "committees",
+      fields.committees.includes(id) ? fields.committees.filter((c) => c !== id) : [...fields.committees, id],
+    );
 
   const save = useApiMutation(
     () => {
@@ -108,7 +111,12 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
         }}
       >
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Email" required hint="Their Microsoft (school) email address." error={fieldError("email")}>
+          <Field
+            label="Email"
+            required
+            hint="Their Microsoft (school) email address."
+            error={fieldError("email")}
+          >
             <Input
               type="email"
               value={fields.email}
@@ -118,7 +126,10 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
             />
           </Field>
           <Field label="Name" error={fieldError("display_name")}>
-            <Input value={fields.display_name} onChange={(event) => set("display_name", event.target.value)} />
+            <Input
+              value={fields.display_name}
+              onChange={(event) => set("display_name", event.target.value)}
+            />
           </Field>
           <Field label="Role" required error={fieldError("role")}>
             <Select value={fields.role} onChange={(event) => set("role", event.target.value)} required>
@@ -207,13 +218,19 @@ export function UsersPage() {
   });
 
   const resend = useApiMutation(
-    (user: User) => call(api.POST("/api/v1/users/{id}/resend-invite/", { params: { path: { id: user.id } } })),
+    (user: User) =>
+      call(api.POST("/api/v1/users/{id}/resend-invite/", { params: { path: { id: user.id } } })),
     { invalidate: USER_KEYS, success: "Invitation sent again." },
   );
 
   const remove = useApiMutation(
     (user: User) => call(api.DELETE("/api/v1/users/{id}/", { params: { path: { id: user.id } } })),
-    { invalidate: USER_KEYS, toastError: false, success: "Invitation withdrawn.", onSuccess: () => setWithdrawing(null) },
+    {
+      invalidate: USER_KEYS,
+      toastError: false,
+      success: "Invitation withdrawn.",
+      onSuccess: () => setWithdrawing(null),
+    },
   );
 
   return (
@@ -236,7 +253,12 @@ export function UsersPage() {
               onChange={(event) => set({ q: event.target.value })}
             />
           </div>
-          <Select aria-label="Role" className="w-48" value={state.role} onChange={(event) => set({ role: event.target.value })}>
+          <Select
+            aria-label="Role"
+            className="w-48"
+            value={state.role}
+            onChange={(event) => set({ role: event.target.value })}
+          >
             <option value="">All roles</option>
             {roles.data?.map((role) => (
               <option key={role.id} value={role.id}>
@@ -244,7 +266,12 @@ export function UsersPage() {
               </option>
             ))}
           </Select>
-          <Select aria-label="Status" className="w-40" value={state.show} onChange={(event) => set({ show: event.target.value })}>
+          <Select
+            aria-label="Status"
+            className="w-40"
+            value={state.show}
+            onChange={(event) => set({ show: event.target.value })}
+          >
             <option value="active">Can sign in</option>
             <option value="inactive">Deactivated</option>
             <option value="all">Everyone</option>
@@ -293,7 +320,12 @@ export function UsersPage() {
                     </Td>
                     <Td align="right" className="whitespace-nowrap">
                       {user.invitation_pending && user.is_active && (
-                        <Button variant="ghost" size="sm" onClick={() => resend.mutate(user)} loading={resend.isPending && resend.variables?.id === user.id}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => resend.mutate(user)}
+                          loading={resend.isPending && resend.variables?.id === user.id}
+                        >
                           Resend invite
                         </Button>
                       )}
@@ -301,11 +333,7 @@ export function UsersPage() {
                         Edit
                       </Button>
                       {user.invitation_pending && user.id !== me?.id && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setWithdrawing(user)}
-                        >
+                        <Button variant="ghost" size="sm" onClick={() => setWithdrawing(user)}>
                           Withdraw
                         </Button>
                       )}
@@ -314,7 +342,12 @@ export function UsersPage() {
                 ))}
               </tbody>
             </Table>
-            <Pagination page={page} count={users.data.count} pageSize={PAGE_SIZE} onPage={(next) => set({ page: String(next) })} />
+            <Pagination
+              page={page}
+              count={users.data.count}
+              pageSize={PAGE_SIZE}
+              onPage={(next) => set({ page: String(next) })}
+            />
           </>
         )}
       </Card>

@@ -38,7 +38,11 @@ function ChangeList({ changes }: { changes: unknown }) {
     return <p className="text-[13px] text-ink-500">No field-level details were recorded.</p>;
   }
   const show = (value: unknown) =>
-    value === null || value === undefined || value === "" ? "(empty)" : typeof value === "object" ? JSON.stringify(value) : String(value);
+    value === null || value === undefined || value === ""
+      ? "(empty)"
+      : typeof value === "object"
+        ? JSON.stringify(value)
+        : String(value);
   return (
     <dl className="grid gap-x-4 gap-y-1 text-[13px] sm:grid-cols-[10rem_1fr]">
       {Object.entries(changes as Record<string, unknown>).map(([field, change]) => {
@@ -79,7 +83,10 @@ export function AuditPage() {
 
   return (
     <>
-      <PageHeader title="Audit log" subtitle="Who changed what, and when. Entries cannot be edited or removed." />
+      <PageHeader
+        title="Audit log"
+        subtitle="Who changed what, and when. Entries cannot be edited or removed."
+      />
       <Card padded={false}>
         <div className="flex flex-wrap items-end gap-3 border-b border-line p-4">
           <div className="relative min-w-56 flex-1">
@@ -93,7 +100,12 @@ export function AuditPage() {
               onChange={(event) => set({ q: event.target.value })}
             />
           </div>
-          <Select aria-label="Kind" className="w-44" value={state.entity} onChange={(event) => set({ entity: event.target.value })}>
+          <Select
+            aria-label="Kind"
+            className="w-44"
+            value={state.entity}
+            onChange={(event) => set({ entity: event.target.value })}
+          >
             <option value="">Everything</option>
             {ENTITY_TYPES.map(([value, label]) => (
               <option key={value} value={value}>
@@ -103,11 +115,21 @@ export function AuditPage() {
           </Select>
           <label className="text-[13px] text-ink-500">
             From
-            <Input type="date" className="mt-0.5 w-40" value={state.after} onChange={(event) => set({ after: event.target.value })} />
+            <Input
+              type="date"
+              className="mt-0.5 w-40"
+              value={state.after}
+              onChange={(event) => set({ after: event.target.value })}
+            />
           </label>
           <label className="text-[13px] text-ink-500">
             To
-            <Input type="date" className="mt-0.5 w-40" value={state.before} onChange={(event) => set({ before: event.target.value })} />
+            <Input
+              type="date"
+              className="mt-0.5 w-40"
+              value={state.before}
+              onChange={(event) => set({ before: event.target.value })}
+            />
           </label>
         </div>
 
@@ -117,7 +139,9 @@ export function AuditPage() {
             <ErrorNote error={entries.error} />
           </div>
         )}
-        {entries.data && entries.data.results.length === 0 && <EmptyState title="Nothing recorded for those filters" />}
+        {entries.data && entries.data.results.length === 0 && (
+          <EmptyState title="Nothing recorded for those filters" />
+        )}
         {entries.data && entries.data.results.length > 0 && (
           <>
             <Table>
@@ -161,7 +185,12 @@ export function AuditPage() {
                 ))}
               </tbody>
             </Table>
-            <Pagination page={page} count={entries.data.count} pageSize={PAGE_SIZE} onPage={(next) => set({ page: String(next) })} />
+            <Pagination
+              page={page}
+              count={entries.data.count}
+              pageSize={PAGE_SIZE}
+              onPage={(next) => set({ page: String(next) })}
+            />
           </>
         )}
       </Card>

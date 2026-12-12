@@ -66,7 +66,13 @@ function ListEditor<Row extends { id: number; name: string; is_active?: boolean 
                   {columns.map((column) => (
                     <Td key={column.head}>{column.cell(row)}</Td>
                   ))}
-                  <Td>{row.is_active === false ? <Badge tone="neutral">Switched off</Badge> : <Badge tone="teal">In use</Badge>}</Td>
+                  <Td>
+                    {row.is_active === false ? (
+                      <Badge tone="neutral">Switched off</Badge>
+                    ) : (
+                      <Badge tone="teal">In use</Badge>
+                    )}
+                  </Td>
                   <Td align="right">
                     <Button variant="ghost" size="sm" onClick={() => setEditing(row)}>
                       Edit
@@ -129,7 +135,8 @@ function FormDialog({
   );
 }
 
-const fieldError = (error: unknown, field: string) => (error instanceof ApiError ? error.fields[field] : undefined);
+const fieldError = (error: unknown, field: string) =>
+  error instanceof ApiError ? error.fields[field] : undefined;
 
 // --- Committees ----------------------------------------------------------------------------------
 function CommitteeDialog({ row, close }: { row: Committee | null; close: () => void }) {
@@ -139,7 +146,12 @@ function CommitteeDialog({ row, close }: { row: Committee | null; close: () => v
   const [isActive, setIsActive] = useState(row?.is_active ?? true);
   const save = useApiMutation(
     () => {
-      const body = { name, is_operations: isOperations, is_default_owner: isDefaultOwner, is_active: isActive };
+      const body = {
+        name,
+        is_operations: isOperations,
+        is_default_owner: isDefaultOwner,
+        is_active: isActive,
+      };
       return row
         ? call(api.PATCH("/api/v1/committees/{id}/", { params: { path: { id: row.id } }, body }))
         : call(api.POST("/api/v1/committees/", { body }));
@@ -154,7 +166,12 @@ function CommitteeDialog({ row, close }: { row: Committee | null; close: () => v
       loading={save.isPending}
       error={save.error}
     >
-      <Field label="Short name" required hint="As it is used on the floor, for example WIC." error={fieldError(save.error, "name")}>
+      <Field
+        label="Short name"
+        required
+        hint="As it is used on the floor, for example WIC."
+        error={fieldError(save.error, "name")}
+      >
         <Input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
       </Field>
       <Checkbox
@@ -231,7 +248,12 @@ function ConditionDialog({ row, close }: { row: Condition | null; close: () => v
   const [isActive, setIsActive] = useState(row?.is_active ?? true);
   const save = useApiMutation(
     () => {
-      const body = { name, stock_effect: effect as Condition["stock_effect"], sort_order: Number(order), is_active: isActive };
+      const body = {
+        name,
+        stock_effect: effect as Condition["stock_effect"],
+        sort_order: Number(order),
+        is_active: isActive,
+      };
       return row
         ? call(api.PATCH("/api/v1/conditions/{id}/", { params: { path: { id: row.id } }, body }))
         : call(api.POST("/api/v1/conditions/", { body }));
@@ -246,7 +268,12 @@ function ConditionDialog({ row, close }: { row: Condition | null; close: () => v
       loading={save.isPending}
       error={save.error}
     >
-      <Field label="Name" required hint="For example Good, Damaged, Lost." error={fieldError(save.error, "name")}>
+      <Field
+        label="Name"
+        required
+        hint="For example Good, Damaged, Lost."
+        error={fieldError(save.error, "name")}
+      >
         <Input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
       </Field>
       <Field label="What it does to stock" error={fieldError(save.error, "stock_effect")}>
@@ -258,15 +285,15 @@ function ConditionDialog({ row, close }: { row: Condition | null; close: () => v
           ))}
         </Select>
       </Field>
-      <Field label="Order in the list" hint="Lower numbers come first." error={fieldError(save.error, "sort_order")}>
+      <Field
+        label="Order in the list"
+        hint="Lower numbers come first."
+        error={fieldError(save.error, "sort_order")}
+      >
         <Input type="number" value={order} onChange={(event) => setOrder(event.target.value)} />
       </Field>
       {row && (
-        <Checkbox
-          label="In use"
-          checked={isActive}
-          onChange={(event) => setIsActive(event.target.checked)}
-        />
+        <Checkbox label="In use" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
       )}
     </FormDialog>
   );
@@ -303,7 +330,9 @@ export function ListsPage() {
             {
               head: "Notes",
               cell: (row: Committee) =>
-                [row.is_operations && "Runs the store room", row.is_default_owner && "Default owner"].filter(Boolean).join(" · ") || "–",
+                [row.is_operations && "Runs the store room", row.is_default_owner && "Default owner"]
+                  .filter(Boolean)
+                  .join(" · ") || "–",
             },
           ]}
           dialog={(row, close) => <CommitteeDialog row={row} close={close} />}
@@ -324,7 +353,8 @@ export function ListsPage() {
           columns={[
             {
               head: "Effect on stock",
-              cell: (row: Condition) => STOCK_EFFECTS.find((option) => option.value === row.stock_effect)?.label ?? "–",
+              cell: (row: Condition) =>
+                STOCK_EFFECTS.find((option) => option.value === row.stock_effect)?.label ?? "–",
             },
             { head: "Order", cell: (row: Condition) => row.sort_order ?? 0 },
           ]}

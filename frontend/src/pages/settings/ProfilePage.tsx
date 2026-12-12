@@ -30,9 +30,17 @@ export function ProfilePage() {
           >
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Name" required error={fieldError("display_name")}>
-                <Input value={displayName} onChange={(event) => setDisplayName(event.target.value)} required />
+                <Input
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  required
+                />
               </Field>
-              <Field label="Phone" hint="Shared with the Operations Committee on loans you make." error={fieldError("phone")}>
+              <Field
+                label="Phone"
+                hint="Shared with the Operations Committee on loans you make."
+                error={fieldError("phone")}
+              >
                 <Input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} />
               </Field>
               <Field label="Email" hint="Sign-in address. Ask the Operations Committee to change it.">

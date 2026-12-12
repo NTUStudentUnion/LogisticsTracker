@@ -20,8 +20,9 @@ const NUMBER_FIELDS = [
 ] as const;
 
 function SettingsForm({ settings }: { settings: SiteSettings }) {
-  const [draft, setDraft] = useState<Draft>(() =>
-    Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, String(value ?? "")])) as Draft,
+  const [draft, setDraft] = useState<Draft>(
+    () =>
+      Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, String(value ?? "")])) as Draft,
   );
   const set = (key: keyof Draft, value: string) => setDraft({ ...draft, [key]: value });
 
@@ -37,9 +38,20 @@ function SettingsForm({ settings }: { settings: SiteSettings }) {
     { invalidate: [["settings"], ["settings-public"]], toastError: false, success: "Settings saved." },
   );
   const fieldError = (name: string) => (save.error instanceof ApiError ? save.error.fields[name] : undefined);
-  const number = (key: (typeof NUMBER_FIELDS)[number], label: string, hint: string, props: { min: number; max?: number }) => (
+  const number = (
+    key: (typeof NUMBER_FIELDS)[number],
+    label: string,
+    hint: string,
+    props: { min: number; max?: number },
+  ) => (
     <Field label={label} hint={hint} error={fieldError(key)}>
-      <Input type="number" {...props} value={draft[key]} onChange={(event) => set(key, event.target.value)} required />
+      <Input
+        type="number"
+        {...props}
+        value={draft[key]}
+        onChange={(event) => set(key, event.target.value)}
+        required
+      />
     </Field>
   );
 
@@ -55,14 +67,21 @@ function SettingsForm({ settings }: { settings: SiteSettings }) {
         <h2 className="section-title">Organisation</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Name" error={fieldError("organisation_name")}>
-            <Input value={draft.organisation_name} onChange={(event) => set("organisation_name", event.target.value)} />
+            <Input
+              value={draft.organisation_name}
+              onChange={(event) => set("organisation_name", event.target.value)}
+            />
           </Field>
           <Field
             label="Operations email"
             hint="Shown to borrowers, and used as the reply-to address on emails."
             error={fieldError("operations_email")}
           >
-            <Input type="email" value={draft.operations_email} onChange={(event) => set("operations_email", event.target.value)} />
+            <Input
+              type="email"
+              value={draft.operations_email}
+              onChange={(event) => set("operations_email", event.target.value)}
+            />
           </Field>
         </div>
       </Card>
@@ -70,26 +89,61 @@ function SettingsForm({ settings }: { settings: SiteSettings }) {
       <Card className="space-y-4">
         <h2 className="section-title">Loans</h2>
         <div className="grid gap-4 sm:grid-cols-2">
-          {number("loan_default_days", "Usual loan length (days)", "Pre-fills the due date on new requests.", { min: 1 })}
-          {number("due_soon_days", "Remind this many days before it is due", "The due-soon reminder to borrowers.", { min: 0 })}
-          {number("overdue_repeat_days", "Repeat overdue reminders every (days)", "Until the items are back.", { min: 1 })}
-          {number("low_stock_threshold", "Low stock at or below", "Alerts the Operations Committee. 0 turns it off.", { min: 0 })}
+          {number(
+            "loan_default_days",
+            "Usual loan length (days)",
+            "Pre-fills the due date on new requests.",
+            { min: 1 },
+          )}
+          {number(
+            "due_soon_days",
+            "Remind this many days before it is due",
+            "The due-soon reminder to borrowers.",
+            { min: 0 },
+          )}
+          {number(
+            "overdue_repeat_days",
+            "Repeat overdue reminders every (days)",
+            "Until the items are back.",
+            { min: 1 },
+          )}
+          {number(
+            "low_stock_threshold",
+            "Low stock at or below",
+            "Alerts the Operations Committee. 0 turns it off.",
+            { min: 0 },
+          )}
         </div>
       </Card>
 
       <Card className="space-y-4">
         <h2 className="section-title">Storage</h2>
         <div className="grid gap-4 sm:grid-cols-2">
-          {number("storage_reminder_days", "Remind this many days before removal", "Before a committee's expected removal date.", { min: 0 })}
+          {number(
+            "storage_reminder_days",
+            "Remind this many days before removal",
+            "Before a committee's expected removal date.",
+            { min: 0 },
+          )}
         </div>
       </Card>
 
       <Card className="space-y-4">
         <h2 className="section-title">Schedule</h2>
         <div className="grid gap-4 sm:grid-cols-2">
-          {number("reminder_hour", "Send daily reminders after (hour)", "Singapore time, 0 to 23.", { min: 0, max: 23 })}
-          <Field label="Weekly digest on" hint="The Operations Committee summary." error={fieldError("digest_weekday")}>
-            <Select value={draft.digest_weekday} onChange={(event) => set("digest_weekday", event.target.value)}>
+          {number("reminder_hour", "Send daily reminders after (hour)", "Singapore time, 0 to 23.", {
+            min: 0,
+            max: 23,
+          })}
+          <Field
+            label="Weekly digest on"
+            hint="The Operations Committee summary."
+            error={fieldError("digest_weekday")}
+          >
+            <Select
+              value={draft.digest_weekday}
+              onChange={(event) => set("digest_weekday", event.target.value)}
+            >
               {WEEKDAYS.map((day, index) => (
                 <option key={day} value={index}>
                   {day}

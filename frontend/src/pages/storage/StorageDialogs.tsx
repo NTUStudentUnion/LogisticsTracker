@@ -61,7 +61,12 @@ export function RejectDialog({ entry, open, onClose }: DialogProps) {
           <Button variant="secondary" onClick={onClose}>
             Back
           </Button>
-          <Button variant="danger" loading={reject.isPending} disabled={!note.trim()} onClick={() => reject.mutate()}>
+          <Button
+            variant="danger"
+            loading={reject.isPending}
+            disabled={!note.trim()}
+            onClick={() => reject.mutate()}
+          >
             Reject request
           </Button>
         </>
@@ -207,7 +212,12 @@ export function EditDialog({ entry, open, onClose }: DialogProps) {
               <Input value={fields.name} onChange={(event) => set("name", event.target.value)} />
             </Field>
             <Field label="Quantity" error={fieldError("qty")}>
-              <Input type="number" min={1} value={fields.qty} onChange={(event) => set("qty", event.target.value)} />
+              <Input
+                type="number"
+                min={1}
+                value={fields.qty}
+                onChange={(event) => set("qty", event.target.value)}
+              />
             </Field>
             <Field label="Location" error={fieldError("location")}>
               <Select value={fields.location} onChange={(event) => set("location", event.target.value)}>
@@ -225,18 +235,33 @@ export function EditDialog({ entry, open, onClose }: DialogProps) {
         <div className="grid gap-4 sm:grid-cols-2">
           {entry.direction === "put_in" && (
             <Field label="Expected removal date" error={fieldError("remove_by")}>
-              <Input type="date" value={fields.remove_by} onChange={(event) => set("remove_by", event.target.value)} />
+              <Input
+                type="date"
+                value={fields.remove_by}
+                onChange={(event) => set("remove_by", event.target.value)}
+              />
             </Field>
           )}
           <Field label="Contact person" error={fieldError("contact_name")}>
-            <Input value={fields.contact_name} onChange={(event) => set("contact_name", event.target.value)} />
+            <Input
+              value={fields.contact_name}
+              onChange={(event) => set("contact_name", event.target.value)}
+            />
           </Field>
           <Field label="Contact email" error={fieldError("contact_email")}>
-            <Input type="email" value={fields.contact_email} onChange={(event) => set("contact_email", event.target.value)} />
+            <Input
+              type="email"
+              value={fields.contact_email}
+              onChange={(event) => set("contact_email", event.target.value)}
+            />
           </Field>
         </div>
         <Field label="Remarks">
-          <Textarea value={fields.remarks} onChange={(event) => set("remarks", event.target.value)} rows={2} />
+          <Textarea
+            value={fields.remarks}
+            onChange={(event) => set("remarks", event.target.value)}
+            rows={2}
+          />
         </Field>
         <ErrorNote error={save.error} />
       </form>

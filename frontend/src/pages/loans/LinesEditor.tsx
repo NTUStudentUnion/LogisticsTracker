@@ -16,7 +16,9 @@ export function newLine(item = "", qty = "1"): LineDraft {
 
 /** The API shape of a set of drafts (blank rows are dropped). */
 export function toLines(lines: LineDraft[]) {
-  return lines.filter((line) => line.item).map((line) => ({ item: Number(line.item), qty: Number(line.qty) }));
+  return lines
+    .filter((line) => line.item)
+    .map((line) => ({ item: Number(line.item), qty: Number(line.qty) }));
 }
 
 /**

@@ -37,5 +37,9 @@ export function StorageStatusBadge({ status }: { status: StorageStatus }) {
 }
 
 export function DirectionBadge({ direction }: { direction: "put_in" | "took_out" }) {
-  return <Badge tone={direction === "put_in" ? "sky" : "yellow"}>{direction === "put_in" ? "Put in" : "Take out"}</Badge>;
+  return (
+    <Badge tone={direction === "put_in" ? "sky" : "yellow"}>
+      {direction === "put_in" ? "Put in" : "Take out"}
+    </Badge>
+  );
 }
