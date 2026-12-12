@@ -11,7 +11,7 @@ from apps import audit
 from apps.catalog.models import Committee
 from apps.core.exceptions import Conflict
 from apps.core.permissions import RolePermission
-from apps.core.viewsets import AuditedModelViewSet
+from apps.core.viewsets import AuditedModelViewSet, diff, snapshot
 
 from .emails import send_invitation
 from .models import Role, User
@@ -198,25 +198,31 @@ class RoleViewSet(AuditedModelViewSet):
 
 
 class ProfileSerializer(MeSerializer):
-    """The signed-in user's own profile: only name and phone are theirs to change."""
+    """The signed-in user's own profile: name, phone and appearance are theirs to change."""
 
     class Meta(MeSerializer.Meta):
         read_only_fields = ["id", "email", "role", "committees", "permissions"]
 
 
 class ProfileView(generics.RetrieveUpdateAPIView):
-    """`/me/`: read your profile, change your display name and phone number."""
+    """`/me/`: read your profile, change your display name, phone number and colour theme."""
 
     serializer_class = ProfileSerializer
     permission_classes = [RolePermission]
     permission_map = {"get": (), "put": (), "patch": ()}
+    # The theme is a display preference, not a record change: switching it must not fill the audit
+    # log, so only the details other people see are audited.
+    audit_fields = ("display_name", "phone")
 
     def get_object(self):
         return self.request.user
 
     def perform_update(self, serializer):
-        serializer.save()
-        audit.record(self.request.user, "profile.updated", self.request.user, "Updated profile")
+        before = snapshot(serializer.instance, self.audit_fields)
+        user = serializer.save()
+        changes = diff(before, snapshot(user, self.audit_fields))
+        if changes:
+            audit.record(user, "profile.updated", user, "Updated profile", changes)
 
 
 class PermissionCatalogueView(APIView):

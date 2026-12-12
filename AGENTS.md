@@ -270,7 +270,7 @@ instructions). Tokens are in `frontend/src/index.css` under `@theme`.
 | Model | Key fields and rules |
 |---|---|
 | `Role` | `name`, `permissions` (list of codes), `grants_all`, `is_system`. System roles cannot be renamed or deleted. |
-| `User` | email (unique, case-insensitive), `role`, `committees`, `microsoft_oid` (null until first sign-in, which is what "invitation pending" means), `is_active`. No passwords except the break-glass superuser. |
+| `User` | email (unique, case-insensitive), `role`, `committees`, `microsoft_oid` (null until first sign-in, which is what "invitation pending" means), `is_active`, `theme` (`system` default, `light` or `dark`: the person's colour scheme, saved on the account so it follows them between devices; the user edits it through `/api/v1/me/`, administrators cannot, and it is not audited). No passwords except the break-glass superuser. |
 | `Committee` / `Location` / `Condition` | Named, `is_active`; never deleted (history refers to them). `Condition.stock_effect` is `none`, `damaged` or `lost`. |
 | `Item` | `owner` (committee), `location`, `owned_qty`, `damaged_qty`, `is_active`. Edits that contradict current loans are refused. |
 | `Loan` | reference `LN-00001`, `committee`, contact, `needed_from`, `due_date`, status (`requested`, `approved`, `rejected`, `cancelled`, `on_loan`, `partly_returned`, `returned`). |
@@ -293,6 +293,11 @@ instructions). Tokens are in `frontend/src/index.css` under `@theme`.
   and `storage/entries/{id}/approve|reject|cancel|complete`. Loans and storage entries have no
   `DELETE`; cancel instead, so history stays.
 - Records the user may act on carry an `actions` object of booleans; the SPA shows buttons from it.
+- The signed-in user is read from `GET /api/auth/me` (what the SPA loads on every page: identity,
+  `permissions`, `committees` and `theme`, all read-only there) and edited through `PATCH
+  /api/v1/me/`, where only `display_name`, `phone` and `theme` are writable. An unknown `theme` is a
+  `400` keyed on `theme`. Name and phone changes are audited as `profile.updated`; theme changes
+  are not, because switching appearance is a preference, not a change to the record.
 - The OpenAPI schema is the contract: `/api/schema/`. Keep it warning-free (`--fail-on-warn`).
 
 ### Permission codes

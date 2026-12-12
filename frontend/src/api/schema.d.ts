@@ -453,15 +453,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description `/me/`: read your profile, change your display name and phone number. */
+        /** @description `/me/`: read your profile, change your display name, phone number and colour theme. */
         get: operations["me_retrieve"];
-        /** @description `/me/`: read your profile, change your display name and phone number. */
+        /** @description `/me/`: read your profile, change your display name, phone number and colour theme. */
         put: operations["me_update"];
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** @description `/me/`: read your profile, change your display name and phone number. */
+        /** @description `/me/`: read your profile, change your display name, phone number and colour theme. */
         patch: operations["me_partial_update"];
         trace?: never;
     };
@@ -1182,6 +1182,14 @@ export interface components {
             readonly email: string;
             readonly display_name: string;
             readonly phone: string;
+            /**
+             * @description Light or dark appearance; `system` follows the person's device.
+             *
+             *     * `system` - Follow my device
+             *     * `light` - Light
+             *     * `dark` - Dark
+             */
+            readonly theme: components["schemas"]["ThemeEnum"];
             readonly role: components["schemas"]["RoleRef"];
             readonly committees: components["schemas"]["CommitteeRef"][];
             readonly permissions: string[];
@@ -1321,10 +1329,18 @@ export interface components {
             name?: string;
             is_active?: boolean;
         };
-        /** @description The signed-in user's own profile: only name and phone are theirs to change. */
+        /** @description The signed-in user's own profile: name, phone and appearance are theirs to change. */
         PatchedProfileRequest: {
             display_name?: string;
             phone?: string;
+            /**
+             * @description Light or dark appearance; `system` follows the person's device.
+             *
+             *     * `system` - Follow my device
+             *     * `light` - Light
+             *     * `dark` - Dark
+             */
+            theme?: components["schemas"]["ThemeEnum"];
         };
         PatchedRoleRequest: {
             name?: string;
@@ -1386,21 +1402,37 @@ export interface components {
                 [key: string]: boolean;
             };
         };
-        /** @description The signed-in user's own profile: only name and phone are theirs to change. */
+        /** @description The signed-in user's own profile: name, phone and appearance are theirs to change. */
         Profile: {
             readonly id: number;
             /** Format: email */
             readonly email: string;
             display_name: string;
             phone?: string;
+            /**
+             * @description Light or dark appearance; `system` follows the person's device.
+             *
+             *     * `system` - Follow my device
+             *     * `light` - Light
+             *     * `dark` - Dark
+             */
+            theme?: components["schemas"]["ThemeEnum"];
             readonly role: components["schemas"]["RoleRef"];
             readonly committees: components["schemas"]["CommitteeRef"][];
             readonly permissions: string[];
         };
-        /** @description The signed-in user's own profile: only name and phone are theirs to change. */
+        /** @description The signed-in user's own profile: name, phone and appearance are theirs to change. */
         ProfileRequest: {
             display_name: string;
             phone?: string;
+            /**
+             * @description Light or dark appearance; `system` follows the person's device.
+             *
+             *     * `system` - Follow my device
+             *     * `light` - Light
+             *     * `dark` - Dark
+             */
+            theme?: components["schemas"]["ThemeEnum"];
         };
         PublicSettings: {
             organisation_name: string;
@@ -1600,6 +1632,13 @@ export interface components {
             /** Format: date */
             last_put_in: string | null;
         };
+        /**
+         * @description * `system` - Follow my device
+         *     * `light` - Light
+         *     * `dark` - Dark
+         * @enum {string}
+         */
+        ThemeEnum: "system" | "light" | "dark";
         User: {
             readonly id: number;
             /** Format: email */

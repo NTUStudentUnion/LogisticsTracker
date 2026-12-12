@@ -2,7 +2,7 @@ import pytest
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import Role, Theme, User
 from apps.accounts.permissions import PERMISSION_CODES
 from apps.accounts.scope import can_act_for_committee, scope_to_committees
 from apps.accounts.seed import seed_initial_admin, seed_roles
@@ -30,6 +30,17 @@ def test_email_is_normalised_and_unique_case_insensitively(make_user):
     assert user.email == "ada.lovelace@example.com"
     with pytest.raises(IntegrityError):
         make_user("ADA.LOVELACE@example.com")
+
+
+@pytest.mark.django_db
+def test_theme_choices_and_default(make_user):
+    assert [value for value, _ in Theme.choices] == ["system", "light", "dark"]
+    user = make_user("t@example.com")
+    assert user.theme == Theme.SYSTEM
+    user.theme = "sepia"
+    with pytest.raises(ValidationError) as error:
+        user.full_clean(exclude=["password"])
+    assert "theme" in error.value.message_dict
 
 
 @pytest.mark.django_db

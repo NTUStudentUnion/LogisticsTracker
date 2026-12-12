@@ -150,6 +150,35 @@ def test_me_exposes_permissions_and_committees(make_user, api_client):
 
 
 @pytest.mark.django_db
+def test_me_carries_the_saved_theme_for_the_spa(make_user, api_client):
+    user = make_user("w@example.com")
+    assert api_client(user).get("/api/auth/me").json()["theme"] == "system"
+    User.objects.filter(pk=user.pk).update(theme="dark")
+    # A fresh request loads the user again, as the SPA does on every page load.
+    assert api_client(User.objects.get(pk=user.pk)).get("/api/auth/me").json()["theme"] == "dark"
+
+
+@pytest.mark.django_db
+def test_signing_in_returns_the_saved_theme(client, make_user):
+    make_user("w@example.com", theme="light")
+    with override_settings(DEV_LOGIN_ENABLED=True):
+        response = client.post(
+            "/api/auth/dev/login", {"email": "w@example.com"}, content_type="application/json"
+        )
+    assert response.json()["theme"] == "light"
+    assert client.get("/api/auth/me").json()["theme"] == "light"
+
+
+@pytest.mark.django_db
+def test_me_cannot_be_used_to_change_the_theme(make_user, api_client):
+    user = make_user("w@example.com")
+    response = api_client(user).patch("/api/auth/me", {"theme": "dark"})
+    assert response.status_code == 405
+    user.refresh_from_db()
+    assert user.theme == "system"
+
+
+@pytest.mark.django_db
 def test_logout_ends_the_session(make_user):
     user = make_user("w@example.com")
     client = APIClient(enforce_csrf_checks=False)

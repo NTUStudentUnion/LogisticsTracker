@@ -27,7 +27,16 @@ class MeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "email", "display_name", "phone", "role", "committees", "permissions"]
+        fields = [
+            "id",
+            "email",
+            "display_name",
+            "phone",
+            "theme",
+            "role",
+            "committees",
+            "permissions",
+        ]
         read_only_fields = fields
 
     def get_permissions(self, user: User) -> list[str]:

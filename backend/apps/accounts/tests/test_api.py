@@ -178,6 +178,109 @@ def test_permission_catalogue_lists_every_code(admin, api_client):
     assert codes == set(PERMISSION_CODES)
 
 
+# --- Profile and appearance --------------------------------------------------------------------
+@pytest.mark.django_db
+def test_theme_defaults_to_following_the_device(make_user, api_client):
+    user = make_user("m@example.com")
+    assert user.theme == "system"
+    assert api_client(user).get("/api/v1/me/").json()["theme"] == "system"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("theme", ["light", "dark", "system"])
+def test_users_can_choose_their_theme(make_user, api_client, theme):
+    user = make_user("m@example.com", theme="dark" if theme == "system" else "system")
+    client = api_client(user)
+    response = client.patch("/api/v1/me/", {"theme": theme})
+    assert response.status_code == 200, response.json()
+    assert response.json()["theme"] == theme
+    user.refresh_from_db()
+    assert user.theme == theme
+    # The session payload the SPA reads on every page load agrees (a fresh load from the database).
+    assert api_client(user).get("/api/auth/me").json()["theme"] == theme
+
+
+@pytest.mark.django_db
+def test_changing_the_theme_leaves_the_rest_of_the_profile_alone(make_user, api_client):
+    user = make_user("m@example.com", display_name="Mo", phone="91234567", committees=["WIC"])
+    assert api_client(user).patch("/api/v1/me/", {"theme": "dark"}).status_code == 200
+    user.refresh_from_db()
+    assert (user.display_name, user.phone, user.theme) == ("Mo", "91234567", "dark")
+    assert [c.name for c in user.committees.all()] == ["WIC"]
+
+
+@pytest.mark.django_db
+def test_saving_the_name_without_a_theme_keeps_the_theme(make_user, api_client):
+    user = make_user("m@example.com", theme="dark")
+    response = api_client(user).put("/api/v1/me/", {"display_name": "New Name", "phone": ""})
+    assert response.status_code == 200, response.json()
+    user.refresh_from_db()
+    assert (user.display_name, user.theme) == ("New Name", "dark")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("value", ["purple", "Dark", "", None, 3, ["dark"]])
+def test_unknown_themes_are_rejected(make_user, api_client, value):
+    user = make_user("m@example.com", theme="light")
+    response = api_client(user).patch("/api/v1/me/", {"theme": value}, format="json")
+    assert response.status_code == 400
+    assert "theme" in response.json()
+    user.refresh_from_db()
+    assert user.theme == "light"
+
+
+@pytest.mark.django_db
+def test_changing_your_theme_does_not_touch_anyone_elses(make_user, api_client):
+    mine = make_user("mine@example.com")
+    theirs = make_user("theirs@example.com", theme="light")
+    other = make_user("other@example.com")
+    api_client(mine).patch("/api/v1/me/", {"theme": "dark"})
+    assert User.objects.get(pk=mine.pk).theme == "dark"
+    assert User.objects.get(pk=theirs.pk).theme == "light"
+    assert User.objects.get(pk=other.pk).theme == "system"
+
+
+@pytest.mark.django_db
+def test_administrators_cannot_set_another_persons_theme(admin, make_user, api_client):
+    user = make_user("m@example.com")
+    client = api_client(admin)
+    response = client.patch(f"/api/v1/users/{user.id}/", {"theme": "dark"})
+    assert response.status_code == 200
+    assert "theme" not in response.json()
+    user.refresh_from_db()
+    assert user.theme == "system"
+
+
+@pytest.mark.django_db
+def test_the_profile_needs_a_signed_in_user(api_client):
+    assert api_client().get("/api/v1/me/").status_code == 401
+    assert api_client().patch("/api/v1/me/", {"theme": "dark"}).status_code == 401
+
+
+@pytest.mark.django_db
+def test_the_theme_cannot_be_set_on_creating_or_inviting_a_user(admin, api_client):
+    role = Role.objects.get(name="Viewer")
+    response = api_client(admin).post(
+        "/api/v1/users/",
+        {"email": "new@example.com", "display_name": "New", "role": role.id, "theme": "dark"},
+    )
+    assert response.status_code == 201, response.json()
+    assert User.objects.get(email="new@example.com").theme == "system"
+
+
+@pytest.mark.django_db
+def test_theme_changes_are_not_audited_but_name_changes_are(make_user, api_client):
+    user = make_user("m@example.com", display_name="Old Name")
+    client = api_client(user)
+    client.patch("/api/v1/me/", {"theme": "dark"})
+    client.patch("/api/v1/me/", {"theme": "light", "display_name": "Old Name"})
+    assert not AuditEntry.objects.filter(action="profile.updated").exists()
+
+    client.patch("/api/v1/me/", {"display_name": "New Name", "theme": "dark"})
+    entry = AuditEntry.objects.get(action="profile.updated", entity_id=user.pk)
+    assert entry.changes == {"display_name": ["Old Name", "New Name"]}
+
+
 # --- Settings ----------------------------------------------------------------------------------
 @pytest.mark.django_db
 def test_settings_are_manager_only_but_public_bits_are_open(make_user, api_client):

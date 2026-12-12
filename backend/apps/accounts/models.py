@@ -75,6 +75,14 @@ class UserManager(BaseUserManager["User"]):
         return user
 
 
+class Theme(models.TextChoices):
+    """The colour scheme a person prefers. `system` follows the device and is the default."""
+
+    SYSTEM = "system", "Follow my device"
+    LIGHT = "light", "Light"
+    DARK = "dark", "Dark"
+
+
 class User(TimeStampedModel, AbstractBaseUser):
     """A person allowed to sign in. Created by invitation; bound to a Microsoft account on first
     sign-in (`microsoft_oid`). There are no passwords except for the optional break-glass Django
@@ -89,6 +97,12 @@ class User(TimeStampedModel, AbstractBaseUser):
     committees = models.ManyToManyField("catalog.Committee", blank=True, related_name="members")
     microsoft_oid = models.CharField(max_length=64, null=True, blank=True, unique=True)
     is_active = models.BooleanField(default=True)
+    theme = models.CharField(
+        max_length=10,
+        choices=Theme.choices,
+        default=Theme.SYSTEM,
+        help_text="Light or dark appearance; `system` follows the person's device.",
+    )
     invited_by = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.SET_NULL, related_name="invitees"
     )
