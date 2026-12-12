@@ -277,3 +277,15 @@ def active_record(model: type[Model], pk: int, noun: str, list_tool: str):
 # Said in every tool that changes something, so the model is told at the point of use (and not only
 # once, in the server's instructions) to check with the person first.
 CONFIRM = "Only call this once the person you are helping has agreed to it."
+
+# Said by the tools whose note, reason or remarks is put into an email. The text goes out as it was
+# written, from the union's own address and under the Operations Support Committee's name, to the
+# people named on the record, and the contact's address is one the requester typed, so it may be
+# outside the union. An assistant that has been steered by text it read could use that as a way out
+# for data, so the model is told what the field is, where it goes and what to put in it.
+EMAILED = (
+    "What you write in the note or reason is emailed to the people named on the record exactly as "
+    "written, under the Operations Support Committee's name, and they may be outside the union: "
+    "write only what the person you are helping has agreed to send, and never details copied "
+    "from other people's loans or contacts."
+)

@@ -30,6 +30,7 @@ from apps.mcp.registry import ToolContext, tool
 
 from .support import (
     CONFIRM,
+    EMAILED,
     active_record,
     as_int,
     clipped,
@@ -66,6 +67,18 @@ LIFECYCLE = (
 ACTIONS = (
     "`actions` says which steps this key can take on the loan right now (approve, reject, issue, "
     "record_return, cancel, edit); a read-only key is told none."
+)
+# These two tools make a new record every time they are called and cannot tell a retry from a new
+# request (a return is only stopped by the quantity still out). If a call succeeded but its reply
+# was lost, trying again would make a second request or count the items as returned twice, so the
+# model is told to look first.
+RETRY_REQUEST = (
+    "If you get no reply (a timeout, say), look with list_loans before calling this again: each "
+    "call creates a new request, so repeating it would send a second one."
+)
+RETRY_RETURN = (
+    "If you get no reply, look at the loan with get_loan before calling this again: each call "
+    "adds another batch, so repeating it would count the items as returned twice."
 )
 
 # A row in a list is a summary. Everything an assistant needs to choose which loan to open, and no
@@ -269,9 +282,11 @@ def item_lines(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         "items and how many, when they are collected and when they come back. You may ask for "
         "your own committees; staff who hold loans.manage may ask for any committee. Nothing is "
         "promised until OSC approves it, so the stock numbers do not change yet. The OSC team is "
-        "told about the request and the borrower is emailed an acknowledgement. Check the items "
-        "and what is available with search_inventory first; the collection date cannot be in the "
-        f"past. Returns the new loan in the same shape as get_loan. {CONFIRM}"
+        "told about the request and the contact is emailed an acknowledgement at the address you "
+        "give, which may be outside the union, so use only an address the person gave you. Check "
+        "the items and what is available with search_inventory first; the collection date cannot "
+        f"be in the past. Returns the new loan in the same shape as get_loan. {RETRY_REQUEST} "
+        f"{CONFIRM}"
     ),
     input_schema=object_schema(
         {
@@ -283,7 +298,8 @@ def item_lines(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 field_limit(LoanCreateSerializer, "contact_name"),
             ),
             "contact_email": email_property(
-                "The contact's email address, so they are emailed about the loan. Optional."
+                "The contact's email address, so they are emailed about the loan; it may be "
+                "outside the union, so use only an address the person gave you. Optional."
             ),
             "contact_phone": free_text_property(
                 "The contact's phone number. Optional.",
@@ -336,7 +352,7 @@ def request_loan(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
         "loans.manage may cancel any. A loan already handed over cannot be cancelled: record its "
         "return instead. If staff cancel it the borrower is emailed, and if the borrower cancels "
         f"the OSC team is told. {LOAN_NUMBER} Returns the loan in the same shape as get_loan. "
-        f"{CONFIRM}"
+        f"{EMAILED} {CONFIRM}"
     ),
     input_schema=object_schema(
         {
@@ -370,7 +386,7 @@ def cancel_loan(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
         "as available to others, but stay in the store room until handed over with issue_loan. It "
         "fails if there is not enough stock. You may approve fewer (or other) quantities than "
         "were asked by listing those lines. The borrower is emailed. Needs loans.manage. "
-        f"{LOAN_NUMBER} Returns the loan in the same shape as get_loan. {CONFIRM}"
+        f"{LOAN_NUMBER} Returns the loan in the same shape as get_loan. {EMAILED} {CONFIRM}"
     ),
     input_schema=object_schema(
         {
@@ -413,7 +429,8 @@ def approve_loan(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
     description=(
         "Rejects a requested loan, and says why so the borrower knows what to change. Only a loan "
         "that is still 'requested' can be rejected. The borrower is emailed the reason. Needs "
-        f"loans.manage. {LOAN_NUMBER} Returns the loan in the same shape as get_loan. {CONFIRM}"
+        f"loans.manage. {LOAN_NUMBER} Returns the loan in the same shape as get_loan. {EMAILED} "
+        f"{CONFIRM}"
     ),
     input_schema=object_schema(
         {
@@ -469,8 +486,9 @@ def issue_loan(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
         "is 'partly_returned' until everything is back, then 'returned'. A condition that means "
         "damaged adds to the item's damaged count, and one that means lost reduces what the union "
         "owns, so check the condition with the person. Only a loan that is out can have returns "
-        "recorded. The borrower is emailed, and OSC is told about damage or loss. Needs "
-        f"loans.manage. {LOAN_NUMBER} Returns the loan in the same shape as get_loan. {CONFIRM}"
+        "recorded. The borrower is emailed what came back, and OSC is told about damage or loss. "
+        f"Needs loans.manage. {LOAN_NUMBER} Returns the loan in the same shape as "
+        f"get_loan. {RETRY_RETURN} {CONFIRM}"
     ),
     input_schema=object_schema(
         {

@@ -16,6 +16,7 @@ from apps.accounts.permissions import READ_ONLY_CODES
 from apps.loans.api import LoanViewSet
 from apps.mcp import registry
 from apps.mcp.protocol import INVALID_PARAMS, ProtocolError
+from apps.mcp.tools.support import EMAILED
 from apps.storage.api import StorageEntryViewSet as StorageViewSet
 
 pytestmark = pytest.mark.django_db
@@ -76,6 +77,67 @@ def test_every_write_tool_tells_the_model_to_check_with_the_person_first(name):
     spec = registry.get(name)
     assert "has agreed to it" in spec.description
     assert spec.user_text  # and that what it returns was typed by people (the note is appended)
+
+
+# Calling these again after a reply was lost (a timeout, a dropped connection) makes a second record
+# or a second batch, because each call is a new request and the service cannot tell a retry from
+# one; the model is told what to look at first. Every other write tool changes a record's status,
+# and the status check refuses a repeat (`wrong_status`, tested with each tool), so it is safe.
+# Spelled out so a new write tool has to be put on one side or the other.
+CREATES_EACH_TIME = {
+    "request_loan": "list_loans",
+    "request_storage_entry": "list_storage_entries",
+    "record_loan_return": "get_loan",
+}
+REFUSES_A_REPEAT = [
+    "approve_loan",
+    "reject_loan",
+    "cancel_loan",
+    "issue_loan",
+    "approve_storage_entry",
+    "reject_storage_entry",
+    "cancel_storage_entry",
+    "complete_storage_entry",
+]
+
+
+def test_every_write_tool_is_either_safe_to_repeat_or_gives_retry_guidance():
+    assert sorted([*CREATES_EACH_TIME, *REFUSES_A_REPEAT]) == WRITE_TOOLS
+
+
+@pytest.mark.parametrize(("name", "look_with"), sorted(CREATES_EACH_TIME.items()))
+def test_a_tool_that_makes_a_new_record_each_call_says_to_look_before_trying_again(name, look_with):
+    description = registry.get(name).description
+    assert "no reply" in description
+    assert f"with {look_with} before calling this again" in description
+    assert "second" in description or "twice" in description  # and why: what a repeat would do
+
+
+@pytest.mark.parametrize("name", REFUSES_A_REPEAT)
+def test_the_other_write_tools_do_not_ask_for_retry_guidance_they_do_not_need(name):
+    assert "no reply" not in registry.get(name).description
+
+
+@pytest.mark.parametrize("name", WRITE_TOOLS)
+def test_text_that_is_emailed_out_is_flagged_as_such_where_the_model_reads_it(name):
+    """A note or reason goes into an email, exactly as written, to people who may be outside the
+    union; an address given for the contact is mailed too. A model steered by text it read could use
+    either to get data out, so the tool says what the field is and what not to put in it."""
+    spec = registry.get(name)
+    properties = spec.input_schema["properties"]
+    if {"note", "reason"} & set(properties):
+        assert EMAILED in spec.description
+    if "contact_email" in properties:
+        assert "may be outside the union, so use only an address the person gave you" in (
+            spec.description
+        )
+        assert "outside the union" in properties["contact_email"]["description"]
+
+
+def test_the_warning_about_emailed_text_says_where_it_goes_and_what_to_leave_out():
+    assert "exactly as written" in EMAILED
+    assert "outside the union" in EMAILED
+    assert "other people's loans or contacts" in EMAILED
 
 
 def schema_problems(schema, path="") -> list[str]:

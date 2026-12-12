@@ -625,7 +625,13 @@ A success has one `content` item (compact JSON text, UTF-8 not escaped) and the 
    `MCP: <key name> (<key prefix>)` automatically (`ctx.via`). A write tool does what the REST view does around the service call (find
    the record through `ctx.actor`'s scope; `require_own_or_manager(ctx, committee_id, manage=...)` for acting on
    a committee's behalf) and hands back the record as the matching read tool shows it. Add it to
-   `WRITE_CATALOGUE` in `tests/test_tools_write_matrix.py`.
+   `WRITE_CATALOGUE` in `tests/test_tools_write_matrix.py`, and to `CREATES_EACH_TIME` (a tool that makes a
+   new record or batch on every call, so a retry after a lost reply would duplicate it: its description
+   carries a `RETRY_*` sentence telling the model to look with a read tool first) or to `REFUSES_A_REPEAT`
+   (a status change, which the status check refuses a second time). A tool with a `note`, `reason` or
+   `contact_email` says where that text goes with `EMAILED` in its description (it is emailed as written,
+   under the Operations Support Committee's name, possibly to someone outside the union); the same file
+   checks both.
 5. Return only what the assistant needs, and only fields the user could see in the web app. No secrets, no
    hashes, no other people's contact details beyond what the REST API already shows this user.
 6. Add tests through `McpServer` (`make_server(user, "read" | "read_write")` in `tests/conftest.py`) and, for

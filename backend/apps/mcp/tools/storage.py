@@ -30,6 +30,7 @@ from apps.storage.models import StorageDirection, StorageEntry, StorageStatus
 
 from .support import (
     CONFIRM,
+    EMAILED,
     active_record,
     as_int,
     clipped,
@@ -67,6 +68,13 @@ LIFECYCLE = (
 ACTIONS = (
     "`actions` says which steps this key can take on the entry right now (approve, reject, "
     "complete, cancel, edit); a read-only key is told none."
+)
+# This tool makes a new entry every time it is called and cannot tell a retry from a new request.
+# If a call succeeded but its reply was lost, trying again would make a second one, so the model is
+# told to look first.
+RETRY_REQUEST = (
+    "If you get no reply (a timeout, say), look with list_storage_entries before calling this "
+    "again: each call creates a new request, so repeating it would send a second one."
 )
 
 LIST_FIELDS = (
@@ -252,8 +260,9 @@ ENTRY_NUMBER = (
         "stored does not change until OSC has done it and the entry is completed. A take-out "
         "cannot be for more than the committee has stored under that name at that location "
         "(list_stored_items shows it; the name is matched ignoring capitals). The OSC team is told "
-        "about the request and the contact is emailed an acknowledgement. Returns the new entry "
-        f"in the same shape as get_storage_entry. {CONFIRM}"
+        "about the request and the contact is emailed an acknowledgement at the address you give, "
+        "which may be outside the union, so use only an address the person gave you. Returns the "
+        f"new entry in the same shape as get_storage_entry. {RETRY_REQUEST} {CONFIRM}"
     ),
     input_schema=object_schema(
         {
@@ -279,7 +288,8 @@ ENTRY_NUMBER = (
                 field_limit(StorageCreateSerializer, "contact_name"),
             ),
             "contact_email": email_property(
-                "The contact's email address, so they are emailed about it. Optional."
+                "The contact's email address, so they are emailed about it; it may be outside the "
+                "union, so use only an address the person gave you. Optional."
             ),
             "remove_by": date_property(
                 "For a put-in, the day the committee expects to collect the items, so OSC can "
@@ -319,7 +329,8 @@ def request_storage_entry(ctx: ToolContext, arguments: dict[str, Any]) -> dict[s
         "own committees' entries; staff who hold storage.manage may cancel any. An entry that is "
         "completed, rejected or already cancelled cannot be cancelled. If staff cancel it the "
         "requester and contact are emailed, and if the requester cancels the OSC team is told. "
-        f"{ENTRY_NUMBER} Returns the entry in the same shape as get_storage_entry. {CONFIRM}"
+        f"{ENTRY_NUMBER} Returns the entry in the same shape as get_storage_entry. {EMAILED} "
+        f"{CONFIRM}"
     ),
     input_schema=object_schema(
         {
@@ -353,7 +364,7 @@ def cancel_storage_entry(ctx: ToolContext, arguments: dict[str, Any]) -> dict[st
         "that happens when the entry is completed with complete_storage_entry. For a take-out it "
         "fails if the committee has fewer than that many stored. The requester and contact are "
         f"emailed. Needs storage.manage. {ENTRY_NUMBER} Returns the entry in the same shape as "
-        f"get_storage_entry. {CONFIRM}"
+        f"get_storage_entry. {EMAILED} {CONFIRM}"
     ),
     input_schema=object_schema(
         {
@@ -377,7 +388,7 @@ def approve_storage_entry(ctx: ToolContext, arguments: dict[str, Any]) -> dict[s
         "Rejects a requested storage entry and says why. Only an entry that is still 'requested' "
         "can be rejected. The requester and contact are emailed the reason. Needs "
         f"storage.manage. {ENTRY_NUMBER} Returns the entry in the same shape as "
-        f"get_storage_entry. {CONFIRM}"
+        f"get_storage_entry. {EMAILED} {CONFIRM}"
     ),
     input_schema=object_schema(
         {
