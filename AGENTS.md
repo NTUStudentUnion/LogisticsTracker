@@ -468,9 +468,12 @@ python:3.13-slim sh -c "pip install mcp && python /work/client.py"`, the URL bei
 create_mcp_http_client(headers={"Authorization": ...})), mode="auto" | "legacy" | "2026-07-28")`, and
 `pip install 'mcp<2'` gives the 1.x handshake client), and `@modelcontextprotocol/sdk` (1.x, which opens
 with `initialize`) under `node` on the host against `http://127.0.0.1:8000/api/mcp`. On 13 Dec 2026 these
-all connected and listed and called `whoami`, and got `-32602` for bad arguments and an unknown tool:
-Python SDK 2.3.0 in all three modes (negotiating 2026-07-28, 2025-11-25 and 2026-07-28), Python SDK
-1.30.0, TypeScript SDK 1.32.2 (2025-11-25). The same clients (a member's key, staff's key and a read-only key
+all connected and listed and called `whoami`, and got `-32602` for an unknown tool and (before the fix recorded
+in section 15) for bad arguments, which they now get as an `isError` result: Python SDK 2.3.0 in all three
+modes (negotiating 2026-07-28, 2025-11-25 and 2026-07-28), Python SDK 1.30.0, TypeScript SDK 1.32.2
+(2025-11-25). The MCP Inspector CLI (`@modelcontextprotocol/inspector --cli ... --transport http --header
+"Authorization: Bearer ..."`, 2.13.0) lists and calls tools too; given a key that is refused it tries OAuth
+(there is none, see section 15) and stops saying it needs a terminal. The same clients (a member's key, staff's key and a read-only key
 on the dev stack) also took a loan from request to final return and a storage entry from request to
 completion through the write tools, were refused where they should be (a member's `approve_loan`, a
 read-only key's `request_loan`, a take-out larger than what is stored, a missing `reason`), and the emails
