@@ -459,7 +459,9 @@ is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_n
    quota:** the default cache is each process's own memory, so the production image's three gunicorn
    workers each count separately (a key may make about three times the limit), a restart forgets the
    counts, and a Cloud Run deployment adds instances. A shared `CACHES` backend makes it exact; nothing
-   else here changes.
+   else here changes. **It fails open:** if the cache raises (a shared cache that is down), the call is
+   served and a warning is logged (the kind of error and the key's id, nothing a client sent), because a
+   backstop must not be what takes the endpoint down. Everything else still holds while it is out.
 6. **Body.** A `Content-Length` is required (`411`; Django reads nothing from a chunked upload, which
    would look like an empty body and be reported as bad JSON). Over 1 MiB is `413` **before** anything is
    read, and the read itself is bounded again. Unparseable JSON is `400` with `-32700`.

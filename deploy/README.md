@@ -295,6 +295,10 @@ That is enough to stop an assistant that is stuck in a loop. To make it exact, t
 in `backend/config/settings.py` would have to point at a cache shared by all workers (Redis or
 Memcached); nothing else would change, and there is no environment variable for it.
 
+If that shared cache is ever unreachable, the limit **fails open**: requests are served without being
+counted and the `api` log shows `MCP rate limit not applied, the cache is unavailable` (with the kind of
+error), rather than every assistant call failing. Look for that line if a limit seems not to work.
+
 ### Cutting off a key
 
 | Situation | What to do | Effect |
