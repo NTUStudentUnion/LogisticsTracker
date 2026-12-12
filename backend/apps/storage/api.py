@@ -165,6 +165,42 @@ class StorageEntryFilter(django_filters.FilterSet):
 
 
 # --- Views ---------------------------------------------------------------------------------------
+def entry_queryset(user):
+    """The storage entries `user` may see, newest first. Shared by the REST viewset and the MCP
+    tools, so both apply the same committee scope."""
+    queryset = StorageEntry.objects.select_related(
+        "committee", "location", "requested_by", "decided_by", "completed_by"
+    )
+    return scope_to_committees(user, queryset, view_all=VIEW_ALL_CODES)
+
+
+def stored_item_rows(user, *, committee=None, location=None, search="") -> list[dict]:
+    """What `user` may see of the committees' stored items, as `StoredItemSerializer` rows.
+
+    `committee` and `location` are ids; `search` is part of the item name. Shared by the REST view
+    and the MCP tools."""
+    entries = scope_to_committees(user, StorageEntry.objects.all(), view_all=VIEW_ALL_CODES)
+    if committee is not None:
+        entries = entries.filter(committee=committee)
+    if location is not None:
+        entries = entries.filter(location=location)
+    search = search.strip()
+    if search:
+        entries = entries.filter(name__icontains=search)
+    return [
+        {
+            "committee": row["committee"],
+            "committee_name": row["committee__name"],
+            "location": row["location"],
+            "location_name": row["location__name"],
+            "name": row["item_name"],
+            "stored_qty": row["stored_qty"],
+            "last_put_in": row["last_put_in"],
+        }
+        for row in stored_items(entries)
+    ]
+
+
 class StorageEntryViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -195,10 +231,7 @@ class StorageEntryViewSet(
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):  # schema generation has no real user
             return StorageEntry.objects.none()
-        queryset = StorageEntry.objects.select_related(
-            "committee", "location", "requested_by", "decided_by", "completed_by"
-        )
-        return scope_to_committees(self.request.user, queryset, view_all=VIEW_ALL_CODES)
+        return entry_queryset(self.request.user)
 
     def _manager(self) -> bool:
         return self.request.user.has_permission("storage.manage")
@@ -303,26 +336,10 @@ class StoredItemsView(APIView):
         ],
     )
     def get(self, request):
-        entries = scope_to_committees(
-            request.user, StorageEntry.objects.all(), view_all=VIEW_ALL_CODES
-        )
+        ids = {}
         for param in ("committee", "location"):
             value = request.query_params.get(param)
             if value and value.isdigit():
-                entries = entries.filter(**{param: int(value)})
-        search = request.query_params.get("search", "").strip()
-        if search:
-            entries = entries.filter(name__icontains=search)
-        rows = [
-            {
-                "committee": row["committee"],
-                "committee_name": row["committee__name"],
-                "location": row["location"],
-                "location_name": row["location__name"],
-                "name": row["item_name"],
-                "stored_qty": row["stored_qty"],
-                "last_put_in": row["last_put_in"],
-            }
-            for row in stored_items(entries)
-        ]
+                ids[param] = int(value)
+        rows = stored_item_rows(request.user, search=request.query_params.get("search", ""), **ids)
         return Response(StoredItemSerializer(rows, many=True).data)

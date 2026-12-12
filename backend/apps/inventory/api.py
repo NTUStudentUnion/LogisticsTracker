@@ -198,6 +198,20 @@ class ItemFilter(django_filters.FilterSet):
         return queryset.filter(available__gt=0) if value else queryset.filter(available__lte=0)
 
 
+def item_queryset():
+    """Every item with its derived stock numbers and its photos, in the order lists show them.
+
+    Shared by the REST viewset and the MCP tools so that both show the same numbers. Django ignores
+    `Meta.ordering` on grouped (aggregated) queries, so it orders explicitly. Photos are prefetched
+    (one extra query for the page) rather than joined: a join would multiply the loan sums that
+    `with_stock` aggregates."""
+    return (
+        with_stock(Item.objects.select_related("owner", "location"))
+        .prefetch_related(Prefetch("images", queryset=ItemImage.objects.order_by("position", "id")))
+        .order_by("name", "id")
+    )
+
+
 class ItemViewSet(AuditedModelViewSet):
     """Union-owned equipment. Everyone with `inventory.view` can read; `inventory.manage` edits."""
 
@@ -236,16 +250,7 @@ class ItemViewSet(AuditedModelViewSet):
         return ItemDetailSerializer if self.action == "retrieve" else ItemSerializer
 
     def get_queryset(self):
-        # Django ignores Meta.ordering on grouped (aggregated) queries, so order explicitly.
-        # Photos are prefetched (one extra query for the page) rather than joined: a join would
-        # multiply the loan sums that `with_stock` aggregates.
-        return (
-            with_stock(Item.objects.select_related("owner", "location"))
-            .prefetch_related(
-                Prefetch("images", queryset=ItemImage.objects.order_by("position", "id"))
-            )
-            .order_by("name", "id")
-        )
+        return item_queryset()
 
 
 # --- Photo endpoints ---------------------------------------------------------------------------

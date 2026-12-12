@@ -74,6 +74,26 @@ class DashboardSerializer(serializers.Serializer):
     inventory = InventorySummarySerializer(allow_null=True)
 
 
+def dashboard_data(user) -> dict:
+    """The overview `user` may see, ready for `DashboardSerializer`: a section is None when they
+    hold no permission for that part of the system. Scoped to their committees unless they can view
+    all. Shared by the REST view and the MCP tool; `user` only needs `has_permission`,
+    `has_any_permission` and `committee_ids`."""
+    site = SiteSettings.load()
+    today = timezone.localdate()
+
+    loans = storage = inventory = None
+    if user.has_any_permission(*LOAN_VIEW):
+        scoped = scope_to_committees(user, Loan.objects.all(), view_all=LOAN_VIEW_ALL)
+        loans = summary.loan_summary(scoped, today, site.due_soon_days)
+    if user.has_any_permission(*STORAGE_VIEW):
+        scoped = scope_to_committees(user, StorageEntry.objects.all(), view_all=STORAGE_VIEW_ALL)
+        storage = summary.storage_summary(scoped, today)
+    if user.has_permission("inventory.view"):
+        inventory = summary.inventory_summary(site.low_stock_threshold)
+    return {"loans": loans, "storage": storage, "inventory": inventory}
+
+
 class DashboardView(APIView):
     """The signed-in user's overview. Scoped to their committees unless they can view all."""
 
@@ -82,21 +102,4 @@ class DashboardView(APIView):
 
     @extend_schema(responses=DashboardSerializer)
     def get(self, request):
-        user = request.user
-        site = SiteSettings.load()
-        today = timezone.localdate()
-
-        loans = storage = inventory = None
-        if user.has_any_permission(*LOAN_VIEW):
-            scoped = scope_to_committees(user, Loan.objects.all(), view_all=LOAN_VIEW_ALL)
-            loans = summary.loan_summary(scoped, today, site.due_soon_days)
-        if user.has_any_permission(*STORAGE_VIEW):
-            scoped = scope_to_committees(
-                user, StorageEntry.objects.all(), view_all=STORAGE_VIEW_ALL
-            )
-            storage = summary.storage_summary(scoped, today)
-        if user.has_permission("inventory.view"):
-            inventory = summary.inventory_summary(site.low_stock_threshold)
-        return Response(
-            DashboardSerializer({"loans": loans, "storage": storage, "inventory": inventory}).data
-        )
+        return Response(DashboardSerializer(dashboard_data(request.user)).data)

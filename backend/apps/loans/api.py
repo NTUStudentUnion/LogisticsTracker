@@ -242,6 +242,17 @@ class LoanFilter(django_filters.FilterSet):
 
 
 # --- Views ---------------------------------------------------------------------------------------
+def loan_queryset(user):
+    """The loans `user` may see, with everything the serializer reads already fetched, newest
+    first. Shared by the REST viewset and the MCP tools, so both apply the same committee scope."""
+    queryset = Loan.objects.select_related(
+        "committee", "requested_by", "decided_by", "issued_by"
+    ).prefetch_related(
+        "lines__item__location", "lines__returns__condition", "lines__returns__recorded_by"
+    )
+    return scope_to_committees(user, queryset, view_all=VIEW_ALL_CODES)
+
+
 class LoanViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -272,12 +283,7 @@ class LoanViewSet(
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):  # schema generation has no real user
             return Loan.objects.none()
-        queryset = Loan.objects.select_related(
-            "committee", "requested_by", "decided_by", "issued_by"
-        ).prefetch_related(
-            "lines__item__location", "lines__returns__condition", "lines__returns__recorded_by"
-        )
-        return scope_to_committees(self.request.user, queryset, view_all=VIEW_ALL_CODES)
+        return loan_queryset(self.request.user)
 
     # -- helpers ---------------------------------------------------------------------------------
     def _manager(self) -> bool:
