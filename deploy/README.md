@@ -1,0 +1,171 @@
+# Deploying LogisticsTracker
+
+The whole system runs from Docker. Production is `compose.prod.yaml`; it needs a Linux host with
+Docker Engine and the Compose plugin, and nothing else.
+
+```
+internet ──► web (Caddy: serves the SPA, proxies /api /static /django-admin)
+                 └──► api (gunicorn) ──► db (PostgreSQL)
+             worker (sends queued emails, runs reminders and the weekly digest) ──► db
+```
+
+Only `web` is published. The API and the database are reachable only on Compose's internal network.
+
+## 1. First deployment
+
+```sh
+git clone <repository> logistics-tracker && cd logistics-tracker
+cp .env.example .env
+$EDITOR .env
+docker compose -f compose.prod.yaml up -d --build
+```
+
+Compose refuses to start until the required values are set, and says which. Set at least:
+
+| Variable | What to put |
+|---|---|
+| `SECRET_KEY` | A long random value: `python3 -c "import secrets; print(secrets.token_urlsafe(64))"` |
+| `POSTGRES_PASSWORD` | A long random value. Keep it URL-safe (letters, digits, `-`, `_`), as it is placed in a URL. |
+| `PUBLIC_BASE_URL` | The address people type, no trailing slash, e.g. `https://logistics.example.edu.sg` |
+| `ALLOWED_HOSTS` | The hostname from `PUBLIC_BASE_URL`, e.g. `logistics.example.edu.sg` |
+| `INITIAL_ADMIN_EMAIL` | Who may sign in first (see section 3) |
+| `MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET` | From the Entra app registration (section 2) |
+| `EMAIL_FROM_ADDRESS` | A real mailbox in your tenant, for Graph email (section 2) |
+
+The `migrate` service runs on every `up`: it applies database migrations and adds any default roles
+and lists that are missing. It never overwrites what administrators have edited.
+
+### TLS
+
+Set `SITE_ADDRESS` to choose how Caddy listens:
+
+- **A hostname** (`logistics.example.edu.sg`): Caddy obtains and renews a certificate itself.
+  Ports 80 and 443 must be reachable from the internet, and DNS must point at the host.
+- **`:80`** (the default): plain HTTP, for when something in front of Caddy (a load balancer, a
+  tunnel, a university reverse proxy) ends TLS. Caddy trusts `X-Forwarded-*` headers from private
+  network ranges, so Django still knows the original request was HTTPS.
+
+Session and CSRF cookies are HTTPS-only (`SECURE_COOKIES=true`). If you try the stack over plain HTTP
+with no TLS anywhere, set `SECURE_COOKIES=false` or sign-in will appear to succeed and then drop you
+back at the login page. Do not run that way in production.
+
+## 2. Microsoft Entra ID (sign-in and email)
+
+Create one **app registration** in the Entra admin centre (Identity > Applications > App
+registrations > New registration).
+
+1. **Supported account types**: single tenant (this directory only). Copy the *Directory (tenant)
+   ID* into `MS_TENANT_ID` and the *Application (client) ID* into `MS_CLIENT_ID`.
+2. **Authentication**: add a **Web** platform with the redirect URI
+   `${PUBLIC_BASE_URL}/api/auth/microsoft/callback`, for example
+   `https://logistics.example.edu.sg/api/auth/microsoft/callback`.
+3. **Certificates & secrets**: create a client secret and put its *value* in `MS_CLIENT_SECRET`.
+   Note its expiry date; sign-in and email stop working when it expires, so renew it beforehand.
+4. **API permissions**: `User.Read` (delegated) is there by default and is all that sign-in needs.
+
+Sign-in is **invite-only**: someone who authenticates with Microsoft but has not been invited is
+turned away. Invite people under *Users* in the app.
+
+### Sending email through Microsoft Graph (`EMAIL_TRANSPORT=graph`)
+
+Using the same app registration:
+
+1. **API permissions** > Add > Microsoft Graph > **Application permissions** > `Mail.Send`, then
+   **Grant admin consent**.
+2. Set `EMAIL_FROM_ADDRESS` to a mailbox in the tenant (a shared mailbox such as
+   `logistics@your-domain` works well).
+3. `Mail.Send` as an application permission can send as *any* mailbox in the tenant. Restrict it to
+   the one mailbox with an Exchange Online
+   [application access policy](https://learn.microsoft.com/graph/auth-limit-mailbox-access) (or RBAC
+   for Applications) so a leaked secret cannot impersonate other people.
+
+To use ordinary SMTP instead, set `EMAIL_TRANSPORT=smtp` and the `SMTP_*` variables. If email is not
+arriving, *Email outbox* in the app shows every message, its status and the last error, and lets
+administrators retry it.
+
+## 3. The first administrator
+
+On first start the seed step invites `INITIAL_ADMIN_EMAIL` with the built-in Admin role. Open the
+site, choose *Sign in with Microsoft* using that account, then invite everyone else under *Users*
+and give them roles and committees. Change `INITIAL_ADMIN_EMAIL` afterwards if you like; it only
+matters while no administrator exists.
+
+### If nobody can sign in (break-glass)
+
+People have no passwords, so a broken Microsoft setup (an expired client secret, a wrong tenant)
+locks everyone out, including administrators. To recover, create a temporary administrator with a
+password and use the Django admin:
+
+```sh
+# 1. In .env set ENABLE_ADMIN=true, then:
+docker compose -f compose.prod.yaml up -d
+# 2. Create the account (you are prompted for a password):
+docker compose -f compose.prod.yaml exec api python manage.py createsuperuser --email you@example.com --display_name "Your Name"
+# 3. Sign in at https://<your-site>/django-admin/ with that email and password.
+```
+
+The same session works in the app itself, so you can then fix the Microsoft settings or invite
+people. Afterwards, deactivate that account, set `ENABLE_ADMIN=false` again and redeploy. Leave the
+Django admin off in normal operation.
+
+## 4. Backups
+
+The database is the only state that matters; the images are rebuilt from git.
+
+```sh
+./deploy/backup.sh                        # writes ./backups/logistics-YYYYMMDD-HHMMSS.sql.gz
+BACKUP_DIR=/mnt/backups KEEP_DAYS=30 ./deploy/backup.sh
+```
+
+Schedule it, for example nightly at 02:00:
+
+```
+0 2 * * *  cd /srv/logistics-tracker && ./deploy/backup.sh >> backups/backup.log 2>&1
+```
+
+Copy the files off the machine as well. To restore (this **replaces all current data**, so it
+requires `--yes`):
+
+```sh
+./deploy/restore.sh backups/logistics-20261212-020000.sql.gz --yes
+```
+
+Test a restore on a spare machine before you need one.
+
+## 5. Upgrading
+
+```sh
+git pull
+docker compose -f compose.prod.yaml up -d --build
+```
+
+Migrations run automatically before the new API starts. Take a backup first if the release notes
+mention a migration. To roll back, check out the previous version and run the same command; if a
+migration changed the schema, restore the backup taken before the upgrade.
+
+## 6. Operations
+
+```sh
+docker compose -f compose.prod.yaml ps                  # what is running, and healthy?
+docker compose -f compose.prod.yaml logs -f api worker  # follow logs
+docker compose -f compose.prod.yaml restart worker
+curl -fsS https://logistics.example.edu.sg/healthz      # {"status": "ok"}
+```
+
+The `worker` runs the scheduled jobs (loan and storage reminders, the weekly digest) and delivers
+queued email. If reminders stop, check that it is running.
+
+Settings that administrators can change without redeploying (usual loan length, reminder timing,
+digest day, low-stock level) live under *Settings* in the app.
+
+## Troubleshooting
+
+| Symptom | Likely cause |
+|---|---|
+| `docker compose` says a variable is missing | A required value in `.env` is unset; the message names it. |
+| Sign-in loops back to the login page | `SECURE_COOKIES=true` but the site is served over plain HTTP, or `PUBLIC_BASE_URL` does not match the address in the browser. |
+| "redirect URI mismatch" from Microsoft | The redirect URI in Entra differs from `${PUBLIC_BASE_URL}/api/auth/microsoft/callback`. |
+| "Not invited" after signing in | The account's email is not under *Users*. Invite it. |
+| Emails stay "waiting to send" | The `worker` is not running, or the transport is misconfigured; see *Email outbox* for the error. |
+| 400 Bad Request on every page | `ALLOWED_HOSTS` does not include the hostname people use. |
+| 403 on saving anything | `CSRF_TRUSTED_ORIGINS` (defaults to `PUBLIC_BASE_URL`) does not match the address in the browser. |
