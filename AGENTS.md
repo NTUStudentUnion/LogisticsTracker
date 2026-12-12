@@ -270,9 +270,9 @@ light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
 
 The brand accents `secondary-yellow`, `secondary-coral`, `secondary-light-blue` and `secondary-teal` do not
 change with the theme, so components do not use them either (the tone tokens are derived from them).
-`index.css` also keeps a short `@theme inline` block of **deprecated aliases** (`ink-500`, `ink-300`, `primary-blue`,
-`primary-red`, `blue-50`, `page`) that point at the semantic tokens so the screens not yet migrated stay legible;
-never use them in new code, and delete an alias once nothing refers to it.
+The pre-token names (`ink-500`, `ink-300`, `primary-blue`, `primary-red`, `blue-50`, `page`) are gone.
+Tailwind generates nothing for an unknown colour name, so the test above rejects them rather than let
+an element quietly lose its colour.
 
 **Adding or changing a token.** Add the light value to `@theme static` and the dark value to `.dark`, add
 every pair it is drawn with to `src/theme/contrast.test.ts` (4.5:1 for text, 3:1 for control outlines,

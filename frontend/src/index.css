@@ -102,20 +102,6 @@
   --shadow-card: 0 1px 2px rgb(23 27 96 / 0.06), 0 1px 3px rgb(23 27 96 / 0.08);
 }
 
-/*
- * Deprecated names, kept only for the admin and notification-settings screens that have not moved to
- * the semantic tokens yet (see NOT_YET_MIGRATED in src/theme/tokens.test.ts), so they stay legible in
- * both themes. Do not use them in new code; delete each one when nothing refers to it.
- */
-@theme inline {
-  --color-page: var(--color-canvas);
-  --color-ink-500: var(--color-ink-muted);
-  --color-ink-300: var(--color-ink-subtle);
-  --color-primary-blue: var(--color-brand);
-  --color-primary-red: var(--color-accent);
-  --color-blue-50: var(--color-surface-sunken);
-}
-
 @layer base {
   :root {
     color-scheme: light;
