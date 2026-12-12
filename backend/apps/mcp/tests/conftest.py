@@ -1,11 +1,129 @@
-"""Fixtures for the MCP tests: keys, servers acting for them, and throwaway tools."""
+"""Fixtures for the MCP tests: keys, servers acting for them, throwaway tools and an HTTP client."""
+
+import json
+from dataclasses import dataclass, field
+from typing import Any
 
 import pytest
+from django.core.cache import cache
+from django.test import Client
 
 from apps.accounts import services
-from apps.mcp import registry
+from apps.mcp import protocol, registry
 from apps.mcp.registry import ToolSpec
 from apps.mcp.server import McpServer
+
+ENDPOINT = "/api/mcp"
+MODERN = protocol.LATEST_VERSION
+LEGACY = "2025-06-18"
+
+
+@pytest.fixture(autouse=True)
+def clean_cache():
+    """The rate limit counts in the cache, so no test may inherit another's requests."""
+    cache.clear()
+    yield
+    cache.clear()
+
+
+def modern(method: str, params: dict | None = None, *, request_id: Any = 1) -> dict:
+    """A 2026-07-28 request: the version and capabilities travel in `params._meta`."""
+    meta = {protocol.META_PROTOCOL_VERSION: MODERN, protocol.META_CLIENT_CAPABILITIES: {}}
+    return {
+        "jsonrpc": "2.0",
+        "id": request_id,
+        "method": method,
+        "params": {**(params or {}), "_meta": meta},
+    }
+
+
+def modern_headers(message: dict) -> dict[str, str]:
+    """The headers a 2026-07-28 client repeats from the body."""
+    headers = {"MCP-Protocol-Version": MODERN, "Mcp-Method": message["method"]}
+    if message["method"] == "tools/call":
+        headers["Mcp-Name"] = message["params"]["name"]
+    return headers
+
+
+def legacy(method: str, params: dict | None = None, *, request_id: Any = 1) -> dict:
+    return {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}}
+
+
+@dataclass
+class Reply:
+    """A response, with the JSON body decoded (None if it had none)."""
+
+    response: Any
+    body: Any = field(init=False)
+
+    def __post_init__(self) -> None:
+        raw = self.response.content
+        self.body = json.loads(raw) if raw else None
+
+    @property
+    def status(self) -> int:
+        return self.response.status_code
+
+    def __getitem__(self, name: str) -> str:
+        return self.response[name]
+
+    def __contains__(self, name: str) -> bool:
+        return name in self.response
+
+    @property
+    def result(self) -> dict:
+        return self.body["result"]
+
+    @property
+    def error(self) -> dict:
+        return self.body["error"]
+
+    @property
+    def structured(self) -> dict:
+        return self.body["result"]["structuredContent"]
+
+
+@pytest.fixture
+def mcp():
+    """`mcp(secret, message)` POSTs a message to the endpoint and returns a `Reply`.
+
+    Headers for a 2026-07-28 message are added automatically; pass `headers=` to add or override
+    them (a value of None removes one), `raw=` to send exact bytes, `authorization=` to send an
+    exact Authorization header, or `path=` / `client=`. Other keywords go to the test client."""
+
+    def _post(
+        secret: str | None = None,
+        message: Any = None,
+        *,
+        headers: dict | None = None,
+        raw: bytes | str | None = None,
+        path: str = ENDPOINT,
+        client: Client | None = None,
+        authorization: str | None = None,
+        **extra: Any,
+    ) -> Reply:
+        client = client or Client()
+        sent: dict[str, str | None] = {}
+        if isinstance(message, dict) and "params" in message:
+            meta = (message["params"] or {}).get("_meta", {})
+            if meta.get(protocol.META_PROTOCOL_VERSION) == MODERN:
+                sent.update(modern_headers(message))
+        if secret is not None:
+            sent["Authorization"] = authorization or f"Bearer {secret}"
+        elif authorization is not None:
+            sent["Authorization"] = authorization
+        sent.update(headers or {})
+        body = raw if raw is not None else json.dumps(message)
+        response = client.post(
+            path,
+            data=body,
+            content_type="application/json",
+            headers={name: value for name, value in sent.items() if value is not None},
+            **extra,
+        )
+        return Reply(response)
+
+    return _post
 
 
 @pytest.fixture

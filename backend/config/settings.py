@@ -208,6 +208,43 @@ DEV_LOGIN_ENABLED = env("DEV_LOGIN_ENABLED") and DEBUG
 # Microsoft sign-in is possible on an empty database.
 INITIAL_ADMIN_EMAIL = env("INITIAL_ADMIN_EMAIL", default="")
 
+# --- MCP endpoint (apps/mcp) -------------------------------------------------------------------
+# Both read leniently from the environment: unset or blank means the default, and anything that is
+# not a clear answer stops start-up rather than silently switching a security control on or off.
+_TRUE_WORDS = {"1", "true", "yes", "on"}
+_FALSE_WORDS = {"0", "false", "no", "off"}
+
+
+def _mcp_enabled() -> bool:
+    raw = env.str("MCP_ENABLED", default="").strip().lower()
+    if not raw:
+        return True
+    if raw in _TRUE_WORDS | _FALSE_WORDS:
+        return raw in _TRUE_WORDS
+    raise ImproperlyConfigured(f"MCP_ENABLED must be true or false, not {raw!r}.")
+
+
+def _mcp_rate_limit() -> int:
+    raw = env.str("MCP_RATE_LIMIT_PER_MINUTE", default="").strip()
+    if not raw:
+        return 120
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise ImproperlyConfigured(
+            f"MCP_RATE_LIMIT_PER_MINUTE must be a whole number of 0 or more, not {raw!r}."
+        )
+    return value
+
+
+# The kill switch: when false, /api/mcp answers 404 as if it did not exist (keys stay valid).
+MCP_ENABLED = _mcp_enabled()
+# Requests per access key per minute (a batch counts one per message); 0 turns the limit off. It is
+# counted in the process's own memory, so with several workers the real ceiling is a multiple.
+MCP_RATE_LIMIT_PER_MINUTE = _mcp_rate_limit()
+
 # --- Microsoft Entra ID (OAuth 2.0 authorization code flow) -----------------------------------
 MS_TENANT_ID = env("MS_TENANT_ID", default="")
 MS_CLIENT_ID = env("MS_CLIENT_ID", default="")

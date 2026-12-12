@@ -25,6 +25,9 @@ x-backend-env: &backend-env
   SMTP_HOST: ${SMTP_HOST:-mailpit}
   SMTP_PORT: ${SMTP_PORT:-1025}
   SMTP_USE_TLS: ${SMTP_USE_TLS:-false}
+  # The MCP endpoint (/api/mcp): kill switch and per-key requests a minute.
+  MCP_ENABLED: ${MCP_ENABLED:-true}
+  MCP_RATE_LIMIT_PER_MINUTE: ${MCP_RATE_LIMIT_PER_MINUTE:-120}
   # Equipment photos: a directory on the `media` volume (below) unless this says gcs.
   MEDIA_BACKEND: ${MEDIA_BACKEND:-filesystem}
   GS_BUCKET_NAME: ${GS_BUCKET_NAME:-}

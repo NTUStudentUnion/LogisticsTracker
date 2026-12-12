@@ -199,7 +199,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 | `notifications` | email outbox, preferences, transports, the worker and its job registry |
 | `dashboard` | the dashboard summary and the weekly OSC digest |
 | `audit` | `AuditEntry`, `audit.record(...)` and `audit.via(...)` (tags entries made on someone's behalf) |
-| `mcp` | The Model Context Protocol endpoint at `/api/mcp`: JSON-RPC and protocol envelope, tool registry, tools. No models |
+| `mcp` | The Model Context Protocol endpoint at `/api/mcp`: the HTTP view (kill switch, `Origin`, key, rate limit, body bounds), JSON-RPC and protocol envelope, tool registry, tools. No models |
 | `core` | `SiteSettings`, base viewsets, exceptions, pagination, `seed_defaults` |
 
 ### Layering
@@ -375,12 +375,91 @@ https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; r
 
 | File | Role |
 |---|---|
+| `views.py` | `mcp_endpoint`, the plain-Django, CSRF-exempt view. It decides whether a request may be served at all (kill switch, `Origin`, method, bearer key, rate limit, body bounds, in that order), hands the parsed body to `protocol.handle` with an `McpServer`, and writes the JSON response. |
+| `origin.py` | `is_allowed(header)`: which `Origin` a request may carry. |
+| `ratelimit.py` | `charge(token_id, cost)`: the per-key fixed-window count in Django's cache; returns the seconds to wait, or `None`. |
+| `urls.py` | `api/mcp` **and** `api/mcp/`, both straight to the view (a redirect would drop the POST and its `Authorization` header). Included at the root of `config/urls.py`, outside `/api/v1/`. |
 | `protocol.py` | JSON-RPC 2.0 and the MCP envelope, **no Django imports**: `parse(raw)`, `handle(payload, server, transport, report_error=)` returning a `Reply(status, body)`. It asks a small `Server` interface (identity, instructions, `list_tools`, `call_tool`) for everything application-specific. Unit tested in `tests/test_protocol.py`. |
 | `registry.py` | `ToolSpec`, the `@tool(...)` decorator, `REGISTRY`, `ToolContext`, and `refusal(spec, token)`, the one rule for who may use a tool (used by both `tools/list` and `tools/call`). A malformed spec raises `ImproperlyConfigured` at start-up. |
 | `server.py` | `McpServer(token)`, the `protocol.Server` the dispatcher asks: the server info and `INSTRUCTIONS`, the filtered tool list, and `call_tool` (access, arguments, savepoint, `via`, errors to results). |
 | `schemas.py` | Checks tool arguments against the tool's `inputSchema` with `jsonschema` (Draft 2020-12) and words the problems briefly. |
 | `results.py` | `ok(data)` and `fail(message, code)` result shapes, the 64 KB result bound, and `paginate(...)` with `paging_properties()` for list tools. |
 | `tools/` | One module per area, each registering tools with `@tool(...)`. `McpConfig.ready` imports the package, so adding a module there is all the wiring a tool needs. `identity.py` has `whoami`. |
+
+**What the HTTP view does (`views.py`).** Checks run cheapest and least informative first. Every refusal
+is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_not_allowed`) with
+`Cache-Control: no-store`, so a client that only reads JSON-RPC can read it.
+
+1. **Kill switch.** `MCP_ENABLED` false is a `404` for every method and caller, as if the route were not
+   there. Keys stay valid and work again when it is switched back on. It is read at start-up, so it
+   takes an `api` restart.
+2. **`Origin`** (`origin.py`). Absent is fine (SDKs, scripts and desktop clients send none). Present, it
+   must be `PUBLIC_BASE_URL`, an entry of `CSRF_TRUSTED_ORIGINS` (a `https://*.example.com` wildcard
+   works as it does there), or, only while `DEBUG` is on, a loopback address on any port; otherwise
+   `403`. Scheme, host and port are all compared, `null` and anything with a path are refused, and it is
+   **never compared with `Host`**, the header a DNS-rebinding page controls. It runs before
+   authentication so a hostile page learns nothing about keys.
+3. **Method.** Anything but `POST` is `405` with `Allow: POST`: there is no server-to-client stream, so
+   no `GET`, and no sessions, so no `DELETE`. No `Mcp-Session-Id` is ever issued, and one that arrives
+   is ignored.
+4. **Key.** Only `Authorization: Bearer lt_pat_...` counts (`tokens.parse_bearer_header`, then
+   `services.authenticate_bearer`). The session cookie, a `?token=` in the URL and any other scheme are
+   ignored, so a cookie alone is a `401`. Every unusable key (unknown, malformed, revoked, expired, owner
+   deactivated) gets the **same** `401` body; only "no bearer credential at all" differs, by lacking
+   `error="invalid_token"` in `WWW-Authenticate: Bearer realm="logistics-tracker"` (RFC 6750). There is no
+   OAuth here: no `resource_metadata`, no discovery documents, no client registration. Clients are
+   configured with a header.
+5. **Rate limit** (`ratelimit.py`). `MCP_RATE_LIMIT_PER_MINUTE` requests per key (a batch costs one per
+   message, capped at the batch limit), in a fixed 60-second window in Django's cache: `429` with
+   `Retry-After`. Only calls with a valid key are charged, so junk cannot use up a person's allowance,
+   and a refused call still counts, so a loop that ignores `429` stays refused. **It is a backstop, not a
+   quota:** the default cache is each process's own memory, so the production image's three gunicorn
+   workers each count separately (a key may make about three times the limit), a restart forgets the
+   counts, and a Cloud Run deployment adds instances. A shared `CACHES` backend makes it exact; nothing
+   else here changes.
+6. **Body.** A `Content-Length` is required (`411`; Django reads nothing from a chunked upload, which
+   would look like an empty body and be reported as bad JSON). Over 1 MiB is `413` **before** anything is
+   read, and the read itself is bounded again. Unparseable JSON is `400` with `-32700`.
+
+Then `protocol.handle` runs with an `McpServer` built from the key just loaded. Responses are compact UTF-8
+JSON, `application/json` always, **never `text/event-stream`, whatever `Accept` says** (`Accept` and
+`Content-Type` are not policed: the key is the credential). Text a client sent that UTF-8 cannot hold (an
+unpaired surrogate such as `"\ud800"`, which is valid JSON and may be echoed in an `id` or a method name)
+is written as `\u` escapes instead of failing the request. A bug anywhere is a JSON `500` with `-32603`
+"Internal error." and no detail; the traceback goes to the `apps.mcp` logger and the request's
+transaction is rolled back. What is logged is the tool name, the key's id, whether it was a write and
+whether it failed: **never a body, an argument, a result or a key** (a test feeds a request through and
+greps the log).
+
+**Settings** (`config/settings.py`, from the environment; both Compose files pass them through and
+`.env.example` documents them): `MCP_ENABLED` (default `true`; `true/false/1/0/yes/no/on/off`) and
+`MCP_RATE_LIMIT_PER_MINUTE` (default `120`; `0` turns the limit off). Blank means the default; anything
+that is not a clear answer stops start-up with `ImproperlyConfigured` rather than silently switching a
+security control on or off (`tests/test_settings.py`, a fresh interpreter per case).
+
+**Trying it by hand.** Make a key for the dev admin and call the endpoint:
+
+```sh
+docker compose exec -T api python manage.py shell -c "
+from apps.accounts import services
+from apps.accounts.models import User
+print(services.create_token(User.objects.get(email='admin@example.com'), name='Try it', scope='read_write').secret)"
+curl -s http://127.0.0.1:8000/api/mcp -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -H "MCP-Protocol-Version: 2026-07-28" -H "Mcp-Method: tools/list" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+The test suite uses no real MCP client. After changing the protocol layer, run one by hand, from a
+scratch directory **outside the repository**: the Python SDK in a throwaway container on the Compose
+network (`MSYS_NO_PATHCONV=1 docker run --rm --network logistics-tracker_default -v <dir>:/work:ro
+python:3.13-slim sh -c "pip install mcp && python /work/client.py"`, the URL being
+`http://api:8000/api/mcp`; `mcp` 2.x is `Client(streamable_http_client(url, http_client=
+create_mcp_http_client(headers={"Authorization": ...})), mode="auto" | "legacy" | "2026-07-28")`, and
+`pip install 'mcp<2'` gives the 1.x handshake client), and `@modelcontextprotocol/sdk` (1.x, which opens
+with `initialize`) under `node` on the host against `http://127.0.0.1:8000/api/mcp`. On 13 Dec 2026 these
+all connected and listed and called `whoami`, and got `-32602` for bad arguments and an unknown tool:
+Python SDK 2.3.0 in all three modes (negotiating 2026-07-28, 2025-11-25 and 2026-07-28), Python SDK
+1.30.0, TypeScript SDK 1.32.2 (2025-11-25).
 
 **What `protocol.py` does (so you do not have to rediscover it).**
 
@@ -713,6 +792,10 @@ it checks what ships. Status tones are also held apart from one another by a col
   active key is a `409` `token_limit`. `DELETE .../{id}/` revokes (`204`, also when already revoked; a
   key that is not yours is a `404`). There is no `GET`, `PATCH` or `PUT` on one key. Creating and
   revoking are audited as `token.created` and `token.revoked`.
+- **The MCP endpoint** is `POST /api/mcp` (and `/api/mcp/`, no redirect), **outside** `/api/v1/` and **not
+  in the OpenAPI schema**: it is JSON-RPC 2.0, not REST. It takes only `Authorization: Bearer <key>`, never
+  the session cookie or the CSRF token, and its errors are JSON-RPC bodies (see "The MCP endpoint" in
+  section 7 for the statuses). `/api/mcp` is the only place a key works.
 - The OpenAPI schema is the contract: `/api/schema/`. Keep it warning-free (`--fail-on-warn`).
 
 ### Permission codes
@@ -782,6 +865,22 @@ are keyed by string) and this table.
   settings path (`apps/core/tests/test_media_config.py`), the real `GoogleCloudStorage` class
   against an in-memory bucket, and Django's `InMemoryStorage`
   (`apps/inventory/tests/test_media_storage.py`) are.
+- MCP in tests (`apps/mcp/tests/`): `conftest.py` has `mcp(secret, message, ...)`, which POSTs through
+  Django's test client to `/api/mcp` and returns a `Reply` (`status`, `body`, `result`, `error`,
+  `structured`, header access); it adds the three headers a 2026-07-28 message must carry when the body
+  declares that version (`modern(...)` / `legacy(...)` build messages, `modern_headers` the headers), and
+  takes `headers=` (a value of `None` removes one), `raw=` (exact bytes), `path=`, `client=`,
+  `authorization=` and test-client keywords such as `CONTENT_LENGTH`. `issue_key(user, scope, name)` makes
+  a key and returns `(token, secret)`, `make_server(user, scope)` the `McpServer` it would get, and
+  `temp_tool(**overrides)` registers a throwaway tool and removes it afterwards, so the guard tests that
+  walk `REGISTRY` see only real tools. An autouse fixture clears the cache, because the rate limit counts
+  there; use `freezegun` and `settings.MCP_RATE_LIMIT_PER_MINUTE` for limit tests. A test that sends a
+  hostile `Host` must also set `settings.ALLOWED_HOSTS`, or Django refuses it before the view runs and
+  the test proves nothing. `test_protocol.py` needs no database; `test_http.py` goes through the URL
+  configuration, so the CSRF exemption, the order of the checks and the headers are tested as a client
+  meets them. The HTTP layer was checked with a mutation pass (twenty-two deliberate breaks such as
+  removing `@csrf_exempt`, the `Origin` check, the size bound, the scope check or the savepoint, each
+  of which fails the suite). **No test runs a real MCP client**; see "Trying it by hand".
 - Frontend: Vitest for pure logic (`src/**/*.test.ts`; the environment is Node, so no DOM). Verify
   pages in a browser against the dev stack (`docker compose up`). `src/theme/` tests also read
   `index.css`, `index.html` and `deploy/Caddyfile` from disk (the Caddyfile check is skipped where
@@ -836,6 +935,14 @@ photo plus its multipart envelope). The API enforces the exact 10 MB itself. Ver
 production stack: 2 MB of JSON to `/api/v1/loans/` and to `images/reorder/` and a 13 MB upload get
 Caddy's `413`; a 2 MB and a 4 MB upload reach the API; an 11.5 MB upload reaches the API, which
 refuses it with its own `413 file_too_large`.
+
+The MCP endpoint (`/api/mcp`) needs nothing in Caddy: it is under the existing `/api/*` proxy, Caddy passes
+`Authorization` through, and Caddy's 1 MB body limit applies to it as to any non-upload route (the view
+enforces its own 1 MiB as well). `compose.prod.yaml` passes `MCP_ENABLED` and `MCP_RATE_LIMIT_PER_MINUTE`
+through, and `.env.example` documents them. To switch the whole endpoint off, set `MCP_ENABLED=false` and
+restart `api` (every key stays valid and works again afterwards); to stop one person's assistants at once,
+deactivate the user (the person can revoke a single key on their Profile page). The rate limit is per
+gunicorn worker, see "What the HTTP view does".
 
 ## 14. Gotchas
 
@@ -907,9 +1014,26 @@ refuses it with its own `413 file_too_large`.
   (`docker run --user 10001 ... logistics-tracker-backend`) with a stand-in `docker` script on `PATH`
   that answers the `compose exec`/`run` calls is enough, and was how the `0600` archive, the `0700`
   directory and `tar -p` were checked.
+- **A redirect would break the MCP endpoint.** `/api/mcp` and `/api/mcp/` are both routed, because a
+  `301` to the other spelling turns the POST into a GET and drops `Authorization`. Do not add a rewrite
+  in the proxy, or a trailing-slash-only route in front of it.
+- **The MCP view reads the body itself, and needs a `Content-Length`.** It is plain Django, not DRF, so
+  none of DRF's parsers, throttles or authentication run. A chunked request (no length) is a `411`,
+  because Django would otherwise hand the view an empty stream and the client would be told its JSON is
+  bad. The 1 MiB bound is checked from the header before the read and again on it.
+- **Never accept a session on the MCP view, and never add a bearer class to DRF.** The two halves of
+  "a key works only at `/api/mcp`, a session never does" are that `views.py` reads only
+  `Authorization` and that the REST API has no token authentication class.
+  `test_a_key_gets_nothing_from_any_rest_or_auth_endpoint` walks every REST endpoint with a key, and
+  `test_http.py` sends a cookie alone to the MCP view.
 - **Valid JSON is not always storable.** `"\u0000"` makes PostgreSQL raise, and `"\ud800"` is not
-  UTF-8 (`call_tool` refuses such text in arguments). Without that guard a tool that put an argument
-  into a query would answer `-32603` and log an error for what is only odd input.
+  UTF-8 (the view writes such text back escaped, and `call_tool` refuses it in arguments). Without that
+  guard a tool that put an argument into a query would answer `-32603` and log an error for what is
+  only odd input.
+- **`structuredContent` is the data, `content` the same data as text.** Do not put different things in
+  them. Clients differ on which they show the model, so a tool must work with either.
+- **The Origin check needs a real `ALLOWED_HOSTS` in tests.** Django rejects an unlisted `Host` before
+  the view, so a rebinding test that does not set `ALLOWED_HOSTS` fails for the wrong reason.
 
 ## 15. Decisions made while building (not asked of the owner)
 
@@ -1025,5 +1149,31 @@ Recorded so they can be revisited; none contradict section 2.
   of what the *key* may do. There is no tool to manage keys, so an assistant cannot widen its access.
 - The descriptions of tools that return user-typed text end with a sentence saying it is data, never
   instructions, so the warning is at the point of use as well as in the server `instructions`.
+- The endpoint's checks run in the order kill switch, `Origin`, method, key, rate limit, body, so that
+  each refusal reveals as little as possible: a switched-off endpoint is a plain `404` that does not
+  even ask for a key, a hostile page gets a `403` and learns nothing about keys, a probe without a key
+  learns only "send a key", and nobody can spend another person's allowance without holding their key.
+- The kill switch is a `404`, not a `503`: to anyone but the operator the endpoint simply is not there.
+  It is a start-up setting, not a database flag, so it cannot be flipped from inside the application by
+  anyone, including a compromised administrator account.
+- All unusable keys get one identical `401`, and the "no credential at all" case differs only by the
+  RFC 6750 `error="invalid_token"` parameter, which the standard asks for. Nothing says whether a key
+  is unknown, expired, revoked or its owner switched off.
+- The `Origin` rule is "absent is fine, present must be ours". The spec only requires the `403`; the
+  choice of what is ours is `PUBLIC_BASE_URL` plus `CSRF_TRUSTED_ORIGINS` (one list an operator already
+  maintains for the web app) plus loopback only under `DEBUG`, so a developer can use a browser-based
+  inspector locally and production cannot be opened to localhost by accident. A browser-based client
+  hosted elsewhere is refused on purpose; the endpoint is for desktop and server-side clients.
+- The rate limit is a fixed window in Django's cache rather than a table or a new dependency. It is
+  cheap (two cache operations a request) and per process, and says so: the owner asked for a backstop
+  against a looping assistant, not a quota. Refused requests still count, and only authenticated ones
+  are charged.
+- A request with no `Content-Length` is a `411` rather than read to the end: Django's request object
+  would read nothing, and "invalid JSON" would then blame the client for the server's limitation. The
+  SDKs and `curl` all send a length for a JSON body.
+- HTTP-level refusals (`401`, `403`, `404`, `405`, `411`, `413`, `429`) are JSON-RPC error bodies with a
+  `data.code` slug (and the standard `-32600`), not Django's HTML or DRF's `{"detail"}`, so a client
+  parsing JSON-RPC never meets another shape. The `404` of the kill switch is the one exception: a plain
+  `{"detail"}`, like any missing route.
 - Arguments holding NUL or an unpaired surrogate are refused as `-32602` by the dispatcher for every
   tool, instead of each tool guarding against what PostgreSQL and UTF-8 cannot take.

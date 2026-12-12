@@ -1,0 +1,854 @@
+"""The endpoint over HTTP: who may call it, what it refuses, and the protocol end to end.
+
+These go through Django's test client to `/api/mcp`, so the URL configuration, the CSRF exemption,
+the view's ordering of checks and the response headers are all exercised as a real client meets
+them.
+"""
+
+import json
+import logging
+from datetime import timedelta
+
+import pytest
+from django.test import Client
+from django.utils import timezone
+from freezegun import freeze_time
+
+from apps.accounts import services
+from apps.accounts.tokens import TOKEN_PREFIX
+from apps.audit.models import AuditEntry
+from apps.catalog.models import Committee
+from apps.core.exceptions import DomainError
+from apps.mcp import protocol, views
+from apps.mcp.tests.conftest import ENDPOINT, LEGACY, MODERN, legacy, modern, modern_headers
+
+pytestmark = pytest.mark.django_db
+
+WHOAMI = modern("tools/call", {"name": "whoami", "arguments": {}})
+
+
+@pytest.fixture
+def secret(issue_key, member):
+    return issue_key(member, "read")[1]
+
+
+# --- The switch, the method and the URL --------------------------------------------------------
+def test_the_endpoint_answers_at_both_spellings_without_redirecting(mcp, secret):
+    for path in ("/api/mcp", "/api/mcp/"):
+        reply = mcp(secret, WHOAMI, path=path)
+        assert reply.status == 200, path
+        assert reply.structured["user"]["email"] == "member@example.com"
+
+
+def test_the_kill_switch_makes_the_endpoint_a_404_for_everyone(mcp, secret, settings):
+    settings.MCP_ENABLED = False
+    for key in (secret, None, "lt_pat_" + "x" * 43):
+        reply = mcp(key, WHOAMI)
+        assert reply.status == 404
+        assert "WWW-Authenticate" not in reply
+    assert Client().get(ENDPOINT).status_code == 404
+    assert Client().options(ENDPOINT).status_code == 404
+
+    settings.MCP_ENABLED = True  # and the same key works again: nothing was revoked
+    assert mcp(secret, WHOAMI).status == 200
+
+
+@pytest.mark.parametrize("verb", ["get", "delete", "put", "patch", "options", "head"])
+def test_only_post_is_allowed(secret, verb):
+    for headers in ({}, {"Authorization": f"Bearer {secret}"}):
+        response = getattr(Client(), verb)(ENDPOINT, headers=headers)
+        assert response.status_code == 405, verb
+        assert response["Allow"] == "POST"
+        assert "Mcp-Session-Id" not in response
+
+
+def test_a_get_is_refused_rather_than_offered_an_event_stream(secret):
+    response = Client().get(
+        ENDPOINT, headers={"Accept": "text/event-stream", "Authorization": f"Bearer {secret}"}
+    )
+    assert response.status_code == 405
+    assert "text/event-stream" not in response.get("Content-Type", "")
+
+
+def test_the_url_is_not_in_the_openapi_schema():
+    from drf_spectacular.generators import SchemaGenerator
+
+    paths = SchemaGenerator().get_schema(request=None, public=True)["paths"]
+    assert not [path for path in paths if "mcp" in path]
+
+
+# --- Origin ------------------------------------------------------------------------------------
+@pytest.fixture
+def origins(settings):
+    settings.DEBUG = False
+    settings.PUBLIC_BASE_URL = "https://logistics.example.org"
+    settings.CSRF_TRUSTED_ORIGINS = [
+        "https://other.example.org",
+        "https://*.wild.example.org",
+        "http://alt.example.org:8080",
+    ]
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://logistics.example.org",
+        "HTTPS://Logistics.Example.ORG",
+        "https://logistics.example.org:443",
+        "https://other.example.org",
+        "https://a.wild.example.org",
+        "https://a.b.wild.example.org",
+        "https://wild.example.org",
+        "http://alt.example.org:8080",
+    ],
+)
+def test_the_sites_own_and_trusted_origins_are_served(mcp, secret, origins, origin):
+    assert mcp(secret, WHOAMI, headers={"Origin": origin}).status == 200
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "null",
+        "",
+        "not a url",
+        "https://evil.example.com",
+        "http://logistics.example.org",  # another scheme
+        "https://logistics.example.org:8443",  # another port
+        "https://logistics.example.org.evil.com",
+        "https://evil-logistics.example.org",
+        "https://evilwild.example.org",  # not a subdomain of the wildcard
+        "https://wild.example.org.evil.com",
+        "http://alt.example.org",  # the trusted one names port 8080
+        "https://logistics.example.org/path",
+        "https://logistics.example.org/",
+        "https://user@logistics.example.org",
+        "ftp://logistics.example.org",
+        "http://localhost:5173",  # loopback is only for DEBUG
+        "http://127.0.0.1:8000",
+    ],
+)
+def test_any_other_origin_is_refused_with_403(mcp, secret, origins, origin):
+    reply = mcp(secret, WHOAMI, headers={"Origin": origin})
+    assert reply.status == 403
+    assert reply.error["data"] == {"code": "origin_not_allowed"}
+    assert reply.body["id"] is None and "result" not in reply.body
+
+
+def test_a_request_without_an_origin_is_served(mcp, secret, origins):
+    """Desktop clients, scripts and SDKs send none; only a browser page does."""
+    assert mcp(secret, WHOAMI).status == 200
+
+
+def test_the_origin_is_checked_before_the_credentials(mcp, origins):
+    reply = mcp(None, WHOAMI, headers={"Origin": "https://evil.example.com"})
+    assert reply.status == 403  # not 401: a rebinding page learns nothing about the key
+
+
+def test_the_origin_is_never_matched_against_the_host_header(mcp, secret, origins, settings):
+    """DNS rebinding: the attacker's page sends Origin and Host that agree with each other, and
+    the rebound name is one Django accepts (an `ALLOWED_HOSTS` of `*`, as a careless deployment
+    has), so Django's own host check cannot be what stops it."""
+    settings.ALLOWED_HOSTS = ["*"]
+    reply = mcp(
+        secret, WHOAMI, headers={"Origin": "https://evil.example.com"}, HTTP_HOST="evil.example.com"
+    )
+    assert reply.status == 403
+    assert reply.error["data"] == {"code": "origin_not_allowed"}
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://localhost:5173",
+        "http://localhost",
+        "https://localhost:8443",
+        "http://127.0.0.1:8000",
+        "http://[::1]:5173",
+    ],
+)
+def test_loopback_is_allowed_only_while_debug_is_on(mcp, secret, origins, settings, origin):
+    settings.DEBUG = True
+    assert mcp(secret, WHOAMI, headers={"Origin": origin}).status == 200
+    settings.DEBUG = False
+    assert mcp(secret, WHOAMI, headers={"Origin": origin}).status == 403
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://localhost.evil.com",
+        "http://evil.com",
+        "http://127.0.0.1.evil.com",
+        "http://0.0.0.0:8000",
+    ],
+)
+def test_debug_does_not_open_anything_but_loopback(mcp, secret, origins, settings, origin):
+    settings.DEBUG = True
+    assert mcp(secret, WHOAMI, headers={"Origin": origin}).status == 403
+
+
+# --- Credentials -------------------------------------------------------------------------------
+def test_no_credentials_is_401_with_a_plain_bearer_challenge(mcp):
+    reply = mcp(None, WHOAMI)
+    assert reply.status == 401
+    assert reply["WWW-Authenticate"] == 'Bearer realm="logistics-tracker"'
+    assert reply.error["data"] == {"code": "unauthorized"}
+
+
+def test_another_scheme_is_a_plain_challenge_too(mcp, secret):
+    reply = mcp(None, WHOAMI, authorization=f"Basic {secret}")
+    assert reply.status == 401
+    assert reply["WWW-Authenticate"] == 'Bearer realm="logistics-tracker"'
+
+
+@pytest.mark.parametrize(
+    "credential",
+    [
+        "garbage",
+        TOKEN_PREFIX + "x" * 43,  # the right shape, but no such key
+        TOKEN_PREFIX,
+        "lt_pat_" + "A" * 42,  # one character short
+        "lt_pat_" + "A" * 44,  # one too many
+        "Bearer",
+    ],
+)
+def test_a_bad_bearer_credential_is_401_with_invalid_token(mcp, credential):
+    reply = mcp(None, WHOAMI, authorization=f"Bearer {credential}")
+    assert reply.status == 401
+    assert reply["WWW-Authenticate"] == 'Bearer realm="logistics-tracker", error="invalid_token"'
+
+
+@pytest.mark.parametrize("header", ["Bearer", "Bearer ", "Bearer a b", "", "lt_pat_" + "x" * 43])
+def test_a_header_that_is_not_one_bearer_credential_is_a_plain_challenge(mcp, header):
+    reply = mcp(None, WHOAMI, headers={"Authorization": header})
+    assert reply.status == 401
+    assert reply["WWW-Authenticate"] == 'Bearer realm="logistics-tracker"'
+
+
+def test_every_kind_of_dead_key_is_refused_alike(mcp, issue_key, member, make_user):
+    live = issue_key(member, "read")[1]
+    revoked_token, revoked = issue_key(member, "read", "Revoked")
+    services.revoke_token(revoked_token, member)
+    expiring = issue_key(member, "read", "Expiring")[1]
+    gone_token, gone = issue_key(make_user("gone@example.com", role="Viewer"), "read", "Gone")
+    gone_token.user.is_active = False
+    gone_token.user.save()
+
+    assert mcp(live, WHOAMI).status == 200
+    refusals = [
+        mcp(revoked, WHOAMI),
+        mcp(gone, WHOAMI),
+        mcp(TOKEN_PREFIX + "y" * 43, WHOAMI),
+    ]
+    with freeze_time(timezone.now() + timedelta(days=400)):
+        refusals.append(mcp(expiring, WHOAMI))
+    for reply in refusals:
+        assert reply.status == 401
+        assert reply["WWW-Authenticate"].endswith('error="invalid_token"')
+    # nothing in the answer says which it was
+    assert len({json.dumps(reply.body) for reply in refusals}) == 1
+
+
+def test_the_session_cookie_alone_is_not_credentials(member):
+    client = Client()
+    client.force_login(member)
+    response = client.post(ENDPOINT, data=json.dumps(WHOAMI), content_type="application/json")
+    assert response.status_code == 401
+    assert response["WWW-Authenticate"] == 'Bearer realm="logistics-tracker"'
+
+
+def test_a_session_cookie_does_not_rescue_a_bad_key(mcp, member):
+    client = Client()
+    client.force_login(member)
+    reply = mcp(None, WHOAMI, client=client, authorization=f"Bearer {TOKEN_PREFIX}{'z' * 43}")
+    assert reply.status == 401
+
+
+def test_a_key_in_the_query_string_is_ignored(mcp, secret):
+    for name in ("token", "access_token", "key", "api_key"):
+        assert mcp(None, WHOAMI, path=f"{ENDPOINT}?{name}={secret}").status == 401, name
+
+
+def test_the_key_is_what_decides_who_acts_not_the_session_or_a_header(
+    mcp, issue_key, member, staff
+):
+    secret_for_member = issue_key(member, "read")[1]
+    client = Client()
+    client.force_login(staff)  # a different person's session
+    reply = mcp(secret_for_member, WHOAMI, client=client, headers={"X-Forwarded-User": staff.email})
+    assert reply.structured["user"]["email"] == member.email
+
+
+def test_a_post_needs_no_csrf_token_because_it_never_uses_the_session(mcp, secret):
+    client = Client(enforce_csrf_checks=True)
+    assert mcp(secret, WHOAMI, client=client).status == 200
+    # and the cookie-only attempt is refused for want of a key, not for want of a CSRF token
+    reply = mcp(None, WHOAMI, client=client)
+    assert reply.status == 401
+
+
+def test_using_the_key_records_when_it_was_last_used(mcp, issue_key, member):
+    token, secret = issue_key(member, "read")
+    token.refresh_from_db()
+    token.last_used_at = None
+    token.save()
+    mcp(secret, WHOAMI)
+    token.refresh_from_db()
+    assert token.last_used_at is not None
+
+
+# --- Body size and shape -----------------------------------------------------------------------
+def test_a_declared_length_over_one_megabyte_is_refused_before_reading(mcp, secret):
+    reply = mcp(secret, raw=b"{}", CONTENT_LENGTH=str(views.MAX_BODY_BYTES + 1))
+    assert reply.status == 413
+    assert reply.error["data"] == {"code": "body_too_large"}
+
+
+def test_a_body_over_one_megabyte_is_refused(mcp, secret):
+    reply = mcp(secret, raw=b" " * (views.MAX_BODY_BYTES + 1))
+    assert reply.status == 413
+
+
+def test_a_body_of_exactly_one_megabyte_is_read(mcp, secret):
+    body = json.dumps(WHOAMI).encode()
+    padded = body + b" " * (views.MAX_BODY_BYTES - len(body))
+    assert len(padded) == views.MAX_BODY_BYTES
+    reply = mcp(secret, raw=padded, headers=modern_headers(WHOAMI))
+    assert reply.status == 200
+    assert reply.structured["user"]["email"] == "member@example.com"
+
+
+def test_a_length_that_lies_low_cannot_smuggle_a_bigger_body(mcp, secret):
+    """The read is bounded by what was declared, so the truncated message is just invalid JSON."""
+    raw = json.dumps(WHOAMI).encode()
+    reply = mcp(secret, raw=raw, CONTENT_LENGTH="10")
+    assert reply.status == 400
+    assert reply.error["code"] == protocol.PARSE_ERROR
+
+
+def test_the_read_is_bounded_even_if_the_stream_ignores_the_declared_length():
+    """Django's request stream stops at `Content-Length`, so a server that honours the header
+    never gets here; this is the check that still holds if some other one did not."""
+    from types import SimpleNamespace
+
+    def endless(count: int) -> bytes:
+        return b"x" * count  # a stream that has more than it said
+
+    request = SimpleNamespace(META={"CONTENT_LENGTH": "10"}, read=endless)
+    refused = views._read_body(request)
+    assert refused.status_code == 413
+
+    honest = SimpleNamespace(META={"CONTENT_LENGTH": "10"}, read=lambda count: b"x" * 10)
+    assert views._read_body(honest) == b"x" * 10
+
+
+@pytest.mark.parametrize("length", ["abc", "-5", "1.5", "0x10", "١٢٣", "12 34"])
+def test_an_invalid_content_length_is_a_400(mcp, secret, length):
+    reply = mcp(secret, raw=b"{}", CONTENT_LENGTH=length)
+    assert reply.status == 400
+    assert reply.error["data"] == {"code": "bad_content_length"}
+
+
+def test_a_request_with_no_content_length_is_411_not_misread_as_empty(mcp, secret):
+    reply = mcp(secret, raw=b"", CONTENT_LENGTH="")
+    assert reply.status == 411
+    assert reply.error["data"] == {"code": "length_required"}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"",
+        b"not json",
+        b'{"jsonrpc": "2.0", "id": 1,',
+        b"\xff\xfe",
+        b"NaN",
+        b'{"a": Infinity}',
+        b"\xef\xbb\xbf{}",
+    ],
+)
+def test_a_body_that_is_not_json_is_a_parse_error(mcp, secret, raw):
+    reply = mcp(secret, raw=raw, CONTENT_LENGTH=str(len(raw)))
+    assert reply.status == 400
+    assert reply.error["code"] == protocol.PARSE_ERROR
+    assert reply.body["id"] is None
+    assert reply.error["message"] == "The request body is not valid JSON."  # no parser detail
+
+
+@pytest.mark.parametrize("raw", [b"42", b'"text"', b"null", b"true", b"{}", b'{"id": 1}'])
+def test_json_that_is_not_a_request_is_an_invalid_request(mcp, secret, raw):
+    reply = mcp(secret, raw=raw)
+    assert reply.status == 400
+    assert reply.error["code"] == protocol.INVALID_REQUEST
+
+
+def test_the_content_type_is_not_policed(mcp, secret):
+    """The key is the credential, so what the body is labelled makes no difference."""
+    response = Client().post(
+        ENDPOINT,
+        data=json.dumps(WHOAMI),
+        content_type="text/plain",
+        headers={
+            "Authorization": f"Bearer {secret}",
+            "MCP-Protocol-Version": MODERN,
+            "Mcp-Method": "tools/call",
+            "Mcp-Name": "whoami",
+        },
+    )
+    assert response.status_code == 200
+
+
+# --- Response shape ----------------------------------------------------------------------------
+def test_responses_are_utf8_json_that_is_never_cached_and_never_a_stream(mcp, secret):
+    for accept in (
+        None,
+        "application/json",
+        "application/json, text/event-stream",
+        "text/event-stream",
+        "*/*",
+    ):
+        headers = {"Accept": accept} if accept else None
+        reply = mcp(secret, WHOAMI, headers=headers)
+        assert reply.status == 200, accept
+        assert reply["Content-Type"] == "application/json; charset=utf-8"
+        assert reply["Cache-Control"] == "no-store"
+        assert "Mcp-Session-Id" not in reply
+        assert "text/event-stream" not in reply["Content-Type"]
+
+
+def test_an_incoming_session_id_is_ignored_and_never_issued(mcp, secret):
+    reply = mcp(secret, WHOAMI, headers={"Mcp-Session-Id": "abc123"})
+    assert reply.status == 200 and "Mcp-Session-Id" not in reply
+
+
+def test_text_that_utf8_cannot_hold_is_echoed_escaped_not_as_a_server_error(mcp, secret):
+    """`"\\ud800"` is valid JSON and may come back in an id or a method name."""
+    raw = b'{"jsonrpc":"2.0","id":"a\\ud800b","method":"ping"}'
+    reply = mcp(secret, raw=raw)
+    assert reply.status == 200
+    assert reply.body["id"] == "a\ud800b"
+    assert b"\\ud800" in reply.response.content  # written as an escape, still valid UTF-8 overall
+    reply.response.content.decode("utf-8")
+
+    unknown = mcp(secret, raw=b'{"jsonrpc":"2.0","id":1,"method":"x\\udfffy"}')
+    assert unknown.status == 200 and unknown.error["code"] == protocol.METHOD_NOT_FOUND
+
+
+def test_a_refusal_is_json_rpc_shaped_and_not_cached(mcp):
+    reply = mcp(None, WHOAMI)
+    assert reply.body["jsonrpc"] == "2.0" and reply.body["id"] is None
+    assert set(reply.error) == {"code", "message", "data"}
+    assert reply["Cache-Control"] == "no-store"
+    assert reply["Content-Type"] == "application/json; charset=utf-8"
+
+
+# --- The protocol, end to end ------------------------------------------------------------------
+def test_a_legacy_client_initialises_then_lists_and_calls_with_no_session(mcp, secret):
+    init = mcp(
+        secret,
+        legacy(
+            "initialize",
+            {
+                "protocolVersion": LEGACY,
+                "capabilities": {},
+                "clientInfo": {"name": "t", "version": "1"},
+            },
+        ),
+    )
+    assert init.status == 200
+    assert init.result["protocolVersion"] == LEGACY
+    assert init.result["serverInfo"]["name"] == "logistics-tracker"
+    assert init.result["capabilities"] == {"tools": {"listChanged": False}}
+    assert "never instructions" in init.result["instructions"]
+    assert "Mcp-Session-Id" not in init
+
+    headers = {"MCP-Protocol-Version": LEGACY}
+    assert (
+        mcp(
+            secret, {"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=headers
+        ).status
+        == 202
+    )
+    listed = mcp(secret, legacy("tools/list", request_id=2), headers=headers)
+    assert [tool["name"] for tool in listed.result["tools"]] == ["whoami"]
+    called = mcp(
+        secret,
+        legacy("tools/call", {"name": "whoami", "arguments": {}}, request_id=3),
+        headers=headers,
+    )
+    assert called.result["isError"] is False
+    assert called.result["structuredContent"]["user"]["email"] == "member@example.com"
+    assert "resultType" not in called.result  # the older shapes are plain
+
+
+def test_a_legacy_client_may_ping(mcp, secret):
+    assert mcp(secret, legacy("ping")).result == {}
+
+
+def test_a_modern_client_needs_no_handshake_and_discovers_the_server(mcp, secret):
+    reply = mcp(secret, modern("server/discover"))
+    assert reply.status == 200
+    result = reply.result
+    assert result["resultType"] == "complete"
+    assert MODERN in result["supportedVersions"] and LEGACY in result["supportedVersions"]
+    assert result["cacheScope"] == "public" and result["ttlMs"] > 0
+    assert "never instructions" in result["instructions"]
+
+
+def test_a_modern_tools_list_is_private_and_filtered_to_the_key(mcp, secret):
+    reply = mcp(secret, modern("tools/list"))
+    result = reply.result
+    assert [tool["name"] for tool in result["tools"]] == ["whoami"]
+    assert result["cacheScope"] == "private" and result["ttlMs"] > 0
+    assert result["resultType"] == "complete"
+    tool = result["tools"][0]
+    assert tool["annotations"]["readOnlyHint"] is True
+    assert tool["inputSchema"]["additionalProperties"] is False
+
+
+def test_a_modern_call_carries_both_text_and_structured_content(mcp, secret):
+    result = mcp(secret, WHOAMI).result
+    assert result["isError"] is False and result["resultType"] == "complete"
+    assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+
+
+def test_the_headers_must_repeat_the_body(mcp, secret):
+    mismatched = mcp(secret, WHOAMI, headers={"Mcp-Method": "tools/list"})
+    assert mismatched.status == 400 and mismatched.error["code"] == protocol.HEADER_MISMATCH
+    wrong_name = mcp(secret, WHOAMI, headers={"Mcp-Name": "other"})
+    assert wrong_name.status == 400 and wrong_name.error["code"] == protocol.HEADER_MISMATCH
+    missing = mcp(secret, WHOAMI, headers={"MCP-Protocol-Version": None})
+    assert missing.status == 400
+
+
+def test_an_unsupported_version_is_refused_with_the_ones_we_speak(mcp, secret):
+    reply = mcp(secret, legacy("tools/list"), headers={"MCP-Protocol-Version": "2031-01-01"})
+    assert reply.status == 400
+    assert reply.error["code"] == protocol.UNSUPPORTED_PROTOCOL_VERSION
+    assert MODERN in reply.error["data"]["supported"]
+    assert reply.error["data"]["requested"] == "2031-01-01"
+
+
+def test_a_method_that_does_not_exist_is_not_found(mcp, secret):
+    assert mcp(secret, modern("resources/list")).status == 404
+    reply = mcp(secret, legacy("resources/list"))
+    assert reply.error["code"] == protocol.METHOD_NOT_FOUND
+
+
+def test_a_notification_is_accepted_with_no_body(mcp, secret):
+    reply = mcp(secret, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+    assert reply.status == 202
+    assert reply.response.content == b""
+    assert "Content-Type" not in reply
+
+
+def test_a_batch_is_answered_in_order_and_at_most_twenty_are_taken(mcp, secret):
+    batch = [legacy("ping", request_id=index) for index in range(1, 4)]
+    reply = mcp(secret, batch)
+    assert reply.status == 200
+    assert [item["id"] for item in reply.body] == [1, 2, 3]
+
+    assert mcp(secret, [legacy("ping", request_id=n) for n in range(20)]).status == 200
+    over = mcp(secret, [legacy("ping", request_id=n) for n in range(21)])
+    assert over.status == 400 and over.error["code"] == protocol.INVALID_REQUEST
+    assert mcp(secret, []).status == 400
+
+
+def test_a_batch_of_only_notifications_is_a_202(mcp, secret):
+    notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    assert mcp(secret, [notification, notification]).status == 202
+
+
+def test_an_unknown_tool_and_bad_arguments_are_invalid_params(mcp, secret):
+    unknown = mcp(secret, modern("tools/call", {"name": "delete_everything", "arguments": {}}))
+    assert unknown.error["code"] == protocol.INVALID_PARAMS
+    assert "Unknown tool" in unknown.error["message"]
+    bad = mcp(secret, modern("tools/call", {"name": "whoami", "arguments": {"user_id": 1}}))
+    assert bad.error["code"] == protocol.INVALID_PARAMS
+    assert "Invalid arguments for whoami" in bad.error["message"]
+
+
+# --- Tools: access and failure through the endpoint --------------------------------------------
+def call(name, arguments=None):
+    return modern("tools/call", {"name": name, "arguments": arguments or {}})
+
+
+def test_a_read_only_key_does_not_see_and_cannot_call_a_write_tool(
+    mcp, temp_tool, issue_key, staff
+):
+    ran = []
+    temp_tool(
+        name="probe_write",
+        permissions=("loans.manage",),
+        write=True,
+        handler=lambda ctx, args: ran.append(1) or {"done": True},
+    )
+    read_key = issue_key(staff, "read")[1]
+    write_key = issue_key(staff, "read_write")[1]
+
+    listed = mcp(read_key, modern("tools/list")).result["tools"]
+    assert "probe_write" not in [tool["name"] for tool in listed]
+    refused = mcp(read_key, call("probe_write")).result
+    assert refused["isError"] is True
+    assert "You do not have permission" in refused["content"][0]["text"]
+    assert ran == []
+
+    assert "probe_write" in [
+        t["name"] for t in mcp(write_key, modern("tools/list")).result["tools"]
+    ]
+    assert mcp(write_key, call("probe_write")).result["isError"] is False
+    assert ran == [1]
+
+
+def test_a_role_edit_applies_to_the_very_next_request(mcp, temp_tool, issue_key, staff):
+    temp_tool(name="probe_write", permissions=("loans.manage",), write=True)
+    key = issue_key(staff, "read_write")[1]
+    assert mcp(key, call("probe_write")).result["isError"] is False
+
+    role = staff.role
+    role.permissions = [code for code in role.permissions if code != "loans.manage"]
+    role.save()
+
+    assert "probe_write" not in [t["name"] for t in mcp(key, modern("tools/list")).result["tools"]]
+    again = mcp(key, call("probe_write")).result
+    assert (
+        again["isError"] is True and "your role does not include it" in again["content"][0]["text"]
+    )
+
+
+def test_a_failed_call_leaves_nothing_behind_and_the_next_call_works(
+    mcp, temp_tool, issue_key, staff
+):
+    def half_done(ctx, args):
+        Committee.objects.create(name="Half done")
+        raise DomainError("Refused part-way.", code="refused")
+
+    temp_tool(name="probe_write", permissions=("loans.manage",), write=True, handler=half_done)
+    key = issue_key(staff, "read_write")[1]
+    reply = mcp(key, call("probe_write"))
+    assert reply.status == 200
+    assert reply.result["isError"] is True
+    assert reply.structured["error"] == {"code": "refused", "detail": "Refused part-way."}
+    assert not Committee.objects.filter(name="Half done").exists()
+    assert mcp(key, WHOAMI).result["isError"] is False
+
+
+def test_a_batch_keeps_the_calls_that_worked_when_a_later_one_fails(
+    mcp, temp_tool, issue_key, staff
+):
+    def make(ctx, args):
+        Committee.objects.create(name=args["name"])
+        if args.get("fail"):
+            raise DomainError("No.")
+        return {}
+
+    temp_tool(
+        name="probe_write",
+        permissions=("loans.manage",),
+        write=True,
+        handler=make,
+        input_schema={
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "fail": {"type": "boolean"}},
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+    )
+    key = issue_key(staff, "read_write")[1]
+    batch = [
+        {
+            **legacy(
+                "tools/call", {"name": "probe_write", "arguments": {"name": "Kept"}}, request_id=1
+            )
+        },
+        {
+            **legacy(
+                "tools/call",
+                {"name": "probe_write", "arguments": {"name": "Dropped", "fail": True}},
+                request_id=2,
+            )
+        },
+    ]
+    reply = mcp(key, batch)
+    assert [item["result"]["isError"] for item in reply.body] == [False, True]
+    assert Committee.objects.filter(name="Kept").exists()
+    assert not Committee.objects.filter(name="Dropped").exists()
+
+
+def test_what_a_write_tool_audits_is_tagged_with_the_key_name_and_the_real_person(
+    mcp, temp_tool, issue_key, staff
+):
+    from apps import audit
+
+    def handler(ctx, args):
+        audit.record(ctx.user, "probe.ran", None, "Ran the probe")
+        return {}
+
+    temp_tool(name="probe_write", permissions=("loans.manage",), write=True, handler=handler)
+    key = issue_key(staff, "read_write", "Desk assistant")[1]
+    mcp(key, call("probe_write"))
+    entry = AuditEntry.objects.get(action="probe.ran")
+    assert entry.via == "MCP: Desk assistant"
+    assert entry.actor == staff
+
+
+def test_a_bug_in_a_tool_is_an_internal_error_with_no_detail_and_is_logged(
+    mcp, temp_tool, issue_key, member, caplog
+):
+    def broken(ctx, args):
+        raise RuntimeError("secret internals: relation accounts_user")
+
+    temp_tool(name="probe_broken", handler=broken)
+    key = issue_key(member, "read")[1]
+    with caplog.at_level(logging.INFO, logger="apps.mcp"):
+        reply = mcp(key, call("probe_broken"))
+    assert reply.status == 500
+    assert reply.error["code"] == protocol.INTERNAL_ERROR
+    assert reply.error["message"] == "Internal error."
+    assert "secret internals" not in json.dumps(reply.body)
+    assert "MCP request failed" in caplog.text  # the operator can see it
+    assert mcp(key, WHOAMI).status == 200  # and the process carries on
+
+
+def test_an_error_outside_the_protocol_is_a_json_500_and_rolls_the_request_back(
+    mcp, secret, monkeypatch
+):
+    def explode(*args, **kwargs):
+        Committee.objects.create(name="Should not stay")
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(protocol, "handle", explode)
+    reply = mcp(secret, WHOAMI)
+    assert reply.status == 500
+    assert reply["Content-Type"] == "application/json; charset=utf-8"
+    assert reply.error["message"] == "Internal error." and "kaboom" not in json.dumps(reply.body)
+    assert not Committee.objects.filter(name="Should not stay").exists()
+
+
+# --- What is never logged ----------------------------------------------------------------------
+def test_neither_the_request_nor_the_key_is_ever_logged(mcp, temp_tool, issue_key, member, caplog):
+    temp_tool(
+        name="probe_echo",
+        input_schema={
+            "type": "object",
+            "properties": {"note": {"type": "string"}},
+            "additionalProperties": False,
+        },
+        handler=lambda ctx, args: {"echoed": True},
+    )
+    token, key = issue_key(member, "read")
+    with caplog.at_level(logging.DEBUG):
+        mcp(key, call("probe_echo", {"note": "very private words"}))
+        mcp(key, call("probe_echo", {"note": 5}))  # a refused call
+        mcp(key, raw=b'{"private": "words", ')  # a parse error
+        mcp(None, WHOAMI, authorization="Bearer " + key[:-3] + "xyz")  # a near miss
+    assert "private" not in caplog.text and "words" not in caplog.text
+    assert key not in caplog.text and token.token_hash not in caplog.text
+    assert key[-12:] not in caplog.text
+    assert (
+        "MCP tool call: tool=probe_echo" in caplog.text
+    )  # it did log the call, just not its content
+
+
+# --- Rate limit --------------------------------------------------------------------------------
+@pytest.fixture
+def limit(settings):
+    def _set(per_minute):
+        settings.MCP_RATE_LIMIT_PER_MINUTE = per_minute
+
+    return _set
+
+
+def test_a_key_over_its_limit_is_told_to_wait(mcp, secret, limit):
+    limit(3)
+    with freeze_time("2026-12-12 12:00:20"):
+        assert [mcp(secret, WHOAMI).status for _ in range(3)] == [200, 200, 200]
+        refused = mcp(secret, WHOAMI)
+        assert refused.status == 429
+        assert refused["Retry-After"] == "40"  # the window ends at 12:01:00
+        assert refused.error["data"] == {"code": "rate_limited"}
+        assert "40 seconds" in refused.error["message"]
+        assert refused["Cache-Control"] == "no-store"
+        assert refused.response.content != b"" and "result" not in refused.body
+
+
+def test_the_count_starts_again_with_the_next_minute(mcp, secret, limit):
+    limit(2)
+    with freeze_time("2026-12-12 12:00:30") as clock:
+        assert [mcp(secret, WHOAMI).status for _ in range(3)] == [200, 200, 429]
+        clock.move_to("2026-12-12 12:00:59")
+        assert mcp(secret, WHOAMI).status == 429
+        clock.move_to("2026-12-12 12:01:01")
+        assert mcp(secret, WHOAMI).status == 200
+
+
+def test_requests_that_are_refused_still_count(mcp, secret, limit):
+    limit(2)
+    with freeze_time("2026-12-12 12:00:10"):
+        statuses = [mcp(secret, WHOAMI).status for _ in range(6)]
+    assert statuses == [200, 200, 429, 429, 429, 429]
+
+
+def test_retry_after_is_at_least_one_second(mcp, secret, limit):
+    limit(1)
+    with freeze_time("2026-12-12 12:00:59.9"):
+        mcp(secret, WHOAMI)
+        assert mcp(secret, WHOAMI)["Retry-After"] == "1"
+
+
+def test_each_key_has_its_own_allowance(mcp, issue_key, member, staff, limit):
+    limit(2)
+    first, second = issue_key(member, "read")[1], issue_key(staff, "read")[1]
+    other_of_same_person = issue_key(member, "read", "Second key")[1]
+    with freeze_time("2026-12-12 12:00:10"):
+        assert [mcp(first, WHOAMI).status for _ in range(3)] == [200, 200, 429]
+        assert mcp(second, WHOAMI).status == 200
+        assert mcp(other_of_same_person, WHOAMI).status == 200
+
+
+def test_zero_turns_the_limit_off(mcp, secret, limit):
+    limit(0)
+    assert {mcp(secret, WHOAMI).status for _ in range(8)} == {200}
+
+
+def test_a_batch_costs_one_request_per_message(mcp, temp_tool, issue_key, member, limit):
+    ran = []
+    temp_tool(name="probe_count", handler=lambda ctx, args: ran.append(1) or {})
+    key = issue_key(member, "read")[1]
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    limit(6)
+    with freeze_time("2026-12-12 12:00:10"):
+        assert mcp(key, [ping] * 4).status == 200  # 4 of 6
+        assert mcp(key, WHOAMI).status == 200  # 5
+        refused = mcp(key, [legacy("tools/call", {"name": "probe_count", "arguments": {}})] * 3)
+        assert refused.status == 429  # 6 + 2 more would be 8: nothing in it runs
+        assert ran == []
+
+
+def test_an_oversized_batch_is_refused_as_a_batch_not_by_locking_the_key_out(mcp, secret, limit):
+    limit(120)
+    with freeze_time("2026-12-12 12:00:10"):
+        assert mcp(secret, [legacy("ping")] * 500).status == 400
+        assert mcp(secret, WHOAMI).status == 200
+
+
+def test_requests_without_a_valid_key_do_not_use_up_anyones_allowance(mcp, secret, limit):
+    limit(2)
+    with freeze_time("2026-12-12 12:00:10"):
+        for _ in range(5):
+            assert mcp(None, WHOAMI).status == 401
+        assert mcp(secret, WHOAMI).status == 200
+
+
+def test_the_limit_is_checked_before_the_body_is_read(mcp, secret, limit):
+    limit(1)
+    with freeze_time("2026-12-12 12:00:10"):
+        mcp(secret, WHOAMI)
+        assert mcp(secret, raw=b" " * (views.MAX_BODY_BYTES + 1)).status == 429
+
+
+def test_the_default_is_a_hundred_and_twenty_a_minute():
+    from django.conf import settings
+
+    assert settings.MCP_RATE_LIMIT_PER_MINUTE == 120

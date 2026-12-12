@@ -5,6 +5,7 @@ Layout:
     /api/schema/        OpenAPI schema (drf-spectacular)
     /api/auth/...       session and Microsoft sign-in endpoints
     /api/v1/...         the REST API (see config/api_urls.py)
+    /api/mcp            the MCP endpoint for AI assistants (apps/mcp; not in the OpenAPI schema)
     /django-admin/      Django admin, only when ENABLE_ADMIN is on
 """
 
@@ -27,6 +28,8 @@ urlpatterns = [
     ),
     path("api/auth/", include("apps.accounts.auth_urls")),
     path("api/v1/", include("config.api_urls")),
+    # The MCP endpoint is plain Django, not DRF, so it is not in the OpenAPI schema.
+    path("", include("apps.mcp.urls")),
 ]
 
 if settings.ENABLE_ADMIN:
