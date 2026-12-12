@@ -45,6 +45,9 @@ need("danger-solid-hover", FLOORS, GRAPHIC, "danger button edge on hover");
 
 // Outlines and focus.
 need("line-strong", ["canvas", "surface", "surface-raised", "surface-sunken"], GRAPHIC, "control outline");
+// The sign-in card sits on the sidebar-coloured page backdrop; in the dark theme its edge is the only
+// thing telling the two apart (surface on sidebar is about 1.04:1).
+need("line-strong", ["sidebar"], GRAPHIC, "sign-in card edge against the page backdrop");
 // The ring is also the keyboard focus indicator on menu items: over surface-raised, and over
 // surface-hover while the item is highlighted. (A hover tint on its own is ~1.2:1 and never counts.)
 need("focus", SURFACES, GRAPHIC, "focus ring, including on menu items");

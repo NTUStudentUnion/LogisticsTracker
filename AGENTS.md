@@ -261,7 +261,7 @@ light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
 | Group | Tokens | Use |
 |---|---|---|
 | Surfaces | `canvas`, `surface`, `surface-raised`, `surface-sunken`, `surface-hover`, `scrim` | Page background; cards, tables and form controls; modals, menus and toasts floating above a card; table headers, disabled controls and quiet panels; hover and selected state, count chips; the backdrop behind a modal |
-| Lines | `line`, `line-strong` | `line` is decoration (card edges, row dividers). `line-strong` outlines a control (inputs, selects, checkboxes, secondary buttons) and is held to 3:1 |
+| Lines | `line`, `line-strong` | `line` is decoration (card edges, row dividers). `line-strong` outlines a control (inputs, selects, checkboxes, secondary buttons) and any card whose edge is the only thing separating it from its backdrop (the sign-in card on the sidebar-blue page); it is held to 3:1 |
 | Text | `ink`, `ink-muted`, `ink-subtle` | Body; secondary and helper text; placeholders only |
 | Brand blue | `brand`, `brand-solid`, `brand-solid-hover`, `on-brand`, `focus` | `brand` for headings, links, icons and ghost buttons; `brand-solid` for a filled control with `on-brand` text on it; `focus` is the focus ring |
 | Brand red | `accent`, `danger`, `danger-solid`, `danger-solid-hover`, `on-danger`, `danger-tint`, `danger-line` | `accent` for strokes and markers (the active tab); `danger` for error text, required marks and destructive actions; a filled danger button; the tinted error notice |

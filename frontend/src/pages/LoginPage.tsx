@@ -112,7 +112,9 @@ export function LoginPage() {
 
   return (
     <div className="grid min-h-screen place-items-center bg-sidebar px-4 py-10">
-      <div className="w-full max-w-md overflow-hidden rounded-card border border-line bg-surface shadow-xl">
+      {/* The card edge is `line-strong`, not `line`: in the dark theme the card (surface) is nearly the
+          backdrop's colour, so the edge is what separates them and has to reach 3:1 (contrast.test.ts). */}
+      <div className="w-full max-w-md overflow-hidden rounded-card border border-line-strong bg-surface shadow-xl">
         <div className="h-1.5 bg-accent" aria-hidden />
         <div className="p-8">
           {/* The colour lockup on a light card, the white one on a dark card; the files are never recoloured. */}
