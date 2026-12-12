@@ -25,9 +25,9 @@ CAPTION_MAX_LENGTH = 120
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 # The multipart envelope (boundaries, headers, a caption) around a file of MAX_UPLOAD_BYTES.
 MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 64 * 1024
-# Decoded size cap. A 40 megapixel RGB image is about 120 MB decoded (a 10 MB PNG can legitimately hold
-# far more pixels than this), and processing one peaks at roughly 200 MB over the process's own memory
-# (350 MB for RGBA). Three gunicorn workers can each do that at once: see "Memory" in
+# Decoded size cap. A 40 megapixel RGB image is about 120 MB decoded (a 10 MB PNG can legitimately
+# hold far more pixels than this), and processing one peaks at roughly 200 MB over the process's own
+# memory (350 MB for RGBA). Three gunicorn workers can each do that at once: see "Memory" in
 # deploy/README.md before raising this.
 MAX_PIXELS = 40_000_000
 
