@@ -460,7 +460,12 @@ create_mcp_http_client(headers={"Authorization": ...})), mode="auto" | "legacy" 
 with `initialize`) under `node` on the host against `http://127.0.0.1:8000/api/mcp`. On 13 Dec 2026 these
 all connected and listed and called `whoami`, and got `-32602` for bad arguments and an unknown tool:
 Python SDK 2.3.0 in all three modes (negotiating 2026-07-28, 2025-11-25 and 2026-07-28), Python SDK
-1.30.0, TypeScript SDK 1.32.2 (2025-11-25).
+1.30.0, TypeScript SDK 1.32.2 (2025-11-25). The same clients (a member's key, staff's key and a read-only key
+on the dev stack) also took a loan from request to final return and a storage entry from request to
+completion through the write tools, were refused where they should be (a member's `approve_loan`, a
+read-only key's `request_loan`, a take-out larger than what is stored, a missing `reason`), and the emails
+reached Mailpit through the worker; the dev data that run left (an item "MCP live stool", a few loans and
+entries, two "mcp-live-*" users) is harmless and its keys were revoked.
 
 **What `protocol.py` does (so you do not have to rediscover it).**
 
