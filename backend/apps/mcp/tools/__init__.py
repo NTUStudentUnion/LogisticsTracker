@@ -5,4 +5,4 @@ add a tool, put it in the module for its area (or a new one imported below) and 
 MCP tool" in AGENTS.md.
 """
 
-from . import catalog, identity, inventory, loans  # noqa: F401
+from . import catalog, dashboard, identity, inventory, loans, storage  # noqa: F401

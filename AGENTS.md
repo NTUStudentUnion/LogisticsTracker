@@ -385,7 +385,7 @@ https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; r
 | `schemas.py` | Checks tool arguments against the tool's `inputSchema` with `jsonschema` (Draft 2020-12) and words the problems briefly. |
 | `results.py` | `ok(data)` and `fail(message, code)` result shapes, the 64 KB result bound, and `paginate(...)` with `paging_properties()` for list tools. |
 | `actor.py` | `KeyActor(token)`: the key's owner as far as the key lets them act (the owner's committees, the key's permissions). It is what a tool hands to the REST helpers that decide what to show (`scope_to_committees`, the serializers' `actions` flags, `dashboard_data`). `ToolContext.actor` makes one. |
-| `tools/` | One module per area, each registering tools with `@tool(...)`. `McpConfig.ready` imports the package, so adding a module there is all the wiring a tool needs. `identity.py` has `whoami`; `inventory.py` and `catalog.py` are listed under "The tools" below; `support.py` is what the read tools share (borrowing the REST API's filters, search and serializers; trimming; finding a record by id or reference). |
+| `tools/` | One module per area, each registering tools with `@tool(...)`. `McpConfig.ready` imports the package, so adding a module there is all the wiring a tool needs. `identity.py` has `whoami`; `inventory.py`, `loans.py`, `storage.py`, `dashboard.py` and `catalog.py` are listed under "The tools" below; `support.py` is what the read tools share (borrowing the REST API's filters, search and serializers; trimming; finding a record by id or reference). |
 
 **What the HTTP view does (`views.py`).** Checks run cheapest and least informative first. Every refusal
 is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_not_allowed`) with
@@ -580,6 +580,10 @@ list is `{items, total, page, limit, has_more}`, 20 a page by default and 50 at 
 | `get_item` | `inventory.view` | One item in full (retired ones too) with its photos' captions in order (`photos[]`: `is_cover`, `caption`). No image bytes and no photo addresses: they need a signed-in browser. |
 | `list_loans` | `loans.view` or `loans.view_all` | Loans and requests, newest first, scoped to the person's committees unless they may view all. Filters: `status` (any of), `committee_id`, `overdue_only`, `open_only`, `q` (contact, purpose, committee, item). Rows are summaries with up to six lines, `line_count` and the `actions` flags. |
 | `get_loan` | `loans.view` or `loans.view_all` | One loan in full by `id` or `reference` (`LN-00001`): contact details, every line (with line ids), each batch returned with its condition, the decision and its note, and `actions`. Outside the person's committees it is "not found". |
+| `list_storage_entries` | `storage.view` or `storage.view_all` | The storage ledger, newest first, scoped like loans. Filters: `status` (any of), `direction` (`put_in` / `took_out`), `committee_id`, `location_id`, `open_only`, `q` (item, contact, committee, notes). Rows carry `remove_by`, `days_past_removal` and the `actions` flags. |
+| `get_storage_entry` | `storage.view` or `storage.view_all` | One entry in full by `id` or `reference` (`ST-00001`), with who decided and completed it and the note. Outside the person's committees it is "not found". |
+| `list_stored_items` | `storage.view` or `storage.view_all` | What each committee has in the store room now (one row per committee, location and item name; `stored_qty` is completed put-ins less take-outs), paged. Filters: `committee_id`, `location_id`, `q` (part of the name). |
+| `get_dashboard_summary` | any key | The dashboard: `loans`, `storage` and `inventory` sections, each `null` when the key holds no permission for that part, scoped to the person's committees unless they may view all. Equal to `GET /api/v1/dashboard/` for the same person. |
 | `list_committees`, `list_locations`, `list_conditions` | any key | The reference lists (active only unless `include_inactive`), 50 a page by default so the whole list is one page. A condition's `stock_effect` says what a return in that condition does to the stock. |
 
 **How the read tools stay equal to the REST API.** They borrow rather than rebuild: the scoped queryset the
@@ -912,9 +916,17 @@ are keyed by string) and this table.
   the test proves nothing. The read tools are tested through `McpServer` (no HTTP) in `test_tools_*.py`:
   `call(server, "get_item", id=3)` runs a tool, asserts it succeeded and that its text is its structure, and
   returns the structure; `call_refused(...)` expects a failure result and returns its `{code, detail}`;
-  `make_item(...)` builds equipment; `nobody` is a user whose role holds no permission. Each tool's tests
-  compare its rows with the REST response for the same person. `test_protocol.py` needs no database;
-  `test_http.py` goes through the URL
+  `make_item(...)`, `make_loan(user, [(item, qty)], state=...)` and `make_entry(user, name, qty, state=...)`
+  build equipment, loans and storage entries through the services (staff decide them); `nobody` is a user
+  whose role holds no permission. Each tool's tests compare its rows with the REST response for the same
+  person. `test_tools_matrix.py` walks every read tool: its `CATALOGUE` lists each tool and the permissions it
+  needs, written out by hand (a new read tool fails `test_the_read_tools_are_exactly_the_catalogue` until it
+  is listed), and it checks the permission matrix for five roles and both scopes, that no read tool runs an
+  `INSERT`, `UPDATE` or `DELETE`, that every list is bounded and refuses an over-large page, and that every
+  result is text and structure that agree within 64 KB. The read tools were checked with a mutation pass
+  (fifteen deliberate breaks such as dropping the committee scope from a list or a lookup, using the owner
+  instead of the actor, ignoring a filter or the retired flag, leaking a photo address, broadening a
+  permission: each fails the suite). `test_protocol.py` needs no database; `test_http.py` goes through the URL
   configuration, so the CSRF exemption, the order of the checks and the headers are tested as a client
   meets them. The HTTP layer was checked with a mutation pass (twenty-two deliberate breaks such as
   removing `@csrf_exempt`, the `Origin` check, the size bound, the scope check or the savepoint, each
@@ -1245,3 +1257,8 @@ Recorded so they can be revisited; none contradict section 2.
 - A loan row in a list carries up to six of its lines (and `line_count`) because the items are usually
   what an assistant is asked about ("who has the stools?"); the rest, the return records and the contact
   details come with `get_loan`. Line ids are in both, since returns and approvals refer to a line.
+- `list_stored_items` pages (20 a page, 50 at most) although the REST endpoint returns every row as a
+  plain array: the stored set grows with every committee's history, and an assistant's context is the
+  scarce thing. `get_dashboard_summary` is not paged and takes no arguments; its lists are the dashboard's
+  own, short ones. `open_only` and `overdue_only` are "only these" switches: `false` means no filter,
+  not "only the others".

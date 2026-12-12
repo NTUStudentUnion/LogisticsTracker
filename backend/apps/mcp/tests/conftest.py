@@ -17,6 +17,7 @@ from apps.loans import services as loan_services
 from apps.mcp import protocol, registry, results
 from apps.mcp.registry import ToolSpec
 from apps.mcp.server import McpServer
+from apps.storage import services as storage_services
 
 ENDPOINT = "/api/mcp"
 MODERN = protocol.LATEST_VERSION
@@ -295,5 +296,46 @@ def make_loan(seeded, today, staff):
             loan_services.cancel(loan, user, note="", by_requester=True)
         loan.refresh_from_db()
         return loan
+
+    return _make
+
+
+@pytest.fixture
+def make_entry(seeded, today, staff):
+    """`make_entry(member, "Folding chair", 6, state="completed")` creates a storage entry through
+    the service and takes it as far as `state` (requested, approved, completed, rejected or
+    cancelled). OSC staff decide it. A put-in by default, in Athena, for WIC."""
+
+    def _make(
+        user,
+        name="Folding chair",
+        qty=6,
+        *,
+        committee="WIC",
+        location="Athena",
+        direction="put_in",
+        state="requested",
+        **fields,
+    ):
+        entry = storage_services.create_entry(
+            user=user,
+            committee=Committee.objects.get(name=committee),
+            name=name,
+            location=Location.objects.get(name=location),
+            direction=direction,
+            qty=qty,
+            contact_name=fields.pop("contact_name", "Contact Person"),
+            **fields,
+        )
+        if state in ("approved", "completed"):
+            storage_services.approve(entry, staff)
+        if state == "completed":
+            storage_services.complete(entry, staff)
+        if state == "rejected":
+            storage_services.reject(entry, staff, note="No room")
+        if state == "cancelled":
+            storage_services.cancel(entry, user, by_requester=True)
+        entry.refresh_from_db()
+        return entry
 
     return _make
