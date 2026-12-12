@@ -199,6 +199,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 | `notifications` | email outbox, preferences, transports, the worker and its job registry |
 | `dashboard` | the dashboard summary and the weekly OSC digest |
 | `audit` | `AuditEntry`, `audit.record(...)` and `audit.via(...)` (tags entries made on someone's behalf) |
+| `mcp` | The Model Context Protocol endpoint at `/api/mcp`: JSON-RPC and protocol envelope, tool registry, tools. No models |
 | `core` | `SiteSettings`, base viewsets, exceptions, pagination, `seed_defaults` |
 
 ### Layering
@@ -363,6 +364,49 @@ and is not part of the REST API.
   `AccessToken.__str__` is the name and owner id; nothing logs a token or its hash; there is no
   admin registration for the model. The test that feeds a failing `create_token` through Django's
   error-report filter was checked to fail when the decorator is removed.
+
+### The MCP endpoint (`apps/mcp`)
+
+`POST /api/mcp` lets a person's AI assistant look things up and carry out the loan and storage
+workflow as that person, using a personal access token (previous section). It is plain Django, not
+DRF, and speaks the Model Context Protocol over Streamable HTTP. The spec was read at
+https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; revisions 2025-11-25,
+2025-06-18 and 2025-03-26 are served too).
+
+| File | Role |
+|---|---|
+| `protocol.py` | JSON-RPC 2.0 and the MCP envelope, **no Django imports**: `parse(raw)`, `handle(payload, server, transport, report_error=)` returning a `Reply(status, body)`. It asks a small `Server` interface (identity, instructions, `list_tools`, `call_tool`) for everything application-specific. Unit tested in `tests/test_protocol.py`. |
+
+**What `protocol.py` does (so you do not have to rediscover it).**
+
+- *Two eras, one endpoint, no sessions.* A message whose `params._meta` has
+  `io.modelcontextprotocol/protocolVersion` is **modern** (2026-07-28): no handshake, `_meta` carries
+  the version and `clientCapabilities` (both required, else `-32602` and HTTP 400), the headers
+  `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `Mcp-Name` (plain or `=?base64?...?=`)
+  must repeat the body (else `-32020` `HeaderMismatch`, HTTP 400), results gain `resultType:
+  "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`, and `tools/list` and `server/discover`
+  gain `ttlMs` and `cacheScope` (`tools/list` is `private`, 60 s, because it depends on the key;
+  discover is `public`, 5 minutes). `ping` and `initialize` do not exist there: an unknown method is
+  `-32601` with HTTP **404** (so it cannot be mistaken for a server that is not MCP at all). Any other
+  message is **legacy**: `initialize` is answered with the client's version if it is one of 2025-11-25,
+  2025-06-18, 2025-03-26, else 2025-11-25; `ping` answers `{}`; later requests carry only the
+  `MCP-Protocol-Version` header (2025-03-26 is assumed when it is missing) and get the plain result
+  shapes. Nothing is remembered between requests, so a client that never sent `initialize` is served.
+- `server/discover` may arrive with no `_meta` or headers (it is how a client finds out what we
+  speak); any it does send must agree.
+- An unsupported `MCP-Protocol-Version` header, or `_meta` version, is HTTP 400 and `-32022`
+  `UnsupportedProtocolVersion` with `data.supported` and `data.requested`.
+- Errors: `-32700` parse (400), `-32600` invalid request (400; the id comes back when it was
+  usable, and a null or boolean id is not), `-32601` method not found, `-32602` invalid params,
+  `-32603` internal (500, never any detail: the exception goes to `report_error`, not the client).
+  A message inside a batch always travels in a 200; its error is in the array.
+- Notifications and a client's own responses get `202` and no body. Batches (a JSON array, at most 20
+  messages, none empty) are answered with an array in order; a batch of only notifications is a 202.
+  `Mcp-Method` and `Mcp-Name` are not compared for a batch (one header cannot name two methods); the
+  version header still is. The 2026-07-28 spec says one message per POST, but JSON-RPC allows batches
+  and 2025-03-26 clients may send them, so they stay.
+- JSON is parsed from at most the bytes the view passed in; NaN, Infinity, a byte-order mark,
+  invalid UTF-8 and absurdly deep nesting (`RecursionError`) are all `-32700`.
 
 ## 8. Design system and frontend
 
@@ -867,3 +911,19 @@ Recorded so they can be revisited; none contradict section 2.
 - The security-critical rule "a key works only at the MCP endpoint" is enforced by what the REST API
   *does not* have (no token authentication class) and proven by a walk over every endpoint, rather than
   by a deny-list of header values that a new endpoint could forget.
+- The MCP specification moved on while this was planned: its latest revision (2026-07-28) has **no
+  `initialize` handshake and no `ping`**, carries version and capabilities on every request and has
+  `server/discover`. The brief named 2025-06-18 and 2025-03-26 as the older revisions to support, but
+  most clients in the field still open with `initialize`, so the endpoint is **dual-era**: modern
+  requests are served as the new revision describes, and `initialize` clients as the legacy revisions
+  do, both statelessly (a legacy client's "session" is just the version it puts in a header).
+  2025-11-25 is supported as well as the two named, because it sits between them and is what many
+  current SDKs speak. Nothing in the tools differs between eras.
+- The modern revision's `Mcp-Method` / `Mcp-Name` / `MCP-Protocol-Version` headers are **enforced**
+  (`-32020`), not just accepted, because the spec makes them mandatory so that no intermediary and the
+  server can disagree about what a request is. Legacy requests are not asked for them. Batches are
+  accepted for every version even though the newest revision says one message per POST; it costs
+  nothing and the owner asked for them.
+- An `initialize` that asks for the modern version is answered with the newest *legacy* version
+  rather than an echo: that version has no handshake, so echoing it would promise semantics the client
+  then could not use. The client can disconnect or carry on at the older version.
