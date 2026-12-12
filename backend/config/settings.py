@@ -7,6 +7,7 @@ repository root). Nothing secret has a usable default outside DEBUG.
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -27,6 +28,12 @@ env = environ.Env(
 DEBUG = env("DEBUG")
 
 SECRET_KEY = env("SECRET_KEY", default="insecure-dev-key-change-me" if DEBUG else None)
+# `.env.example` ships the development placeholder; make sure it never reaches a real deployment.
+if not DEBUG and SECRET_KEY.startswith("insecure"):
+    raise ImproperlyConfigured(
+        "SECRET_KEY is still the development placeholder. Set a long random value in .env: "
+        'python -c "import secrets; print(secrets.token_urlsafe(64))"'
+    )
 
 # Loopback is always allowed so the container health check works whatever ALLOWED_HOSTS says.
 ALLOWED_HOSTS = sorted({*env("ALLOWED_HOSTS"), "localhost", "127.0.0.1"})
