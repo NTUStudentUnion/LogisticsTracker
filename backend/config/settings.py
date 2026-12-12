@@ -283,13 +283,31 @@ MAILERS = {
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
+    # Removes an access key that a client put in a URL by mistake from the dev server's request line
+    # (production's request line is set in the Dockerfile, which leaves the query string out).
+    "filters": {"redact_keys": {"()": "apps.accounts.logfilters.RedactAccessKeys"}},
     "formatters": {
         "plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"},
+        # Django's own format for `runserver`'s request lines, restated because naming the logger
+        # below replaces its default handler.
+        "django.server": {
+            "()": "django.utils.log.ServerFormatter",
+            "format": "[{server_time}] {message}",
+            "style": "{",
+        },
     },
-    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "plain"},
+        "django.server": {
+            "class": "logging.StreamHandler",
+            "formatter": "django.server",
+            "filters": ["redact_keys"],
+        },
+    },
     "root": {"handlers": ["console"], "level": "INFO"},
     "loggers": {
         "django.request": {"level": "WARNING"},
+        "django.server": {"handlers": ["django.server"], "level": "INFO", "propagate": False},
         "apps": {"level": "DEBUG" if DEBUG else "INFO"},
     },
 }

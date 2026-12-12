@@ -315,7 +315,7 @@ and is not part of the REST API.
 
 | File | Role |
 |---|---|
-| `tokens.py` | Pure helpers, no database: the format (`TOKEN_PREFIX`), `generate_token`, `hash_token`, `has_token_format`, `display_prefix`, `parse_bearer_header`. |
+| `tokens.py` | Pure helpers, no database: the format (`TOKEN_PREFIX`), `generate_token`, `hash_token`, `has_token_format`, `display_prefix`, `parse_bearer_header`, `redact` (any key in a text becomes `lt_pat_[removed]`). |
 | `models.py` | `AccessToken`, `TokenScope` (`read`, `read_write`), `TokenStatus` (`active`, `expired`, `revoked`). |
 | `services.py` | `create_token(user, name=, scope=, expires_in_days=)` returning `IssuedToken(token, secret)`, `revoke_token(token, actor)`, `authenticate_bearer(raw)` returning `(token, user)` or `None`, `clean_token_name`. |
 
@@ -364,6 +364,15 @@ and is not part of the REST API.
   `AccessToken.__str__` is the name and owner id; nothing logs a token or its hash; there is no
   admin registration for the model. The test that feeds a failing `create_token` through Django's
   error-report filter was checked to fail when the decorator is removed.
+- **A key sent in the URL is not kept in the request log.** The endpoint ignores `?token=...` (a `401`), but a
+  client that does it by mistake has already put the key in the request line, which web servers log. So
+  production's gunicorn access log (`--access-logformat` in `backend/Dockerfile`) records the method, the
+  path and the protocol and **leaves the query string out** (for every request, so search terms are not kept
+  either), Caddy writes no access log, and the dev server's `django.server` logger (named in `LOGGING`, which
+  replaces Django's default handler for it, so its format is restated there) carries
+  `accounts.logfilters.RedactAccessKeys`, which rewrites `lt_pat_...` in a record to `lt_pat_[removed]`.
+  `test_log_redaction.py` covers the filter, the configured handler and the Dockerfile format, and was checked
+  to fail without either. Found when the api log was grepped for `lt_pat_` after the verification run.
 
 ### The MCP endpoint (`apps/mcp`)
 
@@ -405,7 +414,8 @@ is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_n
    is ignored.
 4. **Key.** Only `Authorization: Bearer lt_pat_...` counts (`tokens.parse_bearer_header`, then
    `services.authenticate_bearer`). The session cookie, a `?token=` in the URL and any other scheme are
-   ignored, so a cookie alone is a `401`. Every unusable key (unknown, malformed, revoked, expired, owner
+   ignored, so a cookie alone is a `401` (and a key in the URL is kept out of the request log, see
+   "The secret must not leak"). Every unusable key (unknown, malformed, revoked, expired, owner
    deactivated) gets the **same** `401` body; only "no bearer credential at all" differs, by lacking
    `error="invalid_token"` in `WWW-Authenticate: Bearer realm="logistics-tracker"` (RFC 6750). There is no
    OAuth here: no `resource_metadata`, no discovery documents, no client registration. Clients are

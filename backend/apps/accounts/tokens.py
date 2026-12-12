@@ -21,6 +21,9 @@ DISPLAY_PREFIX_LENGTH = 8
 
 _TOKEN_FORMAT = re.compile(rf"\A{re.escape(TOKEN_PREFIX)}[A-Za-z0-9_-]{{{RANDOM_LENGTH}}}\Z")
 _BEARER = re.compile(r"\ABearer +([^ ]+)\Z", re.IGNORECASE)
+# A token anywhere in a longer text, however much of it there is (a truncated or extended one too).
+_TOKEN_IN_TEXT = re.compile(rf"{re.escape(TOKEN_PREFIX)}[A-Za-z0-9_-]*")
+REDACTED = f"{TOKEN_PREFIX}[removed]"
 
 
 def generate_token() -> str:
@@ -37,6 +40,13 @@ def has_token_format(value: object) -> bool:
     """True for a string shaped like one of our tokens. A cheap check that spares the database a
     lookup for anything that cannot possibly be one."""
     return isinstance(value, str) and _TOKEN_FORMAT.match(value) is not None
+
+
+def redact(text: str) -> str:
+    """`text` with every token (or anything starting like one) replaced by `lt_pat_[removed]`.
+
+    For text that is about to be written somewhere people read, such as a request line in a log."""
+    return _TOKEN_IN_TEXT.sub(REDACTED, text)
 
 
 def display_prefix(raw: str) -> str:
