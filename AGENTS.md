@@ -62,8 +62,8 @@ that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's
   and a hosted connector that only offers "sign in" cannot use it (a stated limit, said plainly in
   the app and in `docs/mcp.md`). Out of scope: editing inventory, the catalogue, users, roles or
   settings; photo upload and image bytes; anything about keys (an assistant can never widen its own
-  access); an OAuth server; sessions and streaming. Everything done through a key is audited as
-  `via` "MCP: <key name> (<key prefix>)". Administrators can switch the endpoint off (`MCP_ENABLED`) and cut a
+  access); an OAuth server; sessions and streaming. Every **change** done through a key is audited as
+  `via` "MCP: <key name> (<key prefix>)"; what a key only reads is not recorded. Administrators can switch the endpoint off (`MCP_ENABLED`) and cut a
   person's keys off by deactivating them. See section 7, "The MCP endpoint".
 - **Language**: British English in UI copy, code comments and docs.
 
@@ -642,6 +642,26 @@ A success has one `content` item (compact JSON text, UTF-8 not escaped) and the 
 There is deliberately **no tool for managing access keys**: keys are made and revoked in the web app by
 a signed-in person (a test checks no tool name mentions them), so an assistant cannot widen its own
 access.
+
+**What a stolen or steered key can do (the worst case; `docs/mcp.md` and `deploy/README.md` say the same to
+users and operators, keep the three in step).** A key is its owner, so the worst a *Read and act* key of
+OSC staff can do is everything staff can: and nothing in the endpoint limits it beyond the owner's role.
+
+- **Email out.** `request_loan` / `request_storage_entry` accept any `contact_email`, and the `note` /
+  `reason` of `approve_*`, `reject_*` and `cancel_*` is put into the email to the people on the record
+  (`loans/emails.py`, `storage/emails.py`: "Note from the Operations Support Committee:", "Reason:",
+  "Note:"), from the union's own sender. A steered assistant can therefore email chosen text, including
+  details it read from other loans, to any address. The REST API has the same property (a person types the
+  address there), so `contact_email` is deliberately **not** limited to known users: that would break loans
+  made for outsiders. The tool descriptions say where the text goes (`EMAILED`), and the person is told to
+  read each change first. A member's key can also send one email to the whole OSC team per request.
+- **Speed.** The only brake is the per-key rate limit, which counts reads and writes alike, per process
+  (about 120 a minute times three workers). A steered staff key can approve, reject or hand over every
+  open record, with their emails, in a minute or two. There is no separate, lower budget for writes (see
+  section 15).
+- **No trace of reads.** Read tools write nothing to the audit log (only the tool name, key id, write
+  flag and error flag reach the process log), and a refused or failed change is rolled back with its
+  audit entry. A clean audit log does not prove a leaked key read nothing, so revoke on suspicion.
 
 **Gotchas (registry and server).**
 
@@ -1258,14 +1278,21 @@ access, from narrow to wide:
    **reversible**: reactivating them revives every key that has not expired or been revoked. An administrator
    cannot revoke another person's key in the app (revoking is the owner's act, see section 7), so for a key
    that has leaked, revoke first: an operator can run `services.revoke_token(token, token.user)` from a
-   shell on the `api` container (the loop is in `deploy/README.md`; the audit entry names the owner as the
-   revoker).
+   shell on the `api` container (`deploy/README.md` has the loop by owner, and a recipe for when only the
+   key string is known: it hashes the key typed at a hidden `getpass` prompt with `tokens.hash_token` and
+   looks the row up by `token_hash`, in an interactive shell so the key is never on a command line; the
+   audit entry names the owner as the revoker).
 3. **Everything:** `MCP_ENABLED=false` (the endpoint answers `404`; keys stay valid and work again when it is
    switched back; the web app is unaffected).
 
 The rate limit is per gunicorn worker, see "What the HTTP view does". Whether a key is valid is stored in the
 database, so restoring a backup restores the keys as they were then: a key revoked after the backup was taken
-works again. `api` logs one INFO line per tool call (tool name, the key's id, write or not, failed or not) and
+works again. An upgrade has a short window in which writes fail: `migrate` runs while the old `api` and
+`worker` are still up, and the `audit_auditentry.via` column is `NOT NULL` with no database default, so the
+old code cannot insert an audit entry until it is replaced (`deploy/README.md` section 5 says to stop
+`api` and `worker` first if that matters, and to roll back by restoring the backup, not by switching the
+image). A new `NOT NULL` column on a table the old code writes to has this cost; give it a `db_default` if a
+future change cannot afford it. `api` logs one INFO line per tool call (tool name, the key's id, write or not, failed or not) and
 never an argument, a result or a key.
 
 ## 14. Gotchas
@@ -1510,7 +1537,13 @@ Recorded so they can be revisited; none contradict section 2.
 - The rate limit is a fixed window in Django's cache rather than a table or a new dependency. It is
   cheap (two cache operations a request) and per process, and says so: the owner asked for a backstop
   against a looping assistant, not a quota. Refused requests still count, and only authenticated ones
-  are charged.
+  are charged. It fails open when the cache is down (a backstop must not be what takes the feature down).
+- **No separate, lower rate limit for write tools** (a review suggested one; not built). The limiter runs in
+  the view before the body is parsed, so it does not yet know whether a call is a write; a second budget
+  would have to be charged in `call_tool`. It would still be per process, so a hijacked key would get
+  about three times it, which is a smaller reduction than it looks. The honest answer is the documented
+  worst case above and the kill switches (revoke, deactivate, `MCP_ENABLED`). Revisit it together with a
+  shared `CACHES` backend, when a write budget would be exact.
 - A request with no `Content-Length` is a `411` rather than read to the end: Django's request object
   would read nothing, and "invalid JSON" would then blame the client for the server's limitation. The
   SDKs and `curl` all send a length for a JSON body.

@@ -234,6 +234,16 @@ photos creates the `media` volume by itself; there is nothing to set up. Take a 
 release notes mention a migration. To roll back, check out the previous version and run the same command; if a
 migration changed the schema, restore the backup taken before the upgrade.
 
+**A short window of failed writes.** The `migrate` step runs while the *old* `api` and `worker`
+containers are still up. The release that added AI assistant access put a column on the audit log (`via`,
+`NOT NULL`, with no default left in the database), so until the old containers are replaced, the old code
+cannot write an audit entry and every request that changes something (nearly all of them) answers `500`.
+It lasts as long as the rebuild and restart takes, usually seconds. To avoid it, stop the app first and
+accept the downtime instead: `docker compose -f compose.prod.yaml stop api worker`, then run the upgrade
+command. The same applies the other way round: starting the old image against the migrated database fails
+the same way, so roll back by restoring the backup (above), not by switching the image alone. With Cloud
+Run, old revisions that are still serving have the same problem until traffic moves.
+
 ## 6. Operations
 
 ```sh
@@ -321,19 +331,61 @@ for token in AccessToken.objects.filter(user__email='person@example.com', revoke
     print('revoked', token.pk, token.name)"
 ```
 
+**A key has leaked and you have only the key** (a secret scanner flagged an `lt_pat_...` string in a
+repository or a chat, say): the key's hash is what is stored, so look it up by hashing what you were
+given. Run this in an interactive shell (no `-T`), so the key can be typed at a hidden prompt and is
+not left on a command line, in an environment variable or in your shell history:
+
+```sh
+docker compose -f compose.prod.yaml exec api python manage.py shell
+```
+
+```python
+from getpass import getpass
+from apps.accounts import services, tokens
+from apps.accounts.models import AccessToken
+
+raw = getpass("Key: ").strip()                      # paste it; nothing is shown
+token = AccessToken.objects.select_related("user").get(token_hash=tokens.hash_token(raw))
+print(token.user.email, token.name, token.status)   # whose it is, and what it was called
+services.revoke_token(token, token.user)
+```
+
+`get` raises `DoesNotExist` if no stored key matches (a mistyped or already deleted key). Then treat the
+owner's account as exposed for the key's lifetime: its changes are in the audit log under the key's name
+and prefix, but what it merely read is not recorded anywhere (see below), so you cannot show that nothing
+was read.
+
 Revoking is permanent and writes a `token.revoked` audit entry; because the service only lets an owner
 revoke, the entry names the key's owner as the person who revoked it. Note in your own records that you did it.
 
 ### Seeing what a key did
 
-Everything an assistant changes is in the **Audit log** (needs `audit.view`), with a "via MCP" marker, the
-key's name and its first eight characters (`MCP: Laptop assistant (AbCd1234)`, the same characters the key
-list on **My profile** shows after `lt_pat_`, so two keys with one name can be told apart); the search box
-matches either. Each person's key list on **My profile** shows when a key was
-last used. The `api` log has one line for every tool call, such as `INFO apps.mcp.server: MCP tool call: tool=whoami
+Every **change** an assistant makes is in the **Audit log** (needs `audit.view`), with a "via MCP" marker,
+the key's name and its first eight characters (`MCP: Laptop assistant (AbCd1234)`, the same characters the
+key list on **My profile** shows after `lt_pat_`, so two keys with one name can be told apart); the search
+box matches either.
+
+**What a key only looked at is not recorded anywhere.** The read tools write nothing to the audit log, the
+`api` log below holds only the tool's name, and a person's key list shows only *when* a key was last used
+(at most once a minute). A refused or failed change is not in the audit log either, because it was rolled
+back. So a clean audit log does not show that a leaked key read nothing: it could have listed every
+loan with its contact names, emails and phone numbers. Revoke a key you doubt, and treat what its owner
+could see as exposed.
+
+The `api` log has one line for every tool call, such as `INFO apps.mcp.server: MCP tool call: tool=whoami
 token=35 write=False error=False` (the number is the key's id), and never an argument, a result or a key.
 Caddy writes no access log, and gunicorn's access log leaves the query string out, so a key put in a URL
 by mistake is not recorded either.
+
+**A key can act as fast as the rate limit allows**, and the limit is the same for reading and for changing
+(120 a minute per key and per worker by default, so around 360 across the three workers; see above). A
+stolen or steered *Read and act* key of a staff member could approve, reject or hand over every open
+request, each with its emails, in a minute or two, and a member's key could send hundreds of loan requests
+(each emails the Operations Support Committee). The note or reason on a decision is emailed to the loan's
+contact word for word, and the contact's address is whatever the request named, so such a key can email
+any text to any address from the union's own sender. Deactivating the person stops it at once; switching
+off the endpoint (`MCP_ENABLED=false`) does too, once `api` has been recreated.
 
 ### After restoring a backup
 

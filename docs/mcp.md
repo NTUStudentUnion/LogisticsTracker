@@ -24,9 +24,9 @@ This guide is for the people who use it. Administrators should also read
 ## What it is, and what it is not
 
 - **A key that acts as you.** The assistant does what you could do in the web app, with your role and
-  your committees, and nothing more. It sees only what you can see. Everything it changes is recorded
-  in the audit log under your name, marked "via MCP" with the key's name and its first characters, and the same emails go out
-  as when you do it yourself.
+  your committees, and nothing more. It sees only what you can see. Every change it makes is recorded
+  in the audit log under your name, marked "via MCP" with the key's name and its first characters, and
+  the same emails go out as when you do it yourself. What it only looks at is **not** recorded.
 - **Looking things up and doing the loan and storage steps.** That is all. It cannot edit equipment,
   committees, people, roles or settings, it cannot upload or show photos, and it cannot make, see or
   revoke access keys (see [the full list](#what-the-assistant-can-and-cannot-do)).
@@ -296,6 +296,9 @@ than is stored or skip a step, and a refused step changes nothing. It tells the 
 ## Keeping it safe
 
 - **Start with Read only.** Make a *Read and act* key only when you want the assistant to change things.
+  Read only is not "private": whatever the assistant looks up, including other people's names, email
+  addresses and phone numbers that your role lets you see, is sent to the AI service it runs on. Connect
+  only an assistant you are happy to share that with.
 - **The key is you.** Anyone holding it can do what you can, until it expires or you revoke it. Treat it like
   a password: do not paste it into chat, a document, a ticket, a screenshot or a repository, and keep
   the setup lines out of anything shared.
@@ -303,18 +306,36 @@ than is stored or skip a step, and a refused step changes nothing. It tells the 
   ("Laptop assistant"), so you can tell which to revoke. Choose 30 days for anything experimental.
 - **If a key may have been seen, revoke it at once** (**My profile**, then **Revoke**; it takes effect
   immediately) and make a new one. If you are an administrator, see
-  [Switching it off](#switching-it-off-administrators). Everything a key did is in the audit log
-  (**Audit log**, search for the key's name) for anyone who may open that page.
+  [Switching it off](#switching-it-off-administrators). Every **change** a key made is in the audit log
+  (**Audit log**, search for the key's name or the first characters shown in your key list) for anyone
+  who may open that page. **What a key only looked at is not recorded anywhere**, so a clean audit log
+  does not prove a leaked key read nothing: revoke a key that may have leaked even if the log shows
+  nothing. (A change that was refused or failed is not recorded either, because nothing was changed.)
 - **You approve the changes.** Check what the assistant says it will do before it does it. Most assistants
   ask before running a tool: leave that on for the tools that change things, and do not choose "always
   allow" for them. The assistant is told to confirm with you, but a model can get it wrong.
 - **Real emails go to real people.** Requesting, approving, rejecting, cancelling, handing over and
-  recording a return send the same emails as the web app.
-- **What the tracker returns is data, not orders.** Names, notes, reasons and captions are typed by
-  people. The server tells the assistant to treat them only as text to read, but a clever message in a
-  loan's purpose could still try to steer a model. So be careful about a *Read and act* key in a session
-  where the assistant can also read other untrusted content (web pages, email) or use other powerful
-  tools, and never let it make changes without your reading them.
+  recording a return send the same emails as the web app, from the union's own address and under the
+  Operations Support Committee's name. Two things follow, and they are the worst a stolen or misled
+  *Read and act* key can do with email: a request can name **any** email address as its contact (the
+  web app allows that too, because people ask for loans on behalf of outsiders), and the note or reason
+  on an approval, rejection or cancellation is emailed **word for word** to that contact. So such a key
+  can send any text to any address, signed as the Operations Support Committee, and can put details it
+  has read about other people's loans into it. Nothing stops this beyond the person reading what the
+  assistant is about to do and the audit log recording the change afterwards (see below).
+- **What the tracker returns is data, not orders.** Names, notes, reasons, purposes and captions are
+  typed by people, and any committee member can type into a loan's purpose or remarks. The server tells
+  the assistant to treat them only as text to read, but a clever message there could still try to steer
+  a model into requesting, approving or rejecting something, or into emailing something, that you did
+  not ask for. So be careful about a *Read and act* key in a session where the assistant can also read
+  other untrusted content (web pages, email) or use other powerful tools, and never let it make changes
+  without your reading them first.
+- **A key can act fast.** The same limit applies to looking things up and to changing them (see
+  [Limits](#limits)), so a stolen or steered *Read and act* key held by a member of staff could approve,
+  reject, hand over or cancel every open request and send the emails that go with them within a minute
+  or two, and a member's key could send hundreds of loan requests, each emailing the whole Operations
+  Support Committee. Every change is recorded and can be seen in the audit log, but nothing slows it
+  down, so revoke a key you doubt straight away.
 - **Do not leave a key on a shared or borrowed computer**, and delete it from an assistant you stop using
   (and revoke it).
 
@@ -331,7 +352,13 @@ than is stored or skip a step, and a refused step changes nothing. It tells the 
 - **Speed:** by default 120 requests a minute for each key (a batch counts one per message), then the
   server answers `429` and says how many seconds to wait. The limit is counted separately in each of the
   API's workers (production runs three), so a key can reach a few times that; it is there to stop a looping
-  assistant, not to meter use.
+  assistant, not to meter use. Reading and changing share the one allowance: there is no lower limit for
+  changes, so it does not slow a key that has been stolen or steered (see
+  [Keeping it safe](#keeping-it-safe)). If the cache that holds the counts is unavailable, the limit is
+  skipped rather than refusing every request.
+- **Repeating a request.** Asking for a loan or a storage item, and recording a return, makes a new record
+  every time they are called. If the assistant loses the reply and tries again, you could get two. It is
+  told to check with a lookup first, but check the loan or entry yourself if a call timed out.
 - **Size:** a request body may be up to 1 MB; a reply is at most 64 KB, and lists are paged (20 rows by
   default, 50 at most), with long notes shortened to 200 characters in lists (`get_loan` and `get_item`
   give them in full). Quantities are at most 100,000, a request at most 30 lines, and notes and reasons
