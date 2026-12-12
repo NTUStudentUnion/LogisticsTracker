@@ -350,7 +350,8 @@ and is not part of the REST API.
   `DELETE` to revoke, for any signed-in person's *own* keys (other people's are a `404`). It names
   `SessionAuthentication401` as its only authentication class, so a key can never mint, list or
   revoke keys. The create response is the only place the key appears and is sent `Cache-Control:
-  no-store`. See section 10 for the shapes.
+  no-store`. See section 10 for the shapes. The web app's screen for it (the *AI assistant access* card
+  on the Profile page) is described in section 8.
 - **Keys are useless on the REST API, and a test enforces it.** `test_token_api.py` walks every DRF
   endpoint under `/api/v1/` and `/api/auth/` (`EndpointEnumerator`, so a new route is covered without
   anyone remembering) and requires each to answer a request carrying an administrator's key exactly as
@@ -755,11 +756,11 @@ it checks what ships. Status tones are also held apart from one another by a col
 |---|---|
 | `api/` | `schema.d.ts` (generated), `client.ts` (typed fetch with CSRF + 401 handling), `hooks.ts`, `types.ts` |
 | `auth/` | `AuthContext` (current user, `can()`, `canAny()`, sign-out) |
-| `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `ItemThumb.tsx` (an item's cover photo as a fixed-size square), `Logo.tsx` (the right lockup for the surface and theme) |
+| `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `ItemThumb.tsx` (an item's cover photo as a fixed-size square), `Logo.tsx` (the right lockup for the surface and theme), `CopyButton.tsx` (copy to the clipboard, with the result announced politely) |
 | `layout/` | `AppShell` (sidebar, mobile drawer, user menu) |
 | `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
-| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers) |
-| `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/`, `settings/` |
+| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets) |
+| `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/`, `settings/` (the profile page, with the appearance and AI assistant access cards, and the email preferences) |
 | `router.tsx` | routes, `RequireAuth`, `RequirePermission`, lazy pages, error screen |
 
 ### Frontend conventions
@@ -781,7 +782,9 @@ it checks what ships. Status tones are also held apart from one another by a col
   that opened it when it closes. The mobile navigation drawer in
   `AppShell` is a Radix `Dialog` too (focus lands on its close button, Tab stays inside, Escape or a tap on
   the backdrop closes it, focus returns to the menu button, and there is no focusable backdrop button); it
-  closes itself if the window widens past `lg`, so a hidden drawer can never leave the page modal.
+  closes itself if the window widens past `lg`, so a hidden drawer can never leave the page modal. A
+  dialog that shows something which cannot be shown again passes `closeOnOutsideClick={false}` to `Modal`
+  (Escape and the Close button still work); only the one-time access key uses it so far.
 - **Accessibility.** Label every field, keep focus management to Radix, respect reduced motion. Keep
   the keyboard focus ring: `index.css` draws a 2px `focus` ring on every `:focus-visible` element
   (checked at 3:1 on every surface), and a hover tint is not a replacement (`surface-hover` on
@@ -841,6 +844,52 @@ it checks what ships. Status tones are also held apart from one another by a col
   `uploadingAnnouncement`, `uploadedAnnouncement`, `uploadFailedAnnouncement`, `moveAnnouncement`) with
   `createAnnouncer`, which joins the messages of one run. The server remains the authority.
 
+### AI assistant access keys in the UI (`pages/settings/`)
+
+The *AI assistant access* card sits at the bottom of the Profile page (`/settings/profile`). It needs no
+permission: any signed-in person manages their own keys, through the session-only API in section 10. It
+is on the Profile page, not a page of its own, because a key is part of *you* (it acts as you).
+
+| File | Role |
+|---|---|
+| `AccessKeysCard.tsx` | The card: a plain-words explanation, the list of keys (`useAccessKeys`, query key `ACCESS_KEYS_KEY` = `["access-keys"]`), the empty state, *Create key* and *Revoke* (`ConfirmDialog`). |
+| `CreateKeyDialog.tsx` | One `Modal` with two stages: the form (name, access, lifetime), then the one-time reveal (the key, the address, the three setup snippets). |
+| `components/CopyButton.tsx` | `CopyButton` and `copyToClipboard`: the button, and a polite live region beside it that says "Key copied." |
+| `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `displayPrefix`, `keyNameProblem`, and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`). |
+
+- **The key never enters the React Query cache.** `create` is a `useApiMutation` whose function splits
+  `{ token, ...key }` off the response, hands the `token` to the dialog's own `useState`, and returns only
+  `key`, so the mutation cache (which keeps a mutation's result for minutes after it finishes) never holds
+  the secret. The dialog is mounted only while it is open, so closing it unmounts the component and the
+  key is gone from the page. It is never put in a URL, `localStorage`, `sessionStorage` or a log, and no
+  announcement or toast contains it (`CopyButton` says "Key copied.", never the text). Checked in a real
+  browser by walking the client's query and mutation caches, storage, the URL and the DOM after closing.
+  **Keep it that way:** returning the whole response from the mutation function would put the key in the
+  cache.
+- **The reveal.** Focus moves to the warning ("Copy this key now"), not to the key, so a screen reader
+  says the key will not be shown again before anyone hears it. The key is in a read-only `Input`
+  (selectable; it selects itself on focus, so Ctrl+C works), with *Copy key* beside it. If the browser
+  refuses to copy (not a secure page, or no permission), `CopyButton` says so and the key field is
+  selected for a manual copy. Clicking outside the dialog does not close it at this stage
+  (`Modal closeOnOutsideClick={false}`, so a stray click cannot lose the only copy of the key); Escape,
+  the Close button and *Done* still do. The dialog also refuses to close while the create request is in
+  flight, so a key that exists is never left unseen. The three snippets are Claude Code (`claude mcp add
+  --transport http`), a JSON file for editors that take a url and headers (`mcpServers`; VS Code's
+  `mcp.json` uses `servers`) and a `curl` call to `whoami`. Each has its own copy button, and the key is
+  in the `Authorization` header and nowhere else (a key in a URL would end up in logs).
+- **The list.** One row per key (not a table: a table does not fit the 3xl-wide page or a phone): name,
+  access and status as badges, `lt_pat_` plus the first characters, created, last used (or "Never") and
+  expires (or revoked on). *Revoke* is offered for active keys only. The status is worked out by
+  `keyStatus` from `expires_at` and `revoked_at`, refreshed every minute, not read from `status`, so a key
+  that runs out while the page is open shows as *Expired* and stops counting towards the limit.
+- **The limit.** *Create key* is disabled at ten active keys, with the reason beside it. A refused create
+  (a `409` `token_limit` from another tab, say) shows the server's message in the dialog and refetches the
+  list, so the page behind it catches up.
+- **Defaults and wording.** *Read only* and 90 days are preselected; *Read and act* shows a warning that
+  the changes are real and people are emailed, and, for a role that holds none of `loans.request`,
+  `loans.manage`, `storage.request`, `storage.manage`, says the key could not change anything either. The
+  page says plainly that assistants connect with the key and cannot use a connector that only offers
+  "sign in" (OAuth); **do not write help text that says otherwise** (see section 7, "The MCP endpoint").
 ## 9. Data model
 
 | Model | Key fields and rules |
@@ -1019,7 +1068,11 @@ are keyed by string) and this table.
   removing `@csrf_exempt`, the `Origin` check, the size bound, the scope check or the savepoint, each
   of which fails the suite). **No test runs a real MCP client**; see "Trying it by hand".
 - Frontend: Vitest for pure logic (`src/**/*.test.ts`; the environment is Node, so no DOM). Verify
-  pages in a browser against the dev stack (`docker compose up`). `src/theme/` tests also read
+  pages in a browser against the dev stack (`docker compose up`). The access key helpers
+  (`lib/accessKeys.test.ts`) are pure, so they are
+  tested; the card and the dialog were checked by hand in a browser (light, dark, phone width, the empty
+  state, the limit of ten, the one-time reveal, copy and revoke) and the setup `curl` line was run against
+  the endpoint with a real key. `src/theme/` tests also read
   `index.css`, `index.html` and `deploy/Caddyfile` from disk (the Caddyfile check is skipped where
   `deploy/` is not mounted, as in the frontend container).
 - CI (`.github/workflows/ci.yml`): backend lint, format, migrations, schema, tests (on PostgreSQL);
@@ -1395,3 +1448,39 @@ Recorded so they can be revisited; none contradict section 2.
   `approve_storage_entry` is the one step besides the requests that is **not** `destructive`: it only agrees to
   the entry, and nothing counts towards what is stored until it is completed. `complete_storage_entry` is
   marked, because it is the step that changes the stock.
+
+### The access key screen (the Profile page)
+
+- **The keys live on the Profile page, in a card of their own, not on a page of their own.** A key is part of
+  *you* (it acts as you, with your role and committees), anyone signed in may have one and there is no
+  permission to hold, so it belongs with the rest of a person's own settings, and needs no new route, nav
+  item or `RequirePermission`.
+- **The secret is kept out of React Query by what the mutation returns, not by clearing the cache
+  afterwards.** `useMutation` keeps its result for several minutes after it settles, and a `reset()` on close
+  would leave a window (and depend on every future edit remembering it). Returning everything except the
+  `token` means there is nothing to clear; the dialog's own state holds the key and dies with the dialog.
+  This was checked in a browser against the live query and mutation caches.
+- **The reveal is a second stage of the same `Modal`, not a second dialog.** One dialog keeps one "who opened
+  me" for `useRestoreFocus`, so closing it returns focus to *Create key* with no race between a closing
+  dialog and an opening one.
+- **Outside clicks are ignored while the key is shown** (`Modal closeOnOutsideClick`, default true), and the
+  dialog refuses to close while the create request is in flight. Both exist because the key cannot be shown
+  again: the cost of a stray click is a revoked key and a new one, which is small, but it is a cost the
+  design can simply not charge. Escape and the Close button still close it, so a keyboard user is never
+  trapped.
+- **Focus goes to the warning, not the key.** A screen reader should hear that the key is shown once before
+  it reads out fifty characters of secret.
+- **Status is derived in the browser** (`keyStatus`) from `expires_at` and `revoked_at`, with the same
+  precedence as the server, and refreshed each minute, so the list and the limit stay right on a page left
+  open. The server's `status` is not shown directly.
+- **The limit is enforced twice.** The button is disabled at ten active keys so nobody types a name and
+  meets a refusal; the server still answers `409` `token_limit` (two tabs), which the dialog shows and
+  which refreshes the list.
+- **The setup snippets use the site's own origin** (`window.location.origin` plus `/api/mcp`), so they are
+  right on a laptop, a staging site and production alike, and carry the key only in an `Authorization`
+  header (never in a URL, which would end up in access logs). The shell snippets are POSIX (single quotes);
+  on Windows `cmd.exe` they need adjusting, which the page does not try to cover.
+- **Keys are rows, not a table.** The profile column is 3xl wide, and seven columns would either overflow it
+  or squash the dates; rows of name, badges and a small date grid read the same at every width.
+- **The page says an OAuth-only connector cannot use the keys**, because it is true (section 7) and the
+  first thing someone with a hosted connector UI would try. It does not link to a guide.

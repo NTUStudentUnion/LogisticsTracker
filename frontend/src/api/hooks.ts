@@ -89,6 +89,16 @@ export function useConditions() {
   });
 }
 
+/** The signed-in person's AI assistant access keys. Never carries a key itself, only its first characters. */
+export const ACCESS_KEYS_KEY = ["access-keys"] as const;
+
+export function useAccessKeys() {
+  return useQuery({
+    queryKey: ACCESS_KEYS_KEY,
+    queryFn: () => call(api.GET("/api/v1/me/tokens/")),
+  });
+}
+
 /** One item with its photos in order. `enabled` is false for an id that is not a number. */
 export function useItem(id: number) {
   return useQuery({

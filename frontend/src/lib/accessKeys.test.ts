@@ -1,0 +1,239 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEFAULT_EXPIRY_DAYS,
+  DEFAULT_SCOPE,
+  EXPIRY_CHOICES,
+  KEY_NAME_MAX_LENGTH,
+  KEY_PREFIX,
+  MAX_ACTIVE_KEYS,
+  SCOPE_CHOICES,
+  activeKeyCount,
+  atKeyLimit,
+  claudeCodeCommand,
+  curlCommand,
+  displayPrefix,
+  expiryDate,
+  jsonConfig,
+  keyNameProblem,
+  keyStatus,
+  lastUsedLabel,
+  mcpUrl,
+  scopeLabel,
+  shellQuote,
+  statusLabel,
+} from "./accessKeys";
+import { formatDateTime } from "./format";
+
+const URL = "https://tracker.example.org/api/mcp";
+// A made-up key of the real shape: lt_pat_ and 43 URL-safe characters.
+const KEY = `${KEY_PREFIX}${"AbCdEfGh".repeat(5)}XyZ`;
+
+describe("the choices", () => {
+  it("offers 30, 90 and 365 days, with 90 as the default", () => {
+    expect(EXPIRY_CHOICES.map((choice) => choice.days)).toEqual([30, 90, 365]);
+    expect(DEFAULT_EXPIRY_DAYS).toBe(90);
+    expect(EXPIRY_CHOICES.map((choice) => choice.days)).toContain(DEFAULT_EXPIRY_DAYS);
+  });
+
+  it("starts on read only, the safer choice", () => {
+    expect(DEFAULT_SCOPE).toBe("read");
+    expect(SCOPE_CHOICES.map((choice) => choice.value)).toEqual(["read", "read_write"]);
+  });
+
+  it("names the two kinds of access in words", () => {
+    expect(scopeLabel("read")).toBe("Read only");
+    expect(scopeLabel("read_write")).toBe("Read and act");
+  });
+
+  it("works out the day a new key stops working, in whole calendar days", () => {
+    const now = new Date(2026, 11, 12, 15, 30); // 12 Dec 2026, 03:30pm
+    expect(expiryDate(30, now)).toEqual(new Date(2027, 0, 11, 15, 30));
+    expect(expiryDate(90, now)).toEqual(new Date(2027, 2, 12, 15, 30));
+    expect(expiryDate(365, now)).toEqual(new Date(2027, 11, 12, 15, 30));
+  });
+
+  it("does not move the date it was given", () => {
+    const now = new Date(2026, 11, 12);
+    expiryDate(30, now);
+    expect(now).toEqual(new Date(2026, 11, 12));
+  });
+});
+
+describe("keyStatus", () => {
+  const now = new Date("2026-12-12T12:00:00Z");
+  const live = "2027-01-01T00:00:00Z";
+  const past = "2026-12-01T00:00:00Z";
+
+  it("is active before the expiry and while nothing has revoked it", () => {
+    expect(keyStatus({ expires_at: live, revoked_at: null }, now)).toBe("active");
+  });
+
+  it("is expired at and after the expiry moment", () => {
+    expect(keyStatus({ expires_at: past, revoked_at: null }, now)).toBe("expired");
+    expect(keyStatus({ expires_at: "2026-12-12T12:00:00Z", revoked_at: null }, now)).toBe("expired");
+  });
+
+  it("is revoked once revoked, whether or not it has also expired", () => {
+    expect(keyStatus({ expires_at: live, revoked_at: "2026-12-10T00:00:00Z" }, now)).toBe("revoked");
+    expect(keyStatus({ expires_at: past, revoked_at: "2026-12-02T00:00:00Z" }, now)).toBe("revoked");
+  });
+
+  it("has a plain word for each status", () => {
+    expect(statusLabel("active")).toBe("Active");
+    expect(statusLabel("expired")).toBe("Expired");
+    expect(statusLabel("revoked")).toBe("Revoked");
+  });
+});
+
+describe("the limit on keys", () => {
+  const now = new Date("2026-12-12T12:00:00Z");
+  const active = { expires_at: "2027-01-01T00:00:00Z", revoked_at: null };
+  const expired = { expires_at: "2026-11-01T00:00:00Z", revoked_at: null };
+  const revoked = { expires_at: "2027-01-01T00:00:00Z", revoked_at: "2026-12-01T00:00:00Z" };
+
+  it("counts only the keys that still work", () => {
+    expect(activeKeyCount([active, expired, revoked, active], now)).toBe(2);
+    expect(activeKeyCount([], now)).toBe(0);
+  });
+
+  it("is reached at ten active keys, not before", () => {
+    expect(MAX_ACTIVE_KEYS).toBe(10);
+    const nine = Array.from({ length: 9 }, () => active);
+    expect(atKeyLimit(nine, now)).toBe(false);
+    expect(atKeyLimit([...nine, active], now)).toBe(true);
+  });
+
+  it("is not reached by old keys, however many there are", () => {
+    const many = [
+      ...Array.from({ length: 9 }, () => active),
+      ...Array.from({ length: 5 }, () => expired),
+      revoked,
+    ];
+    expect(atKeyLimit(many, now)).toBe(false);
+  });
+
+  it("lets a key that has just expired free a place", () => {
+    const keys = Array.from({ length: 10 }, () => ({ expires_at: "2026-12-12T13:00:00Z", revoked_at: null }));
+    expect(atKeyLimit(keys, new Date("2026-12-12T12:59:59Z"))).toBe(true);
+    expect(atKeyLimit(keys, new Date("2026-12-12T13:00:01Z"))).toBe(false);
+  });
+});
+
+describe("how a key is shown", () => {
+  it("says Never for a key nothing has used", () => {
+    expect(lastUsedLabel(null)).toBe("Never");
+    expect(lastUsedLabel(undefined)).toBe("Never");
+  });
+
+  it("gives the date and time of the last use in the house style", () => {
+    const used = new Date(2026, 10, 3, 8, 30).toISOString();
+    expect(lastUsedLabel(used)).toBe(formatDateTime(used));
+    expect(lastUsedLabel(used)).toBe("3 Nov 2026, 08:30am");
+  });
+
+  it("shows the non-secret start of the key", () => {
+    expect(displayPrefix("AbCd1234")).toBe("lt_pat_AbCd1234…");
+  });
+});
+
+describe("keyNameProblem", () => {
+  it("accepts an ordinary name", () => {
+    expect(keyNameProblem("Laptop assistant")).toBeNull();
+    expect(keyNameProblem("  Laptop assistant  ")).toBeNull();
+    expect(keyNameProblem("a")).toBeNull();
+  });
+
+  it("asks for a name", () => {
+    expect(keyNameProblem("")).toMatch(/name/);
+    expect(keyNameProblem("   ")).toMatch(/name/);
+  });
+
+  it("allows 60 characters and refuses 61", () => {
+    expect(keyNameProblem("x".repeat(KEY_NAME_MAX_LENGTH))).toBeNull();
+    expect(keyNameProblem("x".repeat(KEY_NAME_MAX_LENGTH + 1))).toMatch(/60 characters/);
+  });
+
+  it("refuses a pasted key, so the secret never lands in a list or the audit log", () => {
+    expect(keyNameProblem(KEY)).toMatch(/looks like the key itself/);
+    expect(keyNameProblem(`my ${KEY_PREFIX}`)).toMatch(/looks like the key itself/);
+  });
+});
+
+describe("mcpUrl", () => {
+  it("is the site's origin plus /api/mcp", () => {
+    expect(mcpUrl("https://tracker.example.org")).toBe(URL);
+    expect(mcpUrl("http://localhost:5173")).toBe("http://localhost:5173/api/mcp");
+  });
+
+  it("does not double a trailing slash", () => {
+    expect(mcpUrl("https://tracker.example.org/")).toBe(URL);
+  });
+});
+
+describe("shellQuote", () => {
+  it("leaves a plain word alone and quotes anything with a space or a symbol", () => {
+    expect(shellQuote("https://tracker.example.org:8443/api/mcp")).toBe(
+      "https://tracker.example.org:8443/api/mcp",
+    );
+    expect(shellQuote("Authorization: Bearer x")).toBe("'Authorization: Bearer x'");
+    expect(shellQuote("a&b")).toBe("'a&b'");
+    expect(shellQuote("$HOME")).toBe("'$HOME'");
+  });
+
+  it("closes and reopens the quotes around a single quote", () => {
+    expect(shellQuote("it's")).toBe(`'it'\\''s'`);
+  });
+});
+
+describe("the Claude Code command", () => {
+  it("adds the server over HTTP with the key in a header", () => {
+    expect(claudeCodeCommand(URL, KEY)).toBe(
+      `claude mcp add --transport http logistics-tracker ${URL} --header 'Authorization: Bearer ${KEY}'`,
+    );
+  });
+
+  it("keeps the key out of the address", () => {
+    expect(claudeCodeCommand(URL, KEY).split(" ")).not.toContain(`${URL}?token=${KEY}`);
+    expect(claudeCodeCommand(URL, KEY)).not.toContain("?");
+  });
+});
+
+describe("the JSON configuration", () => {
+  it("is valid JSON with the url and the header", () => {
+    const config = JSON.parse(jsonConfig(URL, KEY));
+    expect(config).toEqual({
+      mcpServers: {
+        "logistics-tracker": { type: "http", url: URL, headers: { Authorization: `Bearer ${KEY}` } },
+      },
+    });
+  });
+
+  it("is indented for reading", () => {
+    expect(jsonConfig(URL, KEY)).toContain('\n  "mcpServers": {\n    "logistics-tracker": {');
+  });
+});
+
+describe("the curl command", () => {
+  const command = curlCommand(URL, KEY);
+
+  it("posts to the endpoint with the key as a bearer header and a JSON body", () => {
+    expect(command.startsWith(`curl -s ${URL} `)).toBe(true);
+    expect(command).toContain(`-H 'Authorization: Bearer ${KEY}'`);
+    expect(command).toContain("-H 'Content-Type: application/json'");
+    expect(command).toContain("-d '");
+  });
+
+  it("sends a body that is one JSON-RPC call to whoami", () => {
+    const body = /-d '(.*)'$/.exec(command)?.[1] ?? "";
+    expect(JSON.parse(body)).toEqual({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "whoami", arguments: {} },
+    });
+  });
+
+  it("puts the key nowhere but the header", () => {
+    expect(command.split(KEY)).toHaveLength(2);
+  });
+});

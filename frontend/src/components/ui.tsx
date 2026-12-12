@@ -506,6 +506,7 @@ export function Modal({
   children,
   footer,
   wide,
+  closeOnOutsideClick = true,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -514,6 +515,8 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** False for a dialog showing something that cannot be shown again: a stray click outside must not lose it. Escape and the Close button still close it. */
+  closeOnOutsideClick?: boolean;
 }) {
   const restoreFocus = useRestoreFocus();
   return (
@@ -522,6 +525,7 @@ export function Modal({
         <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
         <Dialog.Content
           {...restoreFocus}
+          onInteractOutside={closeOnOutsideClick ? undefined : (event) => event.preventDefault()}
           className={cn(
             "fixed top-1/2 left-1/2 z-50 max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto",
             "rounded-card border border-line bg-surface-raised p-6 text-ink shadow-xl",

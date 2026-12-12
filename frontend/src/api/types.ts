@@ -28,6 +28,13 @@ export type EmailMessage = S["EmailMessage"];
 export type SiteSettings = S["SiteSettings"];
 export type Preference = S["Preference"];
 export type Dashboard = S["Dashboard"];
+/** A personal access token is called an "access key" in the UI. */
+export type AccessKey = S["AccessToken"];
+export type AccessKeyCreated = S["AccessTokenCreated"];
+export type AccessKeyCreate = S["AccessTokenCreateRequest"];
+export type AccessKeyScope = S["TokenScopeEnum"];
+export type AccessKeyStatus = S["TokenStatusEnum"];
+export type KeyExpiryDays = S["ExpiresInDaysEnum"];
 
 export interface Page<T> {
   count: number;
