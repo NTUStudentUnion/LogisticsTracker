@@ -976,7 +976,12 @@ are keyed by string) and this table.
   helpers they share are in `tests/helpers.py`: `Untouched()` is a snapshot of loans, lines, returns, storage
   entries, items, emails and audit entries (not the key's own `token.*` entries) to assert that a refused step
   changed nothing, `mail()` / `audited()` read what a step queued and audited, and `effects(act)` reports both
-  so one step done through REST and through the tool can be compared. `call` and `call_refused` take the tool's
+  so one step done through REST and through the tool can be compared. `test_workflow.py` is the end-to-end
+  test over the real endpoint (HTTP, bearer keys, JSON-RPC): a member's assistant requests a loan, staff's
+  assistant approves, hands over and records a partial and a final (damaged) return, then it checks the stock,
+  the emails queued, the `via` on every audit entry and in the audit API, and that a read-only key and a role
+  without `loans.manage` are refused; a second test runs the steps on the older protocol revision and a third
+  takes a storage request from request to take-out. `call` and `call_refused` take the tool's
   name positionally only, because `request_storage_entry` has an argument called `name`. The write tools were
   checked with a mutation pass (eighteen deliberate breaks such as dropping the own-committee rule or the
   scope of a lookup, always cancelling as the requester, using another user as the actor, ignoring a date,
