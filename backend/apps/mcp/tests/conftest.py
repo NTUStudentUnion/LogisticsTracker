@@ -235,7 +235,7 @@ def call():
     """`call(server, "get_item", id=3)` runs a tool and returns what it handed back, having checked
     that it succeeded, that its text is its structure, and that it stays within the size bound."""
 
-    def _call(server, name, **arguments):
+    def _call(server, name, /, **arguments):
         outcome = server.call_tool(name, arguments)
         assert outcome["isError"] is False, outcome["content"][0]["text"]
         text = outcome["content"][0]["text"]
@@ -251,7 +251,7 @@ def call_refused():
     """`call_refused(server, "get_item", id=3)` runs a tool that must come back as a failure
     result, and returns its `{code, detail}`."""
 
-    def _refused(server, name, **arguments):
+    def _refused(server, name, /, **arguments):
         outcome = server.call_tool(name, arguments)
         assert outcome["isError"] is True, outcome
         assert outcome["content"][0]["text"] == outcome["structuredContent"]["error"]["detail"]

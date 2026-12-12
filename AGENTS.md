@@ -385,7 +385,7 @@ https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; r
 | `schemas.py` | Checks tool arguments against the tool's `inputSchema` with `jsonschema` (Draft 2020-12) and words the problems briefly. |
 | `results.py` | `ok(data)` and `fail(message, code)` result shapes, the 64 KB result bound, and `paginate(...)` with `paging_properties()` for list tools. |
 | `actor.py` | `KeyActor(token)`: the key's owner as far as the key lets them act (the owner's committees, the key's permissions). It is what a tool hands to the REST helpers that decide what to show (`scope_to_committees`, the serializers' `actions` flags, `dashboard_data`). `ToolContext.actor` makes one. |
-| `tools/` | One module per area, each registering tools with `@tool(...)`. `McpConfig.ready` imports the package, so adding a module there is all the wiring a tool needs. `identity.py` has `whoami`; `inventory.py`, `loans.py`, `storage.py`, `dashboard.py` and `catalog.py` are listed under "The tools" below; `support.py` is what the tools share (borrowing the REST API's filters, search and serializers; trimming; finding a record by id or reference; and, for the steps that change things, reading and bounding their arguments and the own-committee rule). `loans.py` also holds the loan steps (request, cancel, approve, reject, hand over, record returns). |
+| `tools/` | One module per area, each registering tools with `@tool(...)`. `McpConfig.ready` imports the package, so adding a module there is all the wiring a tool needs. `identity.py` has `whoami`; `inventory.py`, `loans.py`, `storage.py`, `dashboard.py` and `catalog.py` are listed under "The tools" below; `support.py` is what the tools share (borrowing the REST API's filters, search and serializers; trimming; finding a record by id or reference; and, for the steps that change things, reading and bounding their arguments and the own-committee rule). `loans.py` and `storage.py` also hold the steps that change things (loans: request, cancel, approve, reject, hand over, record returns; storage: request, cancel, approve, reject, complete). |
 
 **What the HTTP view does (`views.py`).** Checks run cheapest and least informative first. Every refusal
 is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_not_allowed`) with
@@ -628,8 +628,19 @@ line, condition) with a message that says where to find them, trim the text as D
 service. Nothing about stock, status, dates, emails or audit is repeated. `tests/test_tools_loan_writes.py`
 proves it: it does each step to one loan through REST and to an identical loan through the tool and compares
 the emails queued (event, recipient, category) and the audit actions, and every refusal is checked with
-`Untouched()`, a snapshot of loans, lines, items, returns, emails and audit entries that must be equal
-before and after.
+`Untouched()` (`tests/helpers.py`), a snapshot of loans, lines, returns, storage entries, items, emails and audit
+entries that must be equal before and after. `tests/test_tools_storage_writes.py` does the same for the storage steps.
+
+**The storage steps (write tools)** work the same way over `apps.storage.services` and hand back the entry as
+`get_storage_entry` shows it.
+
+| Tool | Needs | What it does |
+|---|---|---|
+| `request_storage_entry` | `storage.request` or `storage.manage` | Asks to put items in (`put_in`) or take them out (`took_out`): `committee_id`, `direction`, `name`, `qty`, `location_id`, `contact_name`, and optional email, `remove_by` (put-ins only, not in the past) and remarks. A take-out may not exceed what the committee has stored under that name and location (names match ignoring capitals). Nothing stored changes until it is completed. Emails OSC and the requester and contact. |
+| `cancel_storage_entry` | `storage.request` or `storage.manage` | Cancels a requested or approved entry (`id` or `reference`, optional `reason`). Own committees only unless the person holds `storage.manage`; outside their scope it is "not found". `destructive`. |
+| `approve_storage_entry` | `storage.manage` | Approves a requested entry (optional `note`). Does not change what is stored, so it is **not** `destructive`; a take-out that can no longer be served fails with `insufficient_stored`. |
+| `reject_storage_entry` | `storage.manage` | Rejects a requested entry; `reason` is required. `destructive`. |
+| `complete_storage_entry` | `storage.manage` | Records that the items really went in or out (optional `date`, not in the future), from `requested` or `approved`. The step that changes what is stored. `destructive`. |
 
 ## 8. Design system and frontend
 
@@ -961,9 +972,17 @@ are keyed by string) and this table.
   action it mirrors (a new write tool fails `test_the_write_tools_are_exactly_the_catalogue` until it is
   listed, and its permissions must equal the viewset's `permission_map` entry), checks the matrix for five roles
   and both scopes, that a refused call writes nothing, and that every string, number and array in a write
-  tool's schema is bounded. `test_tools_loan_writes.py` covers the loan steps; `Untouched()` there is a
-  snapshot of loans, lines, items, returns, emails and audit entries (not the key's own `token.*` entries) to
-  assert that a refused step changed nothing. The read tools were checked with a mutation pass
+  tool's schema is bounded. `test_tools_loan_writes.py` and `test_tools_storage_writes.py` cover the steps; the
+  helpers they share are in `tests/helpers.py`: `Untouched()` is a snapshot of loans, lines, returns, storage
+  entries, items, emails and audit entries (not the key's own `token.*` entries) to assert that a refused step
+  changed nothing, `mail()` / `audited()` read what a step queued and audited, and `effects(act)` reports both
+  so one step done through REST and through the tool can be compared. `call` and `call_refused` take the tool's
+  name positionally only, because `request_storage_entry` has an argument called `name`. The write tools were
+  checked with a mutation pass (eighteen deliberate breaks such as dropping the own-committee rule or the
+  scope of a lookup, always cancelling as the requester, using another user as the actor, ignoring a date,
+  leaving a location unchecked: seventeen fail the suite, and the eighteenth, taking a return line from any
+  loan, changes nothing because the service refuses a foreign line itself). The read tools were checked with
+  a mutation pass
   (fifteen deliberate breaks such as dropping the committee scope from a list or a lookup, using the owner
   instead of the actor, ignoring a filter or the retired flag, leaking a photo address, broadening a
   permission: each fails the suite). `test_protocol.py` needs no database; `test_http.py` goes through the URL
@@ -1321,3 +1340,8 @@ Recorded so they can be revisited; none contradict section 2.
 - **`reject_loan` and `cancel_loan` call it `reason`, the service's `note`** (`approve_loan` keeps `note`).
   Rejecting requires one (the schema refuses an empty string; a string of spaces reaches the service, which
   explains why it is needed); `cancel_loan` takes an optional one.
+- **The storage steps follow the loan steps.** `request_storage_entry` does not take `record_now` or `date`
+  (recording an entry as already done is `request_storage_entry` then `complete_storage_entry`), and
+  `approve_storage_entry` is the one step besides the requests that is **not** `destructive`: it only agrees to
+  the entry, and nothing counts towards what is stored until it is completed. `complete_storage_entry` is
+  marked, because it is the step that changes the stock.

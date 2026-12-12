@@ -29,6 +29,7 @@ from apps.mcp import results
 from apps.mcp.registry import ToolContext, tool
 
 from .support import (
+    CONFIRM,
     active_record,
     as_int,
     clipped,
@@ -231,7 +232,6 @@ def loan_detail(ctx: ToolContext, loan: Loan) -> dict[str, Any]:
 # as `get_loan` shows it. The calls are never idempotent: repeating one is refused by the status
 # check (or, for a request, makes a second loan).
 MANAGE = ("loans.manage",)
-CONFIRM = "Only call this once the person you are helping has agreed to it."
 LOAN_NUMBER = (
     "Find the loan by its number (`id`) or its reference such as LN-00001; list_loans and get_loan "
     "show both."

@@ -1,10 +1,24 @@
-"""What committees keep in the store room: the requests and records, and what is there now."""
+"""What committees keep in the store room: the requests and records and what is there now, and the
+steps of the workflow that move a request along (request, decide, complete, cancel).
+
+The steps call the same `apps.storage.services` functions as the REST API, with the same arguments,
+so every rule (what is stored, status, dates, emails, audit) is the service's and none is repeated
+here. What a tool adds is what the REST view adds: finding the entry through the caller's committee
+scope, and the check that people act only for their own committees unless they hold
+`storage.manage`.
+"""
 
 from typing import Any
 
+from django.shortcuts import get_object_or_404
+
+from apps.catalog.models import Committee, Location
 from apps.mcp import results
 from apps.mcp.registry import ToolContext, tool
+from apps.storage import services
 from apps.storage.api import (
+    REQUEST_CODES,
+    StorageCreateSerializer,
     StorageEntryFilter,
     StorageEntrySerializer,
     StorageEntryViewSet,
@@ -12,20 +26,32 @@ from apps.storage.api import (
     entry_queryset,
     stored_item_rows,
 )
-from apps.storage.models import StorageDirection, StorageStatus
+from apps.storage.models import StorageDirection, StorageEntry, StorageStatus
 
 from .support import (
+    CONFIRM,
+    active_record,
     as_int,
     clipped,
+    date_arg,
+    date_property,
+    email_arg,
+    email_property,
+    field_limit,
     filtered,
     find_record,
     flag_property,
+    free_text_property,
     id_property,
     lookup_properties,
+    note_property,
     object_schema,
     pick,
+    qty_property,
+    require_own_or_manager,
     searched,
     serializer_context,
+    text_arg,
     text_property,
 )
 
@@ -154,7 +180,20 @@ def list_storage_entries(ctx: ToolContext, arguments: dict[str, Any]) -> dict[st
     permissions=NEEDS,
 )
 def get_storage_entry(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
-    entry = find_record(entry_queryset(ctx.actor), arguments, noun="storage entry", prefix="ST")
+    return entry_detail(ctx, find_entry(ctx, arguments))
+
+
+def find_entry(ctx: ToolContext, arguments: dict[str, Any]) -> StorageEntry:
+    """The entry the arguments name, found through the caller's committee scope: someone else's
+    committee's entry is "not found", exactly as the REST API's 404."""
+    return find_record(entry_queryset(ctx.actor), arguments, noun="storage entry", prefix="ST")
+
+
+def entry_detail(ctx: ToolContext, entry: StorageEntry) -> dict[str, Any]:
+    """The entry in full, as `get_storage_entry` returns it (and so as every step below hands it
+    back). It is read afresh through the caller's scope, so what a service has just changed is shown
+    and `actions` says what can be done next."""
+    entry = get_object_or_404(entry_queryset(ctx.actor), pk=entry.pk)
     data = StorageEntrySerializer(entry, context=serializer_context(ctx)).data
     return pick(data, DETAIL_FIELDS)
 
@@ -190,3 +229,197 @@ def list_stored_items(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, 
         search=arguments.get("q") or "",
     )
     return results.paginate(rows, arguments, lambda row: dict(StoredItemSerializer(row).data))
+
+
+# --- The steps of the workflow -----------------------------------------------------------------
+# As in loans.py: every step needs a key with the "Read and act" scope (`write=True`) and the
+# permission its REST action needs, runs in the dispatcher's savepoint, calls the service the REST
+# view calls, and answers with the entry as `get_storage_entry` shows it.
+MANAGE = ("storage.manage",)
+ENTRY_NUMBER = (
+    "Find the entry by its number (`id`) or its reference such as ST-00001; list_storage_entries "
+    "and get_storage_entry show both."
+)
+
+
+@tool(
+    name="request_storage_entry",
+    title="Request to put items in storage or take them out",
+    description=(
+        "Asks the Operations Support Committee (OSC) to put a committee's items in the store room "
+        "(direction 'put_in') or to let it take items it has stored out again ('took_out'). You "
+        "may ask for your own committees; staff who hold storage.manage may ask for any. What is "
+        "stored does not change until OSC has done it and the entry is completed. A take-out "
+        "cannot be for more than the committee has stored under that name at that location "
+        "(list_stored_items shows it; the name is matched ignoring capitals). The OSC team is told "
+        "about the request and the contact is emailed an acknowledgement. Returns the new entry "
+        f"in the same shape as get_storage_entry. {CONFIRM}"
+    ),
+    input_schema=object_schema(
+        {
+            "committee_id": id_property(
+                "The committee whose items they are (an id from list_committees)."
+            ),
+            "direction": {
+                "type": "string",
+                "enum": [value for value, _ in StorageDirection.choices],
+                "description": "'put_in' to leave items in the store room, 'took_out' to collect "
+                "items already there.",
+            },
+            "name": text_property(
+                "What the items are, such as 'Folding chair'.",
+                field_limit(StorageCreateSerializer, "name"),
+            ),
+            "qty": qty_property("How many."),
+            "location_id": id_property(
+                "Where they are or will be kept (an id from list_locations)."
+            ),
+            "contact_name": text_property(
+                "Who brings or collects the items and answers for them.",
+                field_limit(StorageCreateSerializer, "contact_name"),
+            ),
+            "contact_email": email_property(
+                "The contact's email address, so they are emailed about it. Optional."
+            ),
+            "remove_by": date_property(
+                "For a put-in, the day the committee expects to collect the items, so OSC can "
+                "remind it. Not in the past. Optional; not for a take-out."
+            ),
+            "remarks": free_text_property("Anything else OSC should know. Optional."),
+        },
+        required=["committee_id", "direction", "name", "qty", "location_id", "contact_name"],
+    ),
+    permissions=REQUEST_CODES,
+    write=True,
+)
+def request_storage_entry(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
+    committee = active_record(Committee, arguments["committee_id"], "committee", "list_committees")
+    require_own_or_manager(ctx, committee.pk, manage="storage.manage")
+    location = active_record(Location, arguments["location_id"], "location", "list_locations")
+    entry = services.create_entry(
+        user=ctx.user,
+        committee=committee,
+        name=text_arg(arguments, "name", required=True),
+        location=location,
+        direction=arguments["direction"],
+        qty=int(arguments["qty"]),
+        contact_name=text_arg(arguments, "contact_name", required=True),
+        contact_email=email_arg(arguments),
+        remove_by=date_arg(arguments, "remove_by"),
+        remarks=text_arg(arguments, "remarks"),
+    )
+    return entry_detail(ctx, entry)
+
+
+@tool(
+    name="cancel_storage_entry",
+    title="Cancel a storage request",
+    description=(
+        "Cancels a storage entry that is still open (requested or approved). You may cancel your "
+        "own committees' entries; staff who hold storage.manage may cancel any. An entry that is "
+        "completed, rejected or already cancelled cannot be cancelled. If staff cancel it the "
+        "requester and contact are emailed, and if the requester cancels the OSC team is told. "
+        f"{ENTRY_NUMBER} Returns the entry in the same shape as get_storage_entry. {CONFIRM}"
+    ),
+    input_schema=object_schema(
+        {
+            **lookup_properties("storage entry", "ST-00001"),
+            "reason": note_property(
+                "Why it is cancelled. Optional; the requester sees it when staff cancel."
+            ),
+        }
+    ),
+    permissions=REQUEST_CODES,
+    write=True,
+    destructive=True,
+)
+def cancel_storage_entry(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
+    entry = find_entry(ctx, arguments)
+    require_own_or_manager(ctx, entry.committee_id, manage="storage.manage")
+    entry = services.cancel(
+        entry,
+        ctx.user,
+        note=text_arg(arguments, "reason"),
+        by_requester=not ctx.can("storage.manage"),
+    )
+    return entry_detail(ctx, entry)
+
+
+@tool(
+    name="approve_storage_entry",
+    title="Approve a storage request",
+    description=(
+        "Approves a requested storage entry: OSC agrees to it. Nothing is stored or removed yet; "
+        "that happens when the entry is completed with complete_storage_entry. For a take-out it "
+        "fails if the committee has fewer than that many stored. The requester and contact are "
+        f"emailed. Needs storage.manage. {ENTRY_NUMBER} Returns the entry in the same shape as "
+        f"get_storage_entry. {CONFIRM}"
+    ),
+    input_schema=object_schema(
+        {
+            **lookup_properties("storage entry", "ST-00001"),
+            "note": note_property("A message for the requester, such as when to come. Optional."),
+        }
+    ),
+    permissions=MANAGE,
+    write=True,
+)
+def approve_storage_entry(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
+    entry = find_entry(ctx, arguments)
+    entry = services.approve(entry, ctx.user, note=text_arg(arguments, "note"))
+    return entry_detail(ctx, entry)
+
+
+@tool(
+    name="reject_storage_entry",
+    title="Reject a storage request",
+    description=(
+        "Rejects a requested storage entry and says why. Only an entry that is still 'requested' "
+        "can be rejected. The requester and contact are emailed the reason. Needs "
+        f"storage.manage. {ENTRY_NUMBER} Returns the entry in the same shape as "
+        f"get_storage_entry. {CONFIRM}"
+    ),
+    input_schema=object_schema(
+        {
+            **lookup_properties("storage entry", "ST-00001"),
+            "reason": note_property(
+                "Why it is rejected. Required: the requester is emailed it.", required=True
+            ),
+        },
+        required=["reason"],
+    ),
+    permissions=MANAGE,
+    write=True,
+    destructive=True,
+)
+def reject_storage_entry(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
+    entry = find_entry(ctx, arguments)
+    entry = services.reject(entry, ctx.user, note=text_arg(arguments, "reason"))
+    return entry_detail(ctx, entry)
+
+
+@tool(
+    name="complete_storage_entry",
+    title="Record that items went into or out of storage",
+    description=(
+        "Records that the items really went into the store room or came out of it. This is the "
+        "step that changes what is stored: a completed put-in adds to the committee's stock and "
+        "a completed take-out removes from it (it fails if the committee has fewer than that "
+        "many stored). It works on a requested or an approved entry (completing a requested one "
+        "approves it too). The requester and contact are emailed. Needs storage.manage. "
+        f"{ENTRY_NUMBER} Returns the entry in the same shape as get_storage_entry. {CONFIRM}"
+    ),
+    input_schema=object_schema(
+        {
+            **lookup_properties("storage entry", "ST-00001"),
+            "date": date_property("The day the items went in or out. Defaults to today."),
+        }
+    ),
+    permissions=MANAGE,
+    write=True,
+    destructive=True,  # it changes what is stored
+)
+def complete_storage_entry(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
+    entry = find_entry(ctx, arguments)
+    entry = services.complete(entry, ctx.user, date_done=date_arg(arguments, "date"))
+    return entry_detail(ctx, entry)

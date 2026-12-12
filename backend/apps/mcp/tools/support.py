@@ -272,3 +272,8 @@ def active_record(model: type[Model], pk: int, noun: str, list_tool: str):
             code="not_found",
         )
     return record
+
+
+# Said in every tool that changes something, so the model is told at the point of use (and not only
+# once, in the server's instructions) to check with the person first.
+CONFIRM = "Only call this once the person you are helping has agreed to it."

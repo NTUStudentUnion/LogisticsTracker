@@ -16,6 +16,7 @@ from apps.accounts.permissions import READ_ONLY_CODES
 from apps.loans.api import LoanViewSet
 from apps.mcp import registry
 from apps.mcp.protocol import INVALID_PARAMS, ProtocolError
+from apps.storage.api import StorageEntryViewSet as StorageViewSet
 
 pytestmark = pytest.mark.django_db
 
@@ -29,6 +30,19 @@ WRITE_CATALOGUE: dict[str, tuple[tuple[str, ...], bool, tuple[type, str]]] = {
     "reject_loan": (("loans.manage",), True, (LoanViewSet, "reject")),
     "issue_loan": (("loans.manage",), True, (LoanViewSet, "issue")),
     "record_loan_return": (("loans.manage",), True, (LoanViewSet, "record_return")),
+    "request_storage_entry": (
+        ("storage.request", "storage.manage"),
+        False,
+        (StorageViewSet, "create"),
+    ),
+    "cancel_storage_entry": (
+        ("storage.request", "storage.manage"),
+        True,
+        (StorageViewSet, "cancel"),
+    ),
+    "approve_storage_entry": (("storage.manage",), False, (StorageViewSet, "approve")),
+    "reject_storage_entry": (("storage.manage",), True, (StorageViewSet, "reject")),
+    "complete_storage_entry": (("storage.manage",), True, (StorageViewSet, "complete")),
 }
 WRITE_TOOLS = sorted(name for name, spec in registry.REGISTRY.items() if spec.write)
 

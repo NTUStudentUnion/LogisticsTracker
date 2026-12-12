@@ -10,22 +10,19 @@ leaves nothing behind.
 from datetime import timedelta
 
 import pytest
-from django.db.models import Max
 
 from apps.accounts.models import Role
-from apps.audit.models import AuditEntry
 from apps.catalog.models import Committee, Condition
 from apps.inventory.models import Item
-from apps.loans.models import Loan, LoanReturn, LoanStatus
+from apps.loans.models import Loan, LoanStatus
 from apps.loans.stock import with_stock
 from apps.mcp import registry
 from apps.mcp.protocol import INVALID_PARAMS, ProtocolError
+from apps.mcp.tests.helpers import VIA, Untouched, audited, effects, mail
 from apps.mcp.tools import loans as loan_tools
 from apps.notifications.models import EmailMessage
 
 pytestmark = pytest.mark.django_db
-
-VIA = "MCP: Test assistant"  # the name `issue_key` gives a key
 
 
 @pytest.fixture
@@ -71,40 +68,6 @@ def request_arguments(item, today, **overrides) -> dict:
 
 def stock(item):
     return with_stock(Item.objects.filter(pk=item.pk)).get()
-
-
-def mail(event: str | None = None) -> list[tuple[str, str]]:
-    """What is queued: (event, recipient), sorted; of one event if given."""
-    rows = EmailMessage.objects.all()
-    if event:
-        rows = rows.filter(event=event)
-    return sorted(rows.values_list("event", "to_email"))
-
-
-def audited(action: str) -> list[AuditEntry]:
-    return list(AuditEntry.objects.filter(action=action).order_by("id"))
-
-
-class Untouched:
-    """Proof that a refused step changed nothing anywhere: loans, their lines, the items, what is
-    queued and what is audited. Take it before the call; `assert snapshot == Untouched()` after."""
-
-    def __init__(self) -> None:
-        self.state = (
-            list(Loan.objects.order_by("pk").values()),
-            list(Item.objects.order_by("pk").values("pk", "owned_qty", "damaged_qty")),
-            list(
-                Loan.objects.order_by("pk").values_list(
-                    "lines__pk", "lines__qty", "lines__returned_qty"
-                )
-            ),
-            LoanReturn.objects.count(),
-            EmailMessage.objects.count(),
-            AuditEntry.objects.exclude(action__startswith="token.").count(),  # not the key's own
-        )
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, Untouched) and self.state == other.state
 
 
 # --- What the tools are -------------------------------------------------------------------------
@@ -914,22 +877,6 @@ def test_the_limits_match_the_rest_serializers(make_server):
 
 
 # --- The same effects as the REST API -----------------------------------------------------------
-def effects(act) -> tuple[list[tuple[str, str, str]], list[str]]:
-    """Run `act()` and report what it queued (event, recipient, category) and audited (actions)."""
-    mail_mark = EmailMessage.objects.aggregate(m=Max("id"))["m"] or 0
-    audit_mark = AuditEntry.objects.aggregate(m=Max("id"))["m"] or 0
-    act()
-    queued = sorted(
-        EmailMessage.objects.filter(id__gt=mail_mark).values_list("event", "to_email", "category")
-    )
-    audit_actions = sorted(
-        AuditEntry.objects.filter(id__gt=audit_mark)
-        .exclude(action__startswith="token.")  # a key made on the way is not part of the step
-        .values_list("action", flat=True)
-    )
-    return queued, audit_actions
-
-
 def test_every_step_queues_the_emails_and_audit_entries_the_rest_api_does(
     make_server, make_loan, api_client, member, staff, plenty, today
 ):
