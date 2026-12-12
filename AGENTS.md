@@ -459,7 +459,8 @@ it checks what ships. Status tones are also held apart from one another by a col
 - **`lib/images.ts`** mirrors the server's limits (`MAX_IMAGES_PER_ITEM`, `MAX_UPLOAD_BYTES`,
   `CAPTION_MAX_LENGTH`; keep them equal to `apps/inventory/images.py`) and holds the pure helpers with their
   tests: `photoProblem` / `planUploads` (pre-upload checks with plain-English reasons), `moveId` / `canMove`
-  (reordering), `photoAlt`, `formatFileSize`. The server remains the authority.
+  (reordering), `photoAlt`, `formatFileSize`, and the screen-reader messages (`batchAnnouncement`,
+  `moveAnnouncement`). The server remains the authority.
 
 ## 9. Data model
 
@@ -642,9 +643,15 @@ refuses it with its own `413 file_too_large`.
   Users page shows "Invited". That is expected in development.
 - **Tailwind classes conflict silently.** Use `cn()` so a later `w-56` beats an earlier `w-full`.
 - **Hooks in loops.** `yarn lint` (react-hooks rules) catches these; keep it green.
-- **Uploads are multipart, so the typed JSON client cannot send them.** `api/client.ts` is JSON
-  only, so a photo upload has to be a `fetch` with `FormData` and the `X-CSRFToken` header (do not
-  set `Content-Type` yourself, the browser adds the boundary).
+- **Uploads are multipart, so the typed JSON client cannot send them.** The typed `api` client is JSON
+  only, so a photo upload goes through `postForm` in `api/client.ts`: a `fetch` with a `FormData` body,
+  the `X-CSRFToken` header and the 401 handling (do not set `Content-Type` yourself, the browser adds
+  the boundary). `fetch` has no upload progress events; if byte-level progress is ever wanted, that
+  needs `XMLHttpRequest` (`upload.onprogress`) in its place.
+- **Do not use `autoFocus` inside a dialog.** `useRestoreFocus` (used by `Modal`) remembers the element
+  that had focus when Radix mounts the dialog's focus scope, and React runs `autoFocus` just before
+  that, so it would remember the dialog's own field and focus could not return to the button that
+  opened it. Radix already focuses the first control.
 - **Session auth reads a POST body before the view runs.** DRF's CSRF check looks at `request.POST`,
   which parses a multipart body (spooling a large file to disk) before permissions are checked.
   `ItemImageViewSet.perform_authentication` therefore refuses an oversized declared
@@ -713,6 +720,13 @@ Recorded so they can be revisited; none contradict section 2.
   reorder can rewrite them inside one transaction. The ninth photo and a stale reorder are `409`s.
 - The orphan sweeper (`prune_item_images`) is a command, not a worker job, because it deletes from
   storage and should be a deliberate, observable action; it can be scheduled from the host if wanted.
+- The photo gallery reorders with explicit *Move earlier* / *Move later* buttons and sends the whole new
+  order each time, rather than drag and drop: buttons work by keyboard and on a phone, and the server
+  already takes a complete ordered list. Uploads are sent one at a time (in the order chosen, so the
+  photos land in that order and the item lock is never contended) with `fetch`, which gives each file a
+  status and an indeterminate bar rather than a byte count. The lightbox's open photo is local state,
+  not part of the URL. Item thumbnails are hidden in the loan picker on a phone, where the name needs
+  the room.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.
 - The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather
