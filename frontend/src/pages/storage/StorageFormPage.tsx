@@ -101,7 +101,7 @@ export function StorageFormPage() {
         subtitle={
           recordNow
             ? "Record items that have already gone in or out."
-            : "The Operations Committee will review your request and email you its decision."
+            : "The Operations Support Committee will review your request and email you its decision."
         }
       />
       <form onSubmit={submit} className="max-w-3xl space-y-6">

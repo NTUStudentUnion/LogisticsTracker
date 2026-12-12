@@ -76,8 +76,8 @@ export function StorageDetailPage() {
 
             {entry.status === "requested" && !manager && (
               <div className="mb-4 rounded-lg border border-line bg-yellow-100 px-4 py-3 text-yellow-800">
-                Your request is waiting for the Operations Committee. You will get an email as soon as it is
-                decided.
+                Your request is waiting for the Operations Support Committee. You will get an email as soon as
+                it is decided.
               </div>
             )}
             {entry.status === "completed" && entry.days_past_removal > 0 && (
@@ -123,7 +123,7 @@ export function StorageDetailPage() {
                 </Detail>
                 <Detail label="Remarks">{entry.remarks}</Detail>
                 {entry.status !== "rejected" && entry.status !== "cancelled" && (
-                  <Detail label="Note from the Operations Committee">{entry.decision_note}</Detail>
+                  <Detail label="Note from the Operations Support Committee">{entry.decision_note}</Detail>
                 )}
                 <Detail label="Requested">
                   {formatDateTime(entry.created_at)}

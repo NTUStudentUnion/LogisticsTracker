@@ -32,7 +32,7 @@ export function RequirePermission({ anyOf }: { anyOf: string[] }) {
           title="You do not have access to this page"
           action={<LinkButton to="/">Back to the dashboard</LinkButton>}
         >
-          Your role does not include this. Ask the Operations Committee if you think it should.
+          Your role does not include this. Ask the Operations Support Committee if you think it should.
         </EmptyState>
       </Card>
     );
@@ -54,7 +54,7 @@ function ErrorScreen() {
           }
         >
           An unexpected error stopped this page from loading. Reloading usually fixes it. If it keeps
-          happening, tell the Operations Committee what you were doing.
+          happening, tell the Operations Support Committee what you were doing.
         </EmptyState>
       </Card>
     </div>

@@ -38,12 +38,12 @@ export function ProfilePage() {
               </Field>
               <Field
                 label="Phone"
-                hint="Shared with the Operations Committee on loans you make."
+                hint="Shared with the Operations Support Committee on loans you make."
                 error={fieldError("phone")}
               >
                 <Input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} />
               </Field>
-              <Field label="Email" hint="Sign-in address. Ask the Operations Committee to change it.">
+              <Field label="Email" hint="Sign-in address. Ask the Operations Support Committee to change it.">
                 <Input value={user.email} disabled />
               </Field>
             </div>

@@ -278,7 +278,7 @@ export function InventoryPage() {
               ? "Nothing matches those filters."
               : manage
                 ? "Add the first item with the button above."
-                : "The Operations Committee has not added any equipment yet."}
+                : "The Operations Support Committee has not added any equipment yet."}
           </EmptyState>
         )}
         {items.data && items.data.results.length > 0 && (

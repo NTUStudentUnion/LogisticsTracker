@@ -73,7 +73,7 @@ function SettingsForm({ settings }: { settings: SiteSettings }) {
             />
           </Field>
           <Field
-            label="Operations email"
+            label="OSC email"
             hint="Shown to borrowers, and used as the reply-to address on emails."
             error={fieldError("operations_email")}
           >
@@ -110,7 +110,7 @@ function SettingsForm({ settings }: { settings: SiteSettings }) {
           {number(
             "low_stock_threshold",
             "Low stock at or below",
-            "Alerts the Operations Committee. 0 turns it off.",
+            "Alerts the Operations Support Committee. 0 turns it off.",
             { min: 0 },
           )}
         </div>
@@ -137,7 +137,7 @@ function SettingsForm({ settings }: { settings: SiteSettings }) {
           })}
           <Field
             label="Weekly digest on"
-            hint="The Operations Committee summary."
+            hint="The Operations Support Committee summary."
             error={fieldError("digest_weekday")}
           >
             <Select

@@ -176,7 +176,7 @@ function CommitteeDialog({ row, close }: { row: Committee | null; close: () => v
       </Field>
       <Checkbox
         label="Runs the store room"
-        description="Marks the Operations Committee. Informational."
+        description="Marks the Operations Support Committee. Informational."
         checked={isOperations}
         onChange={(event) => setIsOperations(event.target.checked)}
       />

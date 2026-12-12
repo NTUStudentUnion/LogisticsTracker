@@ -94,8 +94,8 @@ export function LoanDetailPage() {
             )}
             {loan.status === "requested" && !manager && (
               <div className="mb-4 rounded-lg border border-line bg-yellow-100 px-4 py-3 text-yellow-800">
-                Your request is waiting for the Operations Committee. You will get an email as soon as it is
-                decided.
+                Your request is waiting for the Operations Support Committee. You will get an email as soon as
+                it is decided.
               </div>
             )}
             {(loan.status === "rejected" || loan.status === "cancelled") && loan.decision_note && (
@@ -201,7 +201,7 @@ export function LoanDetailPage() {
                   <Detail label="What it is for">{loan.purpose}</Detail>
                   <Detail label="Remarks">{loan.remarks}</Detail>
                   {loan.status !== "rejected" && loan.status !== "cancelled" && (
-                    <Detail label="Note from the Operations Committee">{loan.decision_note}</Detail>
+                    <Detail label="Note from the Operations Support Committee">{loan.decision_note}</Detail>
                   )}
                   <Detail label="Requested">
                     {formatDateTime(loan.created_at)}

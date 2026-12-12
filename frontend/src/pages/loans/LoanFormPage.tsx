@@ -83,7 +83,7 @@ export function LoanFormPage() {
         subtitle={
           issueNow
             ? "Record equipment that has already been handed over."
-            : "The Operations Committee will review your request and email you its decision."
+            : "The Operations Support Committee will review your request and email you its decision."
         }
       />
       <QueryGate query={items}>
@@ -91,7 +91,7 @@ export function LoanFormPage() {
           <Card className="space-y-4">
             <h2 className="section-title">Who is borrowing</h2>
             {options.length === 0 && !committees.isPending ? (
-              <ErrorNote error="You are not part of any committee yet, so you cannot request a loan. Ask the Operations Committee to add you." />
+              <ErrorNote error="You are not part of any committee yet, so you cannot request a loan. Ask the Operations Support Committee to add you." />
             ) : (
               <Field label="Committee" required error={fieldError("committee")}>
                 <Select value={committee} onChange={(event) => setCommittee(event.target.value)} required>

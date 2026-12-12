@@ -246,7 +246,7 @@ export function DashboardPage() {
             {!dashboard.data.loans && !dashboard.data.storage && !dashboard.data.inventory && (
               <Card>
                 <EmptyState title="Nothing to show yet">
-                  Your role does not include access to loans, storage or inventory. Ask the Operations
+                  Your role does not include access to loans, storage or inventory. Ask the Operations Support
                   Committee if you need it.
                 </EmptyState>
               </Card>

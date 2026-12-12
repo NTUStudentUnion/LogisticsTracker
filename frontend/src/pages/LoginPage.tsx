@@ -7,10 +7,10 @@ import { Button, ErrorNote, Spinner } from "@/components/ui";
 
 const SIGN_IN_ERRORS: Record<string, string> = {
   not_invited:
-    "This Microsoft account has not been invited yet. Ask the Operations Committee to add your email address.",
-  inactive: "Your account has been deactivated. Please contact the Operations Committee.",
+    "This Microsoft account has not been invited yet. Ask the Operations Support Committee to add your email address.",
+  inactive: "Your account has been deactivated. Please contact the Operations Support Committee.",
   account_mismatch:
-    "This email address is already linked to a different Microsoft account. Please contact the Operations Committee.",
+    "This email address is already linked to a different Microsoft account. Please contact the Operations Support Committee.",
   no_email: "Microsoft did not share an email address with us, so we could not match you to an invitation.",
   wrong_tenant: "Please sign in with your NTU Microsoft account.",
   microsoft_denied: "Sign-in was cancelled. You can try again when you are ready.",
@@ -121,7 +121,7 @@ export function LoginPage() {
           />
           <h1 className="page-title mt-6 text-center">Store Room Logistics</h1>
           <p className="mt-2 text-center text-ink-500">
-            Loans, storage and equipment for the Operations Committee and every committee we support.
+            Loans, storage and equipment for the Operations Support Committee and every committee we support.
           </p>
 
           {message && <ErrorNote className="mt-5" error={message} />}
@@ -143,8 +143,8 @@ export function LoginPage() {
           </div>
 
           <p className="mt-4 text-center text-xs text-ink-500">
-            Access is by invitation. If you cannot sign in, ask the Operations Committee to invite your email
-            address.
+            Access is by invitation. If you cannot sign in, ask the Operations Support Committee to invite
+            your email address.
           </p>
 
           {config.data?.dev_login_enabled && <DevSignIn next={next} />}
