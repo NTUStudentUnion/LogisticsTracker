@@ -45,6 +45,7 @@ def test_paging_properties_match_what_paginate_enforces():
     assert properties["limit"]["maximum"] == results.MAX_LIMIT == 50
     assert properties["limit"]["default"] == results.DEFAULT_LIMIT
     assert properties["page"]["minimum"] == 1
+    assert properties["page"]["maximum"] == results.MAX_PAGE == 100_000
     # a fresh copy each time, so one tool cannot change another's schema
     properties["limit"]["maximum"] = 1
     assert results.paging_properties()["limit"]["maximum"] == 50
@@ -69,6 +70,23 @@ def test_the_paging_properties_are_valid_json_schema():
     assert problems(validator, {"page": 2, "limit": 50}) == []
     assert problems(validator, {"limit": 51}) == ["limit: 51 is greater than the maximum of 50"]
     assert problems(validator, {"page": 0}) == ["page: 0 is less than the minimum of 1"]
+    assert problems(validator, {"page": results.MAX_PAGE}) == []
+    assert problems(validator, {"page": results.MAX_PAGE + 1}) == [
+        "page: 100001 is greater than the maximum of 100000"
+    ]
+
+
+@pytest.mark.parametrize("page", [10**30, 1e30, 2**63, 1_000_000])
+def test_a_page_number_no_list_could_reach_is_refused_by_the_schema(page):
+    """`1e30` is a whole number to JSON Schema, so without a ceiling it would be accepted and turned
+    into an offset PostgreSQL cannot hold."""
+    schema = {
+        "type": "object",
+        "properties": results.paging_properties(),
+        "additionalProperties": False,
+    }
+    found = problems(validator_for(schema), {"page": page})
+    assert len(found) == 1 and found[0].startswith("page: ") and "maximum" in found[0]
 
 
 # --- paginate ----------------------------------------------------------------------------------
@@ -105,6 +123,29 @@ def test_paginate_clamps_what_it_is_given_so_a_caller_cannot_ask_for_everything(
     assert page["limit"] == 50 and page["page"] == 1 and len(page["items"]) == 50
     assert page["has_more"] is True and page["total"] == 200
     assert results.paginate(ROWS, {"limit": 0})["limit"] == 1
+
+
+@pytest.mark.parametrize("page", [5, 999, 10**30, 2**63, int(1e30)])
+def test_paginate_gives_an_empty_page_past_the_end_without_asking_the_list(page):
+    """The slice is skipped, not clamped: a plain list would cope with any offset, but a queryset
+    turns the offset into SQL, and a number too big for the database must not get that far."""
+    page_of = results.paginate(ROWS, {"limit": 2, "page": page})
+    assert page_of["items"] == [] and page_of["has_more"] is False
+    assert page_of["total"] == 7 and page_of["page"] == page
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("page", [10**30, 2**63, 2**64])
+def test_paginate_a_queryset_far_past_the_end_is_an_empty_page_not_a_database_error(
+    seeded, django_assert_num_queries, page
+):
+    """The bug this guards against: `Committee.objects[10**30:...]` is `DataError: bigint out of
+    range`, which the server answers as an internal error and logs."""
+    queryset = Committee.objects.order_by("name")
+    with django_assert_num_queries(1):  # the count, and no query for a page that cannot exist
+        outcome = results.paginate(queryset, {"limit": 50, "page": page})
+    assert outcome["items"] == [] and outcome["has_more"] is False
+    assert outcome["total"] == queryset.count() and outcome["page"] == page
 
 
 def test_paginate_accepts_whole_number_floats():

@@ -167,6 +167,7 @@ def test_every_list_tool_is_bounded_and_says_where_it_is(name, records, people, 
     assert properties["limit"]["maximum"] == results.MAX_LIMIT
     assert 1 <= properties["limit"]["default"] <= results.MAX_LIMIT
     assert properties["page"]["minimum"] == 1
+    assert properties["page"]["maximum"] == results.MAX_PAGE
 
     server = make_server(people["admin"], "read")
     page = server.call_tool(name, {})["structuredContent"]
@@ -174,7 +175,16 @@ def test_every_list_tool_is_bounded_and_says_where_it_is(name, records, people, 
     assert page["page"] == 1 and page["limit"] == properties["limit"]["default"]
     assert page["total"] >= len(page["items"]) >= 1
 
-    for too_big in ({"limit": results.MAX_LIMIT + 1}, {"limit": 0}, {"page": 0}):
+    for too_big in (
+        {"limit": results.MAX_LIMIT + 1},
+        {"limit": 0},
+        {"page": 0},
+        # odd but valid JSON: a page no database could take as an offset is refused as bad
+        # arguments, not met with an internal error
+        {"page": results.MAX_PAGE + 1},
+        {"page": 10**30},
+        {"page": 1e30},
+    ):
         with pytest.raises(ProtocolError) as caught:
             server.call_tool(name, too_big)
         assert caught.value.code == INVALID_PARAMS

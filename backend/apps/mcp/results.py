@@ -19,6 +19,11 @@ MAX_RESULT_BYTES = 64 * 1024
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
+# The furthest page a client may ask for. It is far beyond any real list (5 million rows at the
+# biggest page size) and keeps the offset a number the database can hold: PostgreSQL refuses an
+# offset over 2**63 with an error that would otherwise surface as an internal error for what is
+# only odd, but valid, input (`1e30` is a whole number to JSON Schema).
+MAX_PAGE = 100_000
 
 
 class ResultTooLarge(DomainError):
@@ -72,6 +77,7 @@ def paging_properties(default_limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
         "page": {
             "type": "integer",
             "minimum": 1,
+            "maximum": MAX_PAGE,
             "default": 1,
             "description": "Which page of results to return, starting at 1.",
         },
@@ -95,14 +101,15 @@ def paginate(
     """One page of `rows` as `{items, total, page, limit, has_more}`.
 
     `arguments` are the tool's validated arguments (`page`, `limit`). A queryset must already be
-    ordered, because pages of an unordered query repeat and skip rows."""
+    ordered, because pages of an unordered query repeat and skip rows. A page past the end is an
+    empty page: the database is not asked for it, so no page number can reach it as an error."""
     if isinstance(rows, QuerySet) and not rows.ordered:
         raise ValueError("Order the queryset before paginating it.")
     page = max(1, int(arguments.get("page", 1)))
     limit = max(1, min(int(arguments.get("limit", default_limit)), MAX_LIMIT))
     total = rows.count() if isinstance(rows, QuerySet) else len(rows)
     offset = (page - 1) * limit
-    chunk = list(rows[offset : offset + limit])
+    chunk = list(rows[offset : offset + limit]) if offset < total else []
     return {
         "items": [serialize(row) for row in chunk] if serialize else chunk,
         "total": total,

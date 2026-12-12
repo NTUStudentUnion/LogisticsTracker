@@ -653,7 +653,9 @@ access.
 
 `tools/list` shows a key only the tools it can use (scope, then its owner's current role). Every tool
 result is bounded (64 KB of compact JSON; an over-large one is refused with advice to narrow it), and every
-list is `{items, total, page, limit, has_more}`, 20 a page by default and 50 at most.
+list is `{items, total, page, limit, has_more}`, 20 a page by default and 50 at most, and `page` itself is at
+most 100,000 (`results.MAX_PAGE`), so that no page number can turn into an offset PostgreSQL cannot hold; a
+page past the end of a list is an empty page.
 
 | Tool | Needs | What it returns |
 |---|---|---|
@@ -1320,7 +1322,9 @@ never an argument, a result or a key.
 - **Valid JSON is not always storable.** `"\u0000"` makes PostgreSQL raise, and `"\ud800"` is not
   UTF-8 (the view writes such text back escaped, and `call_tool` refuses it in arguments). Without that
   guard a tool that put an argument into a query would answer `-32603` and log an error for what is
-  only odd input.
+  only odd input. The same goes for a number: `1e30` is a whole number to JSON Schema, and sliced as a
+  queryset offset it is `DataError: bigint out of range`, so `page` has a `maximum` and `paginate` does not
+  ask the database for a page past the end.
 - **`structuredContent` is the data, `content` the same data as text.** Do not put different things in
   them. Clients differ on which they show the model, so a tool must work with either.
 - **The Origin check needs a real `ALLOWED_HOSTS` in tests.** Django rejects an unlisted `Host` before
