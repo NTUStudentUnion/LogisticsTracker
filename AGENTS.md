@@ -350,8 +350,8 @@ and is not part of the REST API.
   `DELETE` to revoke, for any signed-in person's *own* keys (other people's are a `404`). It names
   `SessionAuthentication401` as its only authentication class, so a key can never mint, list or
   revoke keys. The create response is the only place the key appears and is sent `Cache-Control:
-  no-store`. See section 10 for the shapes. The web app's screen for it (the *AI assistant access* card
-  on the Profile page) is described in section 8.
+  no-store`. See section 10 for the shapes. The web app's screens for it (the *AI assistant access* card
+  on the Profile page, and the "via MCP" marker on the Audit page) are described in section 8.
 - **Keys are useless on the REST API, and a test enforces it.** `test_token_api.py` walks every DRF
   endpoint under `/api/v1/` and `/api/auth/` (`EndpointEnumerator`, so a new route is covered without
   anyone remembering) and requires each to answer a request carrying an administrator's key exactly as
@@ -759,8 +759,8 @@ it checks what ships. Status tones are also held apart from one another by a col
 | `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `ItemThumb.tsx` (an item's cover photo as a fixed-size square), `Logo.tsx` (the right lockup for the surface and theme), `CopyButton.tsx` (copy to the clipboard, with the result announced politely) |
 | `layout/` | `AppShell` (sidebar, mobile drawer, user menu) |
 | `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
-| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets) |
-| `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/`, `settings/` (the profile page, with the appearance and AI assistant access cards, and the email preferences) |
+| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets), `audit.ts` (`parseVia`) |
+| `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/` (the audit page shows the "via MCP" marker), `settings/` (the profile page, with the appearance and AI assistant access cards, and the email preferences) |
 | `router.tsx` | routes, `RequireAuth`, `RequirePermission`, lazy pages, error screen |
 
 ### Frontend conventions
@@ -890,6 +890,12 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
   `loans.manage`, `storage.request`, `storage.manage`, says the key could not change anything either. The
   page says plainly that assistants connect with the key and cannot use a connector that only offers
   "sign in" (OAuth); **do not write help text that says otherwise** (see section 7, "The MCP endpoint").
+- **The Audit page** (`pages/admin/AuditPage.tsx`) shows a "via MCP" badge and the key's name under the
+  person's name when `via` is set (`parseVia`, in `lib/audit.ts`, splits `"MCP: <key name>"`). The key's
+  name is text a person typed, so it is rendered as text and wraps. The kind filter has *Access keys*
+  (entity `accesstoken`), and the search box also matches the key's name (the API's `?search=` covers
+  `via`).
+
 ## 9. Data model
 
 | Model | Key fields and rules |
@@ -1069,7 +1075,7 @@ are keyed by string) and this table.
   of which fails the suite). **No test runs a real MCP client**; see "Trying it by hand".
 - Frontend: Vitest for pure logic (`src/**/*.test.ts`; the environment is Node, so no DOM). Verify
   pages in a browser against the dev stack (`docker compose up`). The access key helpers
-  (`lib/accessKeys.test.ts`) are pure, so they are
+  (`lib/accessKeys.test.ts`) and the audit `via` parser (`lib/audit.test.ts`) are pure, so they are
   tested; the card and the dialog were checked by hand in a browser (light, dark, phone width, the empty
   state, the limit of ten, the one-time reveal, copy and revoke) and the setup `curl` line was run against
   the endpoint with a real key. `src/theme/` tests also read
@@ -1449,7 +1455,7 @@ Recorded so they can be revisited; none contradict section 2.
   the entry, and nothing counts towards what is stored until it is completed. `complete_storage_entry` is
   marked, because it is the step that changes the stock.
 
-### The access key screen (the Profile page)
+### The access key screens (the Profile page and the Audit page)
 
 - **The keys live on the Profile page, in a card of their own, not on a page of their own.** A key is part of
   *you* (it acts as you, with your role and committees), anyone signed in may have one and there is no

@@ -4,6 +4,7 @@ import { Fragment, useState } from "react";
 import { api, call } from "@/api/client";
 import { PAGE_SIZE } from "@/api/types";
 import {
+  Badge,
   Button,
   Card,
   EmptyState,
@@ -17,6 +18,7 @@ import {
   Td,
   Th,
 } from "@/components/ui";
+import { parseVia } from "@/lib/audit";
 import { formatDateTime } from "@/lib/format";
 import { useUrlState } from "@/lib/urlState";
 
@@ -30,6 +32,7 @@ const ENTITY_TYPES = [
   ["location", "Locations"],
   ["condition", "Conditions"],
   ["settings", "Settings"],
+  ["accesstoken", "Access keys"],
 ] as const;
 
 /** "from → to" for each changed field, so a row can be expanded to show exactly what changed. */
@@ -55,6 +58,22 @@ function ChangeList({ changes }: { changes: unknown }) {
         );
       })}
     </dl>
+  );
+}
+
+/**
+ * "via MCP" and the key's name, under the person's name, when their AI assistant did the work for them.
+ * Nothing at all when they acted directly. The name is text a person typed, so it wraps and is never
+ * treated as markup.
+ */
+function ViaMarker({ via }: { via: string }) {
+  const parsed = parseVia(via);
+  if (!parsed) return null;
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+      <Badge tone="sky">via {parsed.channel}</Badge>
+      {parsed.name && <span className="text-xs break-words text-ink-muted">{parsed.name}</span>}
+    </span>
   );
 }
 
@@ -97,7 +116,7 @@ export function AuditPage() {
             <Input
               type="search"
               aria-label="Search the audit log"
-              placeholder="Search by person or what happened"
+              placeholder="Search by person, access key or what happened"
               className="pl-9"
               value={state.q}
               onChange={(event) => set({ q: event.target.value })}
@@ -161,7 +180,10 @@ export function AuditPage() {
                   <Fragment key={entry.id}>
                     <tr className="hover:bg-surface-hover">
                       <Td className="whitespace-nowrap">{formatDateTime(entry.created_at)}</Td>
-                      <Td>{entry.actor_label || "System"}</Td>
+                      <Td>
+                        {entry.actor_label || "System"}
+                        <ViaMarker via={entry.via} />
+                      </Td>
                       <Td>
                         {entry.summary}
                         <span className="block text-xs text-ink-muted">{entry.action}</span>
