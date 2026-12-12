@@ -255,9 +255,14 @@ most 2048 px) and `thumb` (at most 400 px). Multi-frame images use their first f
 JPEGs count as JPEG. A 16-bit greyscale PNG (Pillow's `I;16`, from a scanner or RAW export) is scaled
 to 8 bits by dividing by 256 *before* it is converted, because Pillow's `convert` clips values above 255
 and the photo would come out solid white (its single 16-bit "transparent colour" cannot be kept at 8 bits,
-so it is ignored and the picture stays opaque). The decoded picture is transposed and shrunk in place, and big JPEGs are
-decoded at a reduced size, to keep the peak memory of one upload low (a 40 megapixel PNG still
-needs roughly its own decoded size, about 120 MB, so size the container for that).
+so it is ignored and the picture stays opaque). The decoded picture is transposed and shrunk in place, and
+big JPEGs are decoded at a reduced size, to keep the peak memory of one upload low. It is still large for a
+big PNG, because memory follows the *pixels*, not the file size (the knob is `MAX_PIXELS`). Measured on the
+API image, over the roughly 75 MB a process already uses: a 12 megapixel phone photo about 80 MB, a
+40 megapixel PNG about 200 MB, and a 40 megapixel PNG with transparency about 350 MB (Pillow copies an RGBA
+picture to premultiply it for the resize). Production runs 3 gunicorn workers that can each do this at
+once, so the API needs at least 1 GiB (2 GiB to cover all three at the cap), and Cloud Run's default
+512 MiB is too small: see "Memory" under *Equipment photos* in `deploy/README.md`.
 
 **Storage.** `STORAGES["default"]` is chosen by `MEDIA_BACKEND` (`config/media.py`): `filesystem`
 (default; the directory is `MEDIA_ROOT`) or `gcs` (`GS_BUCKET_NAME`; credentials are Application

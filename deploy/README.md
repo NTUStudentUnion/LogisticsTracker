@@ -79,6 +79,32 @@ around it). The API then enforces the exact 10 MB limit and says so in plain wor
 sits in front of Caddy (a load balancer, a university reverse proxy), it must allow 12 MB on that
 path too, or uploads will fail there before Caddy sees them. The limits are in `deploy/Caddyfile`.
 
+**Memory.** Decoding a photo takes memory in proportion to its *pixels*, not its file size, so the
+10 MB limit does not bound it. The bound is `MAX_PIXELS` (40 megapixels) in
+`backend/apps/inventory/images.py`. Measured on the API image, on top of the roughly 75 MB each
+process already uses:
+
+| Upload | Extra memory while it is processed |
+|---|---|
+| A typical 12 megapixel phone photo (JPEG or PNG) | about 80 MB |
+| A 40 megapixel PNG without transparency | about 200 MB |
+| A 40 megapixel PNG **with** transparency (the worst case) | about 350 MB (Pillow copies the picture to resize it) |
+
+The image runs 3 gunicorn workers, and each can be processing one upload at once, so three worst-case
+uploads together need about 1.3 GB. Plan for it:
+
+- Give the API **at least 1 GiB**: enough for one worst-case upload at a time, and two together with
+  little to spare. Give it **2 GiB** if you want all three workers covered. On a Compose host, check
+  the machine has that much free; if you set a container limit (`mem_limit`), set it at least this high.
+- **Cloud Run:** its default of 512 MiB is too small. The three workers alone take about 250 MB, so
+  the first large PNG gets the instance killed for running out of memory, and everyone on that
+  instance gets a `503` until it restarts. Set the memory to 1 GiB or more. If memory is tight, set
+  the service's **concurrency to 1** (one request at a time per instance, so one decode at a time) or
+  lower `--workers` in `backend/Dockerfile`.
+- To make the worst case smaller, lower `MAX_PIXELS`. Memory scales with it, so 20 megapixels roughly
+  halves the figures above; a photo with more pixels is then refused, with a message asking the
+  person to shrink it.
+
 ## 2. Microsoft Entra ID (sign-in and email)
 
 Create one **app registration** in the Entra admin centre (Identity > Applications > App
