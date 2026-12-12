@@ -249,9 +249,11 @@ block for the dark ones).
 `text-black`, no Tailwind palette names (`bg-blue-50`, `text-red-700`), no brand palette names
 (`text-primary-blue`), no `dark:` variant to recolour something. Use a semantic token, so the
 colour follows the theme, and the token's contrast is already checked. `src/theme/tokens.test.ts`
-enforces this for every source file except the screens it lists as still to be migrated (that list
-shrinks as pages move over; delete it when it is empty). Everything is migrated except the admin
-pages and the notification settings.
+enforces this for every source file under `src/` (apart from the generated `api/` types and
+`theme/`, which defines the theme): it fails on a hex or `rgb()` colour, a `white` or `black`
+utility, a Tailwind palette shade, a brand palette name, a colour name the app used before the tokens
+existed (`text-ink-500`, `bg-page`, `accent-primary-blue`), and a `dark:` variant that recolours
+something. Every screen is on the tokens, so a new one starts clean and stays that way.
 
 Tokens are Tailwind colour names (`bg-surface`, `text-ink-muted`, `border-line-strong`, ...). Each has a
 light value in `@theme static` and a dark value in `.dark` in `src/index.css`.

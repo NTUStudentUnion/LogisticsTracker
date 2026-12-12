@@ -116,7 +116,7 @@ function RoleDialog({ role, onClose }: { role: Role | null; onClose: () => void 
           <div className="space-y-4">
             {groups.map((group) => (
               <fieldset key={group.name} className="rounded-lg border border-line p-3">
-                <legend className="px-1 text-xs font-semibold tracking-wide text-ink-500 uppercase">
+                <legend className="px-1 text-xs font-semibold tracking-wide text-ink-muted uppercase">
                   {group.name}
                 </legend>
                 <div className="space-y-2">
@@ -124,14 +124,14 @@ function RoleDialog({ role, onClose }: { role: Role | null; onClose: () => void 
                     <label key={permission.code} className="flex cursor-pointer items-start gap-3">
                       <input
                         type="checkbox"
-                        className="mt-1 accent-primary-blue"
+                        className="mt-1 accent-brand"
                         checked={locked || granted.includes(permission.code)}
                         disabled={locked}
                         onChange={() => toggle(permission.code)}
                       />
                       <span>
                         <span className="block font-medium">{permission.label}</span>
-                        <span className="block text-[13px] text-ink-500">{permission.description}</span>
+                        <span className="block text-[13px] text-ink-muted">{permission.description}</span>
                       </span>
                     </label>
                   ))}
@@ -181,7 +181,7 @@ export function RolesPage() {
             </thead>
             <tbody>
               {roles.data?.map((role) => (
-                <tr key={role.id} className="hover:bg-blue-50">
+                <tr key={role.id} className="hover:bg-surface-hover">
                   <Td>
                     <span className="font-medium">{role.name}</span>
                     {role.is_system && (
@@ -190,7 +190,7 @@ export function RolesPage() {
                       </span>
                     )}
                     {role.description && (
-                      <span className="block text-[13px] text-ink-500">{role.description}</span>
+                      <span className="block text-[13px] text-ink-muted">{role.description}</span>
                     )}
                   </Td>
                   <Td>{role.grants_all ? "Everything" : `${role.permissions?.length ?? 0} allowed`}</Td>

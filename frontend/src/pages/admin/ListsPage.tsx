@@ -61,7 +61,7 @@ function ListEditor<Row extends { id: number; name: string; is_active?: boolean 
             </thead>
             <tbody>
               {query.data?.map((row) => (
-                <tr key={row.id} className="hover:bg-blue-50">
+                <tr key={row.id} className="hover:bg-surface-hover">
                   <Td className="font-medium">{row.name}</Td>
                   {columns.map((column) => (
                     <Td key={column.head}>{column.cell(row)}</Td>

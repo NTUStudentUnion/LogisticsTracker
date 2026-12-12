@@ -12,8 +12,9 @@ import { describe, expect, it } from "vitest";
  *  - hex colours, `rgb()` and `hsl()`
  *  - `white` and `black` utilities (bg-white, text-white/70, border-black ...)
  *  - Tailwind palette shades (bg-blue-50, text-red-700 ...)
- *  - the brand palette names (text-primary-blue, border-secondary-coral ...) and the deprecated aliases
- *    kept in index.css for screens that have not moved yet (text-ink-500, bg-page, ...)
+ *  - the brand palette names (text-primary-blue, border-secondary-coral ...) and the colour names the
+ *    app used before the semantic tokens existed (text-ink-500, bg-page, ...). Those no longer exist, so
+ *    Tailwind would quietly generate nothing for them and the element would lose its colour
  *  - a `dark:` variant that recolours something (use a token instead; `dark:hidden` for swapping a
  *    logo is fine)
  */
@@ -34,24 +35,10 @@ const FORBIDDEN: { what: string; pattern: RegExp }[] = [
     pattern: new RegExp(`\\b${UTILITY}-(?:primary-(?:blue|red)|secondary-[a-z-]+|neutral-(?:dark|light))\\b`),
   },
   {
-    what: "a deprecated colour alias",
+    what: "a colour name that no longer exists",
     pattern: new RegExp(`\\b${UTILITY}-(?:ink-(?:300|500)|page|blue-(?:50|100|200|700))\\b`),
   },
   { what: "a dark: colour variant", pattern: new RegExp(`\\bdark:${UTILITY}-`) },
-];
-
-/**
- * Screens that still use the old colour names and have not been moved onto the tokens yet. They stay
- * legible in both themes through the deprecated aliases in index.css. Remove a file from this list as
- * soon as it is migrated (the second test fails if you forget), and delete the list when it is empty.
- */
-const NOT_YET_MIGRATED: string[] = [
-  "pages/admin/AuditPage.tsx",
-  "pages/admin/EmailsPage.tsx",
-  "pages/admin/ListsPage.tsx",
-  "pages/admin/RolesPage.tsx",
-  "pages/admin/UsersPage.tsx",
-  "pages/settings/NotificationsPage.tsx",
 ];
 
 function sourceFiles(): string[] {
@@ -76,7 +63,7 @@ function violations(path: string): string[] {
       for (const { what, pattern } of FORBIDDEN) {
         const match = text.match(pattern);
         const report = match && `${path}:${index + 1} ${what}: ${match[0]}`;
-        // bg-blue-50 is both a palette shade and a deprecated alias: say it once.
+        // bg-blue-50 is both a palette shade and one of the old names: say it once.
         if (
           report &&
           !found.some((line) => line.endsWith(`: ${match[0]}`) && line.startsWith(`${path}:${index + 1} `))
@@ -96,13 +83,7 @@ describe("no hard-coded colours in components", () => {
     expect(files).toContain("layout/AppShell.tsx");
   });
 
-  it("uses only semantic tokens, outside the screens still to be migrated", () => {
-    const found = files.filter((path) => !NOT_YET_MIGRATED.includes(path)).flatMap(violations);
-    expect(found).toEqual([]);
-  });
-
-  it("does not list a screen that is already clean", () => {
-    const clean = NOT_YET_MIGRATED.filter((path) => violations(path).length === 0);
-    expect(clean).toEqual([]);
+  it("uses only semantic tokens", () => {
+    expect(files.flatMap(violations)).toEqual([]);
   });
 });

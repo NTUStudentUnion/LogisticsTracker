@@ -36,10 +36,10 @@ export function NotificationsPage() {
               const checked = changes[preference.key] ?? preference.enabled;
               return (
                 <li key={preference.key}>
-                  <label className="flex cursor-pointer items-start gap-4 px-5 py-4 hover:bg-blue-50">
+                  <label className="flex cursor-pointer items-start gap-4 px-5 py-4 hover:bg-surface-hover">
                     <input
                       type="checkbox"
-                      className="mt-1 size-4 accent-primary-blue"
+                      className="mt-1 size-4 accent-brand"
                       checked={checked}
                       onChange={(event) => {
                         const next = { ...changes };
@@ -51,7 +51,7 @@ export function NotificationsPage() {
                     />
                     <span>
                       <span className="block font-medium">{preference.label}</span>
-                      <span className="block text-[13px] text-ink-500">{preference.description}</span>
+                      <span className="block text-[13px] text-ink-muted">{preference.description}</span>
                     </span>
                   </label>
                 </li>

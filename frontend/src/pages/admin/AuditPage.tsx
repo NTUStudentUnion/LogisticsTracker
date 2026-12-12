@@ -35,7 +35,7 @@ const ENTITY_TYPES = [
 /** "from → to" for each changed field, so a row can be expanded to show exactly what changed. */
 function ChangeList({ changes }: { changes: unknown }) {
   if (!changes || typeof changes !== "object" || Object.keys(changes).length === 0) {
-    return <p className="text-[13px] text-ink-500">No field-level details were recorded.</p>;
+    return <p className="text-[13px] text-ink-muted">No field-level details were recorded.</p>;
   }
   const show = (value: unknown) =>
     value === null || value === undefined || value === ""
@@ -49,7 +49,7 @@ function ChangeList({ changes }: { changes: unknown }) {
         const pair = Array.isArray(change) && change.length === 2 ? change : null;
         return (
           <Fragment key={field}>
-            <dt className="font-medium text-ink-500">{field.replaceAll("_", " ")}</dt>
+            <dt className="font-medium text-ink-muted">{field.replaceAll("_", " ")}</dt>
             <dd>{pair ? `${show(pair[0])} → ${show(pair[1])}` : show(change)}</dd>
           </Fragment>
         );
@@ -90,7 +90,10 @@ export function AuditPage() {
       <Card padded={false}>
         <div className="flex flex-wrap items-end gap-3 border-b border-line p-4">
           <div className="relative min-w-56 flex-1">
-            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-300" aria-hidden />
+            <Search
+              className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted"
+              aria-hidden
+            />
             <Input
               type="search"
               aria-label="Search the audit log"
@@ -113,7 +116,7 @@ export function AuditPage() {
               </option>
             ))}
           </Select>
-          <label className="text-[13px] text-ink-500">
+          <label className="text-[13px] text-ink-muted">
             From
             <Input
               type="date"
@@ -122,7 +125,7 @@ export function AuditPage() {
               onChange={(event) => set({ after: event.target.value })}
             />
           </label>
-          <label className="text-[13px] text-ink-500">
+          <label className="text-[13px] text-ink-muted">
             To
             <Input
               type="date"
@@ -156,12 +159,12 @@ export function AuditPage() {
               <tbody>
                 {entries.data.results.map((entry) => (
                   <Fragment key={entry.id}>
-                    <tr className="hover:bg-blue-50">
+                    <tr className="hover:bg-surface-hover">
                       <Td className="whitespace-nowrap">{formatDateTime(entry.created_at)}</Td>
                       <Td>{entry.actor_label || "System"}</Td>
                       <Td>
                         {entry.summary}
-                        <span className="block text-xs text-ink-500">{entry.action}</span>
+                        <span className="block text-xs text-ink-muted">{entry.action}</span>
                       </Td>
                       <Td align="right">
                         <Button
@@ -175,7 +178,7 @@ export function AuditPage() {
                       </Td>
                     </tr>
                     {open === entry.id && (
-                      <tr className="bg-page">
+                      <tr className="bg-surface-sunken">
                         <Td className="px-5 py-3" colSpan={4}>
                           <ChangeList changes={entry.changes} />
                         </Td>

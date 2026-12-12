@@ -78,7 +78,10 @@ export function EmailsPage() {
       <Card padded={false}>
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
           <div className="relative min-w-56 flex-1">
-            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-300" aria-hidden />
+            <Search
+              className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted"
+              aria-hidden
+            />
             <Input
               type="search"
               aria-label="Search emails"
@@ -110,30 +113,30 @@ export function EmailsPage() {
               </thead>
               <tbody>
                 {emails.data.results.map((email) => (
-                  <tr key={email.id} className="align-top hover:bg-blue-50">
+                  <tr key={email.id} className="align-top hover:bg-surface-hover">
                     <Td className="whitespace-nowrap">{formatDateTime(email.created_at)}</Td>
                     <Td>
                       {email.to_name || email.to_email}
                       {email.to_name && (
-                        <span className="block text-[13px] text-ink-500">{email.to_email}</span>
+                        <span className="block text-[13px] text-ink-muted">{email.to_email}</span>
                       )}
                     </Td>
                     <Td className="max-w-80">
                       {email.subject}
-                      <span className="block text-xs text-ink-500">{email.event}</span>
+                      <span className="block text-xs text-ink-muted">{email.event}</span>
                       {email.status === "failed" && email.last_error && (
-                        <span className="mt-1 block text-xs break-words text-primary-red">
-                          {email.last_error}
-                        </span>
+                        <span className="mt-1 block text-xs break-words text-danger">{email.last_error}</span>
                       )}
                     </Td>
                     <Td>
                       <Badge tone={STATUS_TONE[email.status]}>{TAB_LABELS[email.status]}</Badge>
                       {email.status === "pending" && email.attempts > 0 && (
-                        <span className="mt-1 block text-xs text-ink-500">Attempt {email.attempts + 1}</span>
+                        <span className="mt-1 block text-xs text-ink-muted">
+                          Attempt {email.attempts + 1}
+                        </span>
                       )}
                       {email.status === "sent" && email.sent_at && (
-                        <span className="mt-1 block text-xs text-ink-500">
+                        <span className="mt-1 block text-xs text-ink-muted">
                           {formatDateTime(email.sent_at)}
                         </span>
                       )}

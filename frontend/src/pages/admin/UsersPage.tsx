@@ -147,7 +147,7 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
         </div>
         <fieldset>
           <legend className="mb-1 text-[13px] font-medium">Committees</legend>
-          <p className="mb-2 text-[13px] text-ink-500">
+          <p className="mb-2 text-[13px] text-ink-muted">
             People see loans and storage for their own committees, unless their role lets them see everyone's.
           </p>
           <div className="grid max-h-48 grid-cols-2 gap-x-4 gap-y-1 overflow-y-auto rounded-lg border border-line p-3 sm:grid-cols-3">
@@ -157,7 +157,7 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
                 <label key={committee.id} className="flex cursor-pointer items-center gap-2 py-0.5">
                   <input
                     type="checkbox"
-                    className="accent-primary-blue"
+                    className="accent-brand"
                     checked={fields.committees.includes(committee.id)}
                     onChange={() => toggleCommittee(committee.id)}
                   />
@@ -243,7 +243,10 @@ export function UsersPage() {
       <Card padded={false}>
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
           <div className="relative min-w-56 flex-1">
-            <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-300" aria-hidden />
+            <Search
+              className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted"
+              aria-hidden
+            />
             <Input
               type="search"
               aria-label="Search users"
@@ -299,11 +302,11 @@ export function UsersPage() {
               </thead>
               <tbody>
                 {users.data.results.map((user) => (
-                  <tr key={user.id} className="hover:bg-blue-50">
+                  <tr key={user.id} className="hover:bg-surface-hover">
                     <Td>
                       <span className="font-medium">{user.display_name}</span>
-                      {user.id === me?.id && <span className="ml-1 text-xs text-ink-500">(you)</span>}
-                      <span className="block text-[13px] text-ink-500">{user.email}</span>
+                      {user.id === me?.id && <span className="ml-1 text-xs text-ink-muted">(you)</span>}
+                      <span className="block text-[13px] text-ink-muted">{user.email}</span>
                     </Td>
                     <Td>{user.role_name}</Td>
                     <Td className="max-w-56">{committeeNames(user)}</Td>
