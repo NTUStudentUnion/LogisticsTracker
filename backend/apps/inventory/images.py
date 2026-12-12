@@ -43,6 +43,10 @@ ALLOWED_FORMATS = ("JPEG", "PNG", "WEBP")
 # their first frame is the photo, so they are accepted as JPEG.
 _ACCEPTED = frozenset({*ALLOWED_FORMATS, "MPO"})
 
+# Greyscale modes with more than 8 bits a pixel. Of the formats we accept only PNG can produce one
+# (a 16-bit greyscale PNG is `I;16`); the rest are listed so any byte order is scaled, not clipped.
+_HIGH_BIT_MODES = frozenset({"I", "I;16", "I;16L", "I;16B", "I;16N"})
+
 ACCEPTED_TYPES_TEXT = "JPEG, PNG or WebP"
 
 # Make Pillow's own decompression-bomb guard agree with our cap (it warns above this and raises
@@ -156,12 +160,33 @@ def _pixels_only(image: Image.Image) -> Image.Image:
     without keeping the profile. Building a fresh image (rather than deleting known metadata keys)
     means nothing unknown can survive.
     """
+    if image.mode in _HIGH_BIT_MODES:
+        image = _to_eight_bit(image)
     has_alpha = image.mode in {"RGBA", "LA", "PA"} or "transparency" in image.info
     image = _to_srgb(image)
     mode = "RGBA" if has_alpha else "RGB"
     if image.mode != mode:
         image = image.convert(mode)
     return Image.frombytes(mode, image.size, image.tobytes())
+
+
+def _to_eight_bit(image: Image.Image) -> Image.Image:
+    """An 8-bit grey copy of a 16-bit (or 32-bit integer) grey picture, brightness kept.
+
+    A scanner or RAW export can write a 16-bit greyscale PNG, which Pillow reads as `I;16`. Pillow's
+    own `convert` clips every value above 255, so such a photo would come out solid white (and the
+    original is never kept, so it could not be recovered). Dividing by 256 first maps 0..65535 onto
+    0..255. The other byte orders and `I` (which Pillow used to give 16-bit PNGs) are folded into
+    `I` first, so they scale the same way.
+
+    A PNG's single "transparent colour" is a 16-bit value, which an 8-bit picture cannot hold
+    exactly, so it is dropped: the picture stays opaque rather than keying out a band of greys.
+    """
+    if image.mode not in {"I", "I;16"}:
+        image = image.convert("I")
+    grey = image.point(lambda value: value / 256).convert("L")
+    grey.info.pop("transparency", None)
+    return grey
 
 
 def _to_srgb(image: Image.Image) -> Image.Image:

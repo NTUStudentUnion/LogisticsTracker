@@ -252,7 +252,10 @@ dropped, and then the image is **rebuilt from its pixels alone** and re-encoded,
 metadata (GPS, camera, XMP, ICC) is gone by construction rather than by stripping known tags. The
 original bytes are never stored or served. Two WebP derivatives come out: `full` (longest edge at
 most 2048 px) and `thumb` (at most 400 px). Multi-frame images use their first frame; phone "MPO"
-JPEGs count as JPEG. The decoded picture is transposed and shrunk in place, and big JPEGs are
+JPEGs count as JPEG. A 16-bit greyscale PNG (Pillow's `I;16`, from a scanner or RAW export) is scaled
+to 8 bits by dividing by 256 *before* it is converted, because Pillow's `convert` clips values above 255
+and the photo would come out solid white (its single 16-bit "transparent colour" cannot be kept at 8 bits,
+so it is ignored and the picture stays opaque). The decoded picture is transposed and shrunk in place, and big JPEGs are
 decoded at a reduced size, to keep the peak memory of one upload low (a 40 megapixel PNG still
 needs roughly its own decoded size, about 120 MB, so size the container for that).
 

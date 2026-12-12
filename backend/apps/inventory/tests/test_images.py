@@ -101,6 +101,61 @@ def test_other_colour_modes_are_converted(make_image, mode):
     assert opened(result.full).mode in {"RGB", "RGBA"}
 
 
+# --- 16-bit greyscale (a scanner's or RAW export's PNG) -------------------------------------------
+def grey_at(blob: bytes, xy=(5, 5)) -> int:
+    r, g, b = opened(blob).convert("RGB").getpixel(xy)
+    assert abs(r - g) <= 2 and abs(g - b) <= 2  # still grey
+    return r
+
+
+def test_a_16_bit_greyscale_png_keeps_its_brightness(make_image):
+    data = make_image("PNG", size=(40, 30), mode="I;16", color=40000)
+    assert opened(data).mode == "I;16"  # the source really is 16-bit
+    result = images.process_upload(data)
+    # 40000 of 65535 is mid-grey (156 of 255). Clipping instead of scaling made it solid white.
+    for blob in (result.full, result.thumb):
+        assert abs(grey_at(blob) - 156) <= 4
+
+
+def test_a_16_bit_greyscale_png_keeps_its_tones(make_image):
+    source = Image.new("I;16", (40, 20), 10000)
+    # (Pasting a plain number into an I;16 picture does not store that number, so paste a picture.)
+    source.paste(Image.new("I;16", (20, 20), 60000), (20, 0))
+    assert (source.getpixel((5, 10)), source.getpixel((35, 10))) == (10000, 60000)
+    out = io.BytesIO()
+    source.save(out, "PNG")
+    stored = images.process_upload(out.getvalue()).full
+    dark, light = grey_at(stored, (5, 10)), grey_at(stored, (35, 10))
+    assert abs(dark - 39) <= 4 and abs(light - 234) <= 4  # 10000 / 256 and 60000 / 256
+
+
+def test_a_big_16_bit_greyscale_png_is_shrunk_and_scaled(make_image):
+    data = make_image("PNG", size=(3000, 1500), mode="I;16", color=65535)
+    result = images.process_upload(data)
+    assert opened(result.full).size == (images.FULL_EDGE, 1024)
+    assert grey_at(result.full, (100, 100)) >= 250  # full white stays white
+    black = images.process_upload(make_image("PNG", mode="I;16", color=0))
+    assert grey_at(black.full) <= 4  # and black stays black
+
+
+def test_a_16_bit_greyscale_png_with_a_transparent_colour_stays_opaque(make_image):
+    # The "transparent colour" is a 16-bit value an 8-bit picture cannot hold, so it is ignored.
+    data = make_image("PNG", mode="I;16", color=40000, transparency=40000)
+    assert opened(data).info.get("transparency") == 40000
+    stored = opened(images.process_upload(data).full)
+    assert stored.convert("RGBA").getpixel((5, 5))[3] == 255
+    assert abs(grey_at(images.process_upload(data).full) - 156) <= 4
+
+
+@pytest.mark.parametrize("mode", ["I", "I;16", "I;16L", "I;16B", "I;16N"])
+def test_every_high_bit_grey_mode_is_scaled_not_clipped(mode):
+    # Only `I;16` can come out of an accepted file today; the others are the same picture in
+    # another byte order (or Pillow's older `I`), so check the pixel step directly.
+    pixels = images._pixels_only(Image.new(mode, (8, 8), 40000))
+    assert pixels.mode == "RGB"
+    assert abs(pixels.getpixel((2, 2))[0] - 156) <= 1
+
+
 # --- Refused input --------------------------------------------------------------------------------
 def test_a_text_file_renamed_to_jpg_is_refused():
     error = refusal(b"This is not an image, whatever the file is called.\n" * 40)
