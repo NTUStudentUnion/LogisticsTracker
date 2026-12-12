@@ -98,6 +98,10 @@ export const router = createBrowserRouter([
                     path: "inventory",
                     lazy: page(() => import("@/pages/inventory/InventoryPage"), "InventoryPage"),
                   },
+                  {
+                    path: "inventory/:id",
+                    lazy: page(() => import("@/pages/inventory/ItemPage"), "ItemPage"),
+                  },
                 ],
               },
               {

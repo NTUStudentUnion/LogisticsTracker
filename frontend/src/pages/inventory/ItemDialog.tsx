@@ -5,7 +5,7 @@ import type { Item } from "@/api/types";
 import { Button, Checkbox, ErrorNote, Field, Input, Modal, Select, Textarea } from "@/components/ui";
 
 /** Everything an equipment change can make stale. */
-export const INVENTORY_KEYS = [["items"], ["item-options"], ["dashboard"]];
+export const INVENTORY_KEYS = [["items"], ["item"], ["item-options"], ["dashboard"]];
 
 /** Add a new item (`item` is null) or edit an existing one. Mount it only while it is open. */
 export function ItemDialog({ item, onClose }: { item: Item | null; onClose: () => void }) {

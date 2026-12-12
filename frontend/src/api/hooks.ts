@@ -89,6 +89,15 @@ export function useConditions() {
   });
 }
 
+/** One item with its photos in order. `enabled` is false for an id that is not a number. */
+export function useItem(id: number) {
+  return useQuery({
+    queryKey: ["item", id],
+    queryFn: () => call(api.GET("/api/v1/items/{id}/", { params: { path: { id } } })),
+    enabled: Number.isFinite(id),
+  });
+}
+
 /** Every active item, for pickers. (The inventory is hundreds of rows at most.) */
 export function useItemOptions(enabled = true) {
   return useQuery({

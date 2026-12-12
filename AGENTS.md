@@ -387,8 +387,8 @@ it checks what ships. Status tones are also held apart from one another by a col
 | `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `Logo.tsx` (the right lockup for the surface and theme) |
 | `layout/` | `AppShell` (sidebar, mobile drawer, user menu) |
 | `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
-| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL) |
-| `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/`, `admin/`, `settings/` |
+| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers) |
+| `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/`, `settings/` |
 | `router.tsx` | routes, `RequireAuth`, `RequirePermission`, lazy pages, error screen |
 
 ### Frontend conventions
@@ -405,7 +405,9 @@ it checks what ships. Status tones are also held apart from one another by a col
   routes with `can()` / `RequirePermission`; the API enforces regardless. Show only the workflow
   actions the API's `actions` flags allow.
 - **Dialogs** that hold form state are mounted only while open, so they reset each time. Use the
-  app's `Modal` / `ConfirmDialog`; never `window.confirm` or `alert`. The mobile navigation drawer in
+  app's `Modal` / `ConfirmDialog`; never `window.confirm` or `alert`. Dialogs are opened from state, not a Radix
+  trigger, so `Modal` (and any other `Dialog.Content`, via `useRestoreFocus()`) puts focus back on the button
+  that opened it when it closes. The mobile navigation drawer in
   `AppShell` is a Radix `Dialog` too (focus lands on its close button, Tab stays inside, Escape or a tap on
   the backdrop closes it, focus returns to the menu button, and there is no focusable backdrop button); it
   closes itself if the window widens past `lg`, so a hidden drawer can never leave the page modal.
@@ -416,6 +418,25 @@ it checks what ships. Status tones are also held apart from one another by a col
   `theme/tokens.test.ts`; where the ring would be clipped, move it instead (menu items use
   `focus-visible:-outline-offset-2`, which draws it inside the item).
 - Use `cn()` (clsx + tailwind-merge) for class names. New pages are lazy routes in `router.tsx`.
+
+### Equipment photos in the UI (`pages/inventory/`)
+
+- **The item page** is the route `/inventory/:id` (`ItemPage`, behind the same `inventory.view` /
+  `inventory.manage` gate as the list). It shows the stock numbers and details, and the gallery. It reads
+  `GET /api/v1/items/{id}/` (`useItem`, query key `["item", id]`), whose `images[]` are in order; the first
+  is the cover. Item changes invalidate `["items"]` and `["item"]` (`INVENTORY_KEYS`).
+- **`ItemGallery`** shows the photos in fixed-shape boxes (`aspect-[4/3]`, `object-contain`, so nothing is
+  cropped and the page does not jump as they load). Each photo's alt text is `photoAlt(...)` ("Folding table,
+  photo 2 of 5"); the caption is shown beside it as a `figcaption`, so it is not repeated in the alt.
+- **`PhotoLightbox`** is a Radix `Dialog` mounted only while open: arrow keys, the two buttons and a sideways
+  swipe move between photos (wrapping at the ends), Escape closes, Tab stays inside, the caption is always
+  visible, and the caption block is a polite live region so changing photo is announced. The thumbnail
+  (already cached) stands in while the full-size photo loads; the neighbours are preloaded. It uses only
+  surface tokens, never a black backdrop, so it follows the theme.
+- **`lib/images.ts`** mirrors the server's limits (`MAX_IMAGES_PER_ITEM`, `MAX_UPLOAD_BYTES`,
+  `CAPTION_MAX_LENGTH`; keep them equal to `apps/inventory/images.py`) and holds the pure helpers with their
+  tests: `photoProblem` / `planUploads` (pre-upload checks with plain-English reasons), `moveId` / `canMove`
+  (reordering), `photoAlt`, `formatFileSize`. The server remains the authority.
 
 ## 9. Data model
 
