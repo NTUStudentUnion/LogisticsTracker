@@ -21,7 +21,11 @@ Logistics Tracker"). The spreadsheet has four working tabs, which map to app mod
 
 Beyond the spreadsheet, the system adds: Microsoft sign-in, invite-only users, configurable roles
 with committee scoping, a self-service request and approval workflow, email notifications with
-per-user preferences, equipment photos (up to eight per item) and an audit log.
+per-user preferences, equipment photos (up to eight per item), an audit log, and **AI assistant
+access**: a person makes a personal access key and their assistant (Claude Code, an editor, any
+Model Context Protocol client) can look things up and carry out the loan and storage workflow *as
+that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guide is
+`docs/mcp.md`; the design is section 7.
 
 ## 2. Product decisions (already agreed with the owner, do not re-litigate)
 
@@ -47,6 +51,20 @@ per-user preferences, equipment photos (up to eight per item) and an audit log.
   `inventory.view` sees them; retired items keep theirs. Only JPEG, PNG and WebP are accepted (no
   SVG, GIF or HEIC), up to 10 MB each. Photos are private: they are only served by an
   authenticated API endpoint, never by a public URL. See section 7, "Equipment photos".
+- **AI assistants (MCP): read and act.** The owner chose "MCP server, full workflow". A person's AI
+  assistant may look things up **and** carry out the loan and storage workflow, including, for staff
+  whose role allows it, approving, rejecting, handing over and recording returns. It acts **as that
+  person**, with exactly their *current* role permissions and committees, through a personal access
+  key that the person makes themselves on their Profile page (any signed-in person, no permission to
+  hold; *Read only* is the default, *Read and act* is a deliberate choice; 30, 90 or 365 days and never
+  longer; ten working keys at most). A key works **only** at `POST /api/mcp`, never on the REST API,
+  and a session never works there. There is **no OAuth**: assistants are configured with a header,
+  and a hosted connector that only offers "sign in" cannot use it (a stated limit, said plainly in
+  the app and in `docs/mcp.md`). Out of scope: editing inventory, the catalogue, users, roles or
+  settings; photo upload and image bytes; anything about keys (an assistant can never widen its own
+  access); an OAuth server; sessions and streaming. Everything done through a key is audited as
+  `via` "MCP: <key name>". Administrators can switch the endpoint off (`MCP_ENABLED`) and cut a
+  person's keys off by deactivating them. See section 7, "The MCP endpoint".
 - **Language**: British English in UI copy, code comments and docs.
 
 ## 3. Tech stack
@@ -54,7 +72,8 @@ per-user preferences, equipment photos (up to eight per item) and an audit log.
 | Layer | Choice |
 |---|---|
 | Backend | Python, Django, Django REST Framework, drf-spectacular (OpenAPI), PostgreSQL |
-| Auth | Server-side Microsoft OAuth (`msal`), Django session cookie, same-origin SPA (no tokens in the browser) |
+| Auth | Server-side Microsoft OAuth (`msal`), Django session cookie, same-origin SPA (no tokens in the browser). Personal access keys (SHA-256 stored) exist for one purpose only: they authenticate the MCP endpoint |
+| AI assistants | Model Context Protocol over Streamable HTTP (JSON responses only, stateless), JSON-RPC 2.0 written by hand in plain Django (no MCP SDK), tool arguments checked with `jsonschema`, per-key rate limit in Django's cache |
 | Background work | PostgreSQL-backed email outbox plus a single `worker` process (no Redis, no Celery) |
 | Images and media | Pillow (decode, re-encode, strip metadata); Django `STORAGES` with the filesystem (default) or Google Cloud Storage (`django-storages[google]`), chosen by `MEDIA_BACKEND` |
 | Frontend | React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS (NTUSU tokens), Radix UI primitives |
@@ -69,9 +88,10 @@ README.md              short human intro and quick start
 compose.yaml           DEV stack (hot reload, Mailpit, bind mounts, `media` volume for photos)
 compose.prod.yaml      PRODUCTION stack (built images, Caddy, restart policies, `media` volume)
 .env.example           every environment variable, documented
-backend/               Django project (see backend/README or section 6)
+backend/               Django project (commands in section 6, architecture in section 7)
 frontend/              React SPA
 deploy/                Caddyfile, backup and restore scripts (database and photos), deployment notes
+docs/mcp.md            the people's guide to AI assistant access (keys, clients, prompts, safety, limits)
 docs/reference/        the original spreadsheet, kept for reference
 ```
 
@@ -147,6 +167,7 @@ The dev `api` runs as root, so the volume needs no setup; the production image d
 |---|---|
 | http://localhost:5173 | The SPA (Vite; proxies `/api`, `/static`, `/django-admin` to the API) |
 | http://localhost:8000 | The API directly; schema at `/api/schema/` |
+| http://localhost:8000/api/mcp | The MCP endpoint for AI assistants (`POST` only, needs an access key; also reachable through Vite at `http://localhost:5173/api/mcp`, which is what the Profile page offers). Not in the schema. See section 7 |
 | http://localhost:8025 | Mailpit, which catches all outgoing email |
 
 Sign in with the **dev login** shortcut (only while `DEBUG` and `DEV_LOGIN_ENABLED` are on). The seed
@@ -160,6 +181,7 @@ After changing `frontend/package.json` or `yarn.lock`, renew the container's dep
 ```sh
 docker compose exec api pytest -q                   # whole suite (uses the dev database server)
 docker compose exec api pytest apps/loans -q        # one app
+docker compose exec api pytest apps/mcp apps/accounts -q   # the MCP endpoint, its tools, and access keys
 docker compose exec api ruff check .
 docker compose exec api ruff format --check .       # drop --check to fix
 docker compose exec api python manage.py makemigrations --check --dry-run
@@ -168,6 +190,11 @@ docker compose exec api python manage.py run_worker --once   # one pass of jobs 
 docker compose exec api python manage.py prune_item_images --dry-run  # stray photo files (safety net)
 docker compose run --rm --no-deps api uv add <package>       # then rebuild: docker compose build
 ```
+
+To try the MCP endpoint by hand (make a key for the dev admin, call it with `curl`, or run a real client)
+see "Trying it by hand" in section 7; `docs/mcp.md` has the commands for each client. Changing
+`MCP_ENABLED` or `MCP_RATE_LIMIT_PER_MINUTE` needs the `api` container **recreated**
+(`docker compose up -d`), because `docker compose restart` keeps the old environment.
 
 ### Frontend (from `frontend/`)
 
@@ -381,7 +408,11 @@ and is not part of the REST API.
 workflow as that person, using a personal access token (previous section). It is plain Django, not
 DRF, and speaks the Model Context Protocol over Streamable HTTP. The spec was read at
 https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; revisions 2025-11-25,
-2025-06-18 and 2025-03-26 are served too).
+2025-06-18 and 2025-03-26 are served too). The product decision behind it is in section 2; the guide for
+the people who use it (making a key, connecting each client, example requests, safety, limits and a
+table of what each status means) is `docs/mcp.md`; running it and cutting a key off is
+`deploy/README.md`, section 7. **Keep `docs/mcp.md` equal to this section**: when a tool, a limit, a
+status code or a setting changes, change it there too.
 
 | File | Role |
 |---|---|
@@ -402,8 +433,8 @@ is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_n
 `Cache-Control: no-store`, so a client that only reads JSON-RPC can read it.
 
 1. **Kill switch.** `MCP_ENABLED` false is a `404` for every method and caller, as if the route were not
-   there. Keys stay valid and work again when it is switched back on. It is read at start-up, so it
-   takes an `api` restart.
+   there. Keys stay valid and work again when it is switched back on. It is read at start-up, so the `api`
+   container has to be recreated (`docker compose up -d`; a plain `restart` keeps its old environment).
 2. **`Origin`** (`origin.py`). Absent is fine (SDKs, scripts and desktop clients send none). Present, it
    must be `PUBLIC_BASE_URL`, an entry of `CSRF_TRUSTED_ORIGINS` (a `https://*.example.com` wildcard
    works as it does there), or, only while `DEBUG` is on, a loopback address on any port; otherwise
@@ -462,24 +493,44 @@ curl -s http://127.0.0.1:8000/api/mcp -H "Authorization: Bearer $KEY" -H "Conten
 ```
 
 The test suite uses no real MCP client. After changing the protocol layer, run one by hand, from a
-scratch directory **outside the repository**: the Python SDK in a throwaway container on the Compose
-network (`MSYS_NO_PATHCONV=1 docker run --rm --network logistics-tracker_default -v <dir>:/work:ro
-python:3.13-slim sh -c "pip install mcp && python /work/client.py"`, the URL being
-`http://api:8000/api/mcp`; `mcp` 2.x is `Client(streamable_http_client(url, http_client=
-create_mcp_http_client(headers={"Authorization": ...})), mode="auto" | "legacy" | "2026-07-28")`, and
-`pip install 'mcp<2'` gives the 1.x handshake client), and `@modelcontextprotocol/sdk` (1.x, which opens
-with `initialize`) under `node` on the host against `http://127.0.0.1:8000/api/mcp`. On 13 Dec 2026 these
-all connected and listed and called `whoami`, and got `-32602` for an unknown tool and (before the fix recorded
-in section 15) for bad arguments, which they now get as an `isError` result: Python SDK 2.3.0 in all three
-modes (negotiating 2026-07-28, 2025-11-25 and 2026-07-28), Python SDK 1.30.0, TypeScript SDK 1.32.2
-(2025-11-25). The MCP Inspector CLI (`@modelcontextprotocol/inspector --cli ... --transport http --header
-"Authorization: Bearer ..."`, 2.13.0) lists and calls tools too; given a key that is refused it tries OAuth
-(there is none, see section 15) and stops saying it needs a terminal. The same clients (a member's key, staff's key and a read-only key
-on the dev stack) also took a loan from request to final return and a storage entry from request to
-completion through the write tools, were refused where they should be (a member's `approve_loan`, a
-read-only key's `request_loan`, a take-out larger than what is stored, a missing `reason`), and the emails
-reached Mailpit through the worker; the dev data that run left (an item "MCP live stool", a few loans and
-entries, two "mcp-live-*" users) is harmless and its keys were revoked.
+scratch directory **outside the repository**:
+
+- the Python SDK in a throwaway container on the Compose network (`MSYS_NO_PATHCONV=1 docker run --rm
+  --network logistics-tracker_default -v <dir>:/work:ro python:3.13-slim sh -c "pip install mcp && python
+  /work/client.py"`, the URL being `http://api:8000/api/mcp`; `mcp` 2.x is `Client(streamable_http_client(url,
+  http_client=create_mcp_http_client(headers={"Authorization": ...})), mode="auto" | "legacy" |
+  "2026-07-28")`, and `pip install 'mcp<2'` gives the 1.x handshake client);
+- `@modelcontextprotocol/sdk` (1.x, which opens with `initialize`) under `node` on the host against
+  `http://127.0.0.1:8000/api/mcp`;
+- the MCP Inspector's command line, which needs only Node: `npx @modelcontextprotocol/inspector --cli
+  http://127.0.0.1:8000/api/mcp --transport http --header "Authorization: Bearer $KEY" --method tools/list`
+  (or `--method tools/call --tool-name search_inventory --tool-arg q=table`). `npx` prints the command it
+  runs, key included, so use a throwaway key and revoke it. Given a key that is refused it tries OAuth (there
+  is none, see section 15) and stops saying it needs a terminal.
+
+**What has been verified with real clients, and what has not.** On 13 Dec 2026, against the dev stack:
+
+- Python SDK 2.3.0 (modes `auto`, `legacy` and `2026-07-28`, negotiating 2026-07-28, 2025-11-25 and
+  2026-07-28), Python SDK 1.30.0 and TypeScript SDK 1.32.2 (2025-11-25) connected, listed the tools, called
+  them, and got `-32602` for an unknown tool (and, before the fix recorded in section 15, for bad arguments,
+  which they now get as an `isError` result).
+- With a member's key, staff's key and a read-only key the SDKs also took a loan from request to final
+  return and a storage entry from request to completion through the write tools, were refused where they
+  should be (a member's `approve_loan`, a read-only key's `request_loan`, a take-out larger than what is
+  stored, a missing `reason`), and the emails reached Mailpit through the worker. The dev data that run left
+  (an item "MCP live stool", a few loans and entries, two "mcp-live-*" users) is harmless and its keys were
+  revoked.
+- The Inspector CLI 2.13.0 listed the tools and called `whoami` and `search_inventory`.
+- `curl` (Git Bash, and Windows PowerShell's `curl.exe`) was run for the commands in `docs/mcp.md` and for
+  most of the refusals in its troubleshooting table; the kill switch, the rate limit and the `-32020` header
+  mismatch were checked in the earlier verification step and not repeated.
+
+**Not verified:** a live Claude Code, VS Code or Cursor session. `claude mcp add` was checked against
+`claude mcp add --help` (2.1.346) and Claude Code's documentation, VS Code's file against its documentation,
+and Cursor's file not at all (its documentation addresses redirected to another product's site, so the page
+could not be read). Also not verified: the Inspector's web page and releases after 2.13.0; a hosted connector
+(which cannot work, by design); the rate limit across several gunicorn workers or Cloud Run instances; and a
+production stack beyond the Caddy and gunicorn checks recorded in section 13.
 
 **What `protocol.py` does (so you do not have to rediscover it).**
 
@@ -573,7 +624,8 @@ A success has one `content` item (compact JSON text, UTF-8 not escaped) and the 
    hashes, no other people's contact details beyond what the REST API already shows this user.
 6. Add tests through `McpServer` (`make_server(user, "read" | "read_write")` in `tests/conftest.py`) and, for
    a write tool, one proving a refused or failed call leaves nothing behind. Update the permission and tool
-   notes in this file if the tool adds a concept.
+   notes in this file if the tool adds a concept, and add the tool to the tables in `docs/mcp.md` ("What the
+   assistant can and cannot do") and the tool counts in its "Who can use it" table if they change.
 
 There is deliberately **no tool for managing access keys**: keys are made and revoked in the web app by
 a signed-in person (a test checks no tool name mentions them), so an assistant cannot widen its own
@@ -978,7 +1030,12 @@ OSC Staff, Committee Member, Viewer.
 A personal access token with the `read` scope holds only the permissions flagged `read_only=True` in
 the registry: `inventory.view`, `loans.view`, `loans.view_all`, `storage.view`, `storage.view_all` and
 `audit.view`. A `read_write` token holds its owner's whole current role. See "Personal access tokens"
-in section 7.
+in section 7. Each MCP tool names the same code or codes as the REST action it mirrors (a catalogue test
+compares them with the viewsets' `permission_map`, except that the read tools name only the read-only forms,
+so a read-only key can use them all), and a tool the key may not use is not listed to it. No tool needs
+`inventory.manage`, `catalog.manage`, `users.manage`, `roles.manage`, `audit.view`, `settings.manage` or
+`notifications.ops`: there is no tool that edits equipment, the lists, people, roles or settings, and none
+for the audit log or the outbox.
 
 ## 11. Notifications
 
@@ -1004,6 +1061,14 @@ Jobs: `loan-reminders`, `storage-reminders`, `ops-digest`. Staff who record a lo
 on a committee's behalf are not emailed as the borrower; the contact and (if a member of the
 committee) the requester are.
 
+**Assistants send the same emails as the web app.** The MCP write tools call the same services as the REST
+views, so a request, approval, rejection, cancellation, hand-over, return or storage step queues exactly the
+events above, to the same people, under the same categories and per-user preferences (the person whose key it
+is counts as the actor). There is no event, category or preference for assistants, and nothing is emailed
+when an access key is made or revoked. `tests/test_tools_loan_writes.py` and `test_tools_storage_writes.py`
+compare the emails queued (event, recipient, category) by a step done through REST and through the tool.
+`docs/mcp.md` tells people that the emails are real.
+
 **To add an event:** build it in the app's `emails.py`, send with a category, add a test, and update
 this table. **To add a category:** add it to `apps/notifications/catalog.py` (no migration; choices
 are keyed by string) and this table.
@@ -1024,55 +1089,62 @@ are keyed by string) and this table.
   settings path (`apps/core/tests/test_media_config.py`), the real `GoogleCloudStorage` class
   against an in-memory bucket, and Django's `InMemoryStorage`
   (`apps/inventory/tests/test_media_storage.py`) are.
-- MCP in tests (`apps/mcp/tests/`): `conftest.py` has `mcp(secret, message, ...)`, which POSTs through
-  Django's test client to `/api/mcp` and returns a `Reply` (`status`, `body`, `result`, `error`,
-  `structured`, header access); it adds the three headers a 2026-07-28 message must carry when the body
-  declares that version (`modern(...)` / `legacy(...)` build messages, `modern_headers` the headers), and
-  takes `headers=` (a value of `None` removes one), `raw=` (exact bytes), `path=`, `client=`,
-  `authorization=` and test-client keywords such as `CONTENT_LENGTH`. `issue_key(user, scope, name)` makes
-  a key and returns `(token, secret)`, `make_server(user, scope)` the `McpServer` it would get, and
-  `temp_tool(**overrides)` registers a throwaway tool and removes it afterwards, so the guard tests that
-  walk `REGISTRY` see only real tools. An autouse fixture clears the cache, because the rate limit counts
-  there; use `freezegun` and `settings.MCP_RATE_LIMIT_PER_MINUTE` for limit tests. A test that sends a
-  hostile `Host` must also set `settings.ALLOWED_HOSTS`, or Django refuses it before the view runs and
-  the test proves nothing. The read tools are tested through `McpServer` (no HTTP) in `test_tools_*.py`:
-  `call(server, "get_item", id=3)` runs a tool, asserts it succeeded and that its text is its structure, and
-  returns the structure; `call_refused(...)` expects a failure result and returns its `{code, detail}`;
-  `make_item(...)`, `make_loan(user, [(item, qty)], state=...)` and `make_entry(user, name, qty, state=...)`
-  build equipment, loans and storage entries through the services (staff decide them); `nobody` is a user
-  whose role holds no permission. Each tool's tests compare its rows with the REST response for the same
-  person. `test_tools_matrix.py` walks every read tool: its `CATALOGUE` lists each tool and the permissions it
-  needs, written out by hand (a new read tool fails `test_the_read_tools_are_exactly_the_catalogue` until it
-  is listed), and it checks the permission matrix for five roles and both scopes, that no read tool runs an
-  `INSERT`, `UPDATE` or `DELETE`, that every list is bounded and refuses an over-large page, and that every
-  result is text and structure that agree within 64 KB. `test_tools_write_matrix.py` does the same for the
-  write tools: its `WRITE_CATALOGUE` lists each with its permissions, whether it is `destructive` and the REST
-  action it mirrors (a new write tool fails `test_the_write_tools_are_exactly_the_catalogue` until it is
-  listed, and its permissions must equal the viewset's `permission_map` entry), checks the matrix for five roles
-  and both scopes, that a refused call writes nothing, and that every string, number and array in a write
-  tool's schema is bounded. `test_tools_loan_writes.py` and `test_tools_storage_writes.py` cover the steps; the
-  helpers they share are in `tests/helpers.py`: `Untouched()` is a snapshot of loans, lines, returns, storage
-  entries, items, emails and audit entries (not the key's own `token.*` entries) to assert that a refused step
-  changed nothing, `mail()` / `audited()` read what a step queued and audited, and `effects(act)` reports both
-  so one step done through REST and through the tool can be compared. `test_workflow.py` is the end-to-end
-  test over the real endpoint (HTTP, bearer keys, JSON-RPC): a member's assistant requests a loan, staff's
-  assistant approves, hands over and records a partial and a final (damaged) return, then it checks the stock,
-  the emails queued, the `via` on every audit entry and in the audit API, and that a read-only key and a role
-  without `loans.manage` are refused; a second test runs the steps on the older protocol revision and a third
-  takes a storage request from request to take-out. `call` and `call_refused` take the tool's
-  name positionally only, because `request_storage_entry` has an argument called `name`. The write tools were
-  checked with a mutation pass (eighteen deliberate breaks such as dropping the own-committee rule or the
-  scope of a lookup, always cancelling as the requester, using another user as the actor, ignoring a date,
-  leaving a location unchecked: seventeen fail the suite, and the eighteenth, taking a return line from any
-  loan, changes nothing because the service refuses a foreign line itself). The read tools were checked with
-  a mutation pass
-  (fifteen deliberate breaks such as dropping the committee scope from a list or a lookup, using the owner
-  instead of the actor, ignoring a filter or the retired flag, leaking a photo address, broadening a
-  permission: each fails the suite). `test_protocol.py` needs no database; `test_http.py` goes through the URL
-  configuration, so the CSRF exemption, the order of the checks and the headers are tested as a client
-  meets them. The HTTP layer was checked with a mutation pass (twenty-two deliberate breaks such as
-  removing `@csrf_exempt`, the `Origin` check, the size bound, the scope check or the savepoint, each
-  of which fails the suite). **No test runs a real MCP client**; see "Trying it by hand".
+- Access keys (`apps/accounts/tests/`): `test_tokens.py` covers the format, the hash-only storage, the
+  one-time secret, expiry, revoking, an inactive owner, the cap of ten and the live permissions;
+  `test_token_api.py` covers `/api/v1/me/tokens/` and, by walking every REST endpoint with a key, that a key
+  is useless anywhere but the MCP endpoint; `test_log_redaction.py` covers the request-log redaction.
+- MCP in tests (`apps/mcp/tests/`), in four parts:
+  - **Helpers.** `conftest.py` has `mcp(secret, message, ...)`, which POSTs through Django's test client to
+    `/api/mcp` and returns a `Reply` (`status`, `body`, `result`, `error`, `structured`, header access); it adds
+    the three headers a 2026-07-28 message must carry when the body declares that version (`modern(...)` /
+    `legacy(...)` build messages, `modern_headers` the headers), and takes `headers=` (a value of `None`
+    removes one), `raw=` (exact bytes), `path=`, `client=`, `authorization=` and test-client keywords such as
+    `CONTENT_LENGTH`. `issue_key(user, scope, name)` makes a key and returns `(token, secret)`,
+    `make_server(user, scope)` the `McpServer` it would get, and `temp_tool(**overrides)` registers a
+    throwaway tool and removes it afterwards, so the guard tests that walk `REGISTRY` see only real tools. An
+    autouse fixture clears the cache, because the rate limit counts there; use `freezegun` and
+    `settings.MCP_RATE_LIMIT_PER_MINUTE` for limit tests. A test that sends a hostile `Host` must also set
+    `settings.ALLOWED_HOSTS`, or Django refuses it before the view runs and the test proves nothing.
+  - **Protocol and HTTP.** `test_protocol.py` needs no database; `test_http.py` goes through the URL
+    configuration, so the CSRF exemption, the order of the checks and the headers are tested as a client
+    meets them. The HTTP layer was checked with a mutation pass (twenty-two deliberate breaks such as
+    removing `@csrf_exempt`, the `Origin` check, the size bound, the scope check or the savepoint, each of
+    which fails the suite).
+  - **Tools, through `McpServer` (no HTTP)** in `test_tools_*.py`: `call(server, "get_item", id=3)` runs a
+    tool, asserts it succeeded and that its text is its structure, and returns the structure;
+    `call_refused(...)` expects a failure result and returns its `{code, detail}` (both take the tool's name
+    positionally only, because `request_storage_entry` has an argument called `name`); `make_item(...)`,
+    `make_loan(user, [(item, qty)], state=...)` and `make_entry(user, name, qty, state=...)` build equipment,
+    loans and storage entries through the services (staff decide them); `nobody` is a user whose role holds
+    no permission. Each read tool's tests compare its rows with the REST response for the same person.
+    `test_tools_matrix.py` walks every read tool: its `CATALOGUE` lists each tool and the permissions it needs,
+    written out by hand (a new read tool fails `test_the_read_tools_are_exactly_the_catalogue` until it is
+    listed), and it checks the permission matrix for five roles and both scopes, that no read tool runs an
+    `INSERT`, `UPDATE` or `DELETE`, that every list is bounded and refuses an over-large page, and that every
+    result is text and structure that agree within 64 KB. `test_tools_write_matrix.py` does the same for the
+    write tools: its `WRITE_CATALOGUE` lists each with its permissions, whether it is `destructive` and the
+    REST action it mirrors (a new write tool fails `test_the_write_tools_are_exactly_the_catalogue` until it
+    is listed, and its permissions must equal the viewset's `permission_map` entry), checks the matrix for
+    five roles and both scopes, that a refused call writes nothing, and that every string, number and array in
+    a write tool's schema is bounded. `test_tools_loan_writes.py` and `test_tools_storage_writes.py` cover the
+    steps; the helpers they share are in `tests/helpers.py`: `Untouched()` is a snapshot of loans, lines,
+    returns, storage entries, items, emails and audit entries (not the key's own `token.*` entries) to assert
+    that a refused step changed nothing, `mail()` / `audited()` read what a step queued and audited, and
+    `effects(act)` reports both so one step done through REST and through the tool can be compared. The read
+    tools were checked with a mutation pass (fifteen deliberate breaks such as dropping the committee scope
+    from a list or a lookup, using the owner instead of the actor, ignoring a filter or the retired flag,
+    leaking a photo address, broadening a permission: each fails the suite), and the write tools with
+    another (eighteen deliberate breaks such as dropping the own-committee rule or the scope of a lookup,
+    always cancelling as the requester, using another user as the actor, ignoring a date, leaving a location
+    unchecked: seventeen fail the suite, and the eighteenth, taking a return line from any loan, changes
+    nothing because the service refuses a foreign line itself).
+  - **End to end.** `test_workflow.py` is the workflow over the real endpoint (HTTP, bearer keys, JSON-RPC): a
+    member's assistant requests a loan, staff's assistant approves, hands over and records a partial and a
+    final (damaged) return, then it checks the stock, the emails queued, the `via` on every audit entry and in
+    the audit API, and that a read-only key and a role without `loans.manage` are refused; a second test runs
+    the steps on the older protocol revision and a third takes a storage request from request to take-out.
+  - **No test runs a real MCP client, and none reads `docs/mcp.md`**; see "Trying it by hand" in section 7
+    for what was run by hand and what was not.
 - Frontend: Vitest for pure logic (`src/**/*.test.ts`; the environment is Node, so no DOM). Verify
   pages in a browser against the dev stack (`docker compose up`). The access key helpers
   (`lib/accessKeys.test.ts`) and the audit `via` parser (`lib/audit.test.ts`) are pure, so they are
@@ -1132,18 +1204,36 @@ production stack: 2 MB of JSON to `/api/v1/loans/` and to `images/reorder/` and 
 Caddy's `413`; a 2 MB and a 4 MB upload reach the API; an 11.5 MB upload reaches the API, which
 refuses it with its own `413 file_too_large`.
 
-The MCP endpoint (`/api/mcp`) needs no route of its own in Caddy: it is under the existing `/api/*` proxy, Caddy
-passes `Authorization` through, and Caddy's 1 MB body limit applies to it as to any non-upload route (the
-view enforces its own 1 MiB as well). Caddy does answer the paths an OAuth-minded MCP client probes after a
-`401` (`/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register`) with a
-plain `404`, because this server has no OAuth and the single-page-app fallback would otherwise answer each
-with `index.html` and a `200`. All of it was checked through the repository's `Caddyfile` in a throwaway
-`caddy:2-alpine` container on the Compose network: a signed call, the trailing-slash path (no redirect), a
-`405` for `GET`, Caddy's own `413` for 1.5 MB, a chunked body reaching the view as `411`. `compose.prod.yaml` passes `MCP_ENABLED` and `MCP_RATE_LIMIT_PER_MINUTE`
-through, and `.env.example` documents them. To switch the whole endpoint off, set `MCP_ENABLED=false` and
-restart `api` (every key stays valid and works again afterwards); to stop one person's assistants at once,
-deactivate the user (the person can revoke a single key on their Profile page). The rate limit is per
-gunicorn worker, see "What the HTTP view does".
+**The MCP endpoint (`/api/mcp`)** is part of the `api` service and needs nothing else (`deploy/README.md`,
+section 7, is the operator's guide). It needs no route of its own in Caddy: it is under the existing `/api/*`
+proxy, Caddy passes `Authorization` through, and Caddy's 1 MB body limit applies to it as to any non-upload
+route (the view enforces its own 1 MiB as well). Caddy does answer the paths an OAuth-minded MCP client probes
+after a `401` (`/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`,
+`/register`) with a plain `404`, because this server has no OAuth and the single-page-app fallback would
+otherwise answer each with `index.html` and a `200`. All of it was checked through the repository's
+`Caddyfile` in a throwaway `caddy:2-alpine` container on the Compose network: a signed call, the
+trailing-slash path (no redirect), a `405` for `GET`, Caddy's own `413` for 1.5 MB, a chunked body reaching
+the view as `411`.
+
+`compose.prod.yaml` (and `compose.yaml`) pass `MCP_ENABLED` and `MCP_RATE_LIMIT_PER_MINUTE` through, and
+`.env.example` documents them. They are read when `api` starts, so a change needs the container
+**recreated** (`docker compose -f compose.prod.yaml up -d`); `restart` keeps its old environment. Ways to cut
+access, from narrow to wide:
+
+1. **One key:** its owner revokes it on their Profile page (immediate).
+2. **All of a person's keys:** deactivate the user (immediate, and it also ends their sign-in). This is
+   **reversible**: reactivating them revives every key that has not expired or been revoked. An administrator
+   cannot revoke another person's key in the app (revoking is the owner's act, see section 7), so for a key
+   that has leaked, revoke first: an operator can run `services.revoke_token(token, token.user)` from a
+   shell on the `api` container (the loop is in `deploy/README.md`; the audit entry names the owner as the
+   revoker).
+3. **Everything:** `MCP_ENABLED=false` (the endpoint answers `404`; keys stay valid and work again when it is
+   switched back; the web app is unaffected).
+
+The rate limit is per gunicorn worker, see "What the HTTP view does". Whether a key is valid is stored in the
+database, so restoring a backup restores the keys as they were then: a key revoked after the backup was taken
+works again. `api` logs one INFO line per tool call (tool name, the key's id, write or not, failed or not) and
+never an argument, a result or a key.
 
 ## 14. Gotchas
 
@@ -1235,6 +1325,12 @@ gunicorn worker, see "What the HTTP view does".
   them. Clients differ on which they show the model, so a tool must work with either.
 - **The Origin check needs a real `ALLOWED_HOSTS` in tests.** Django rejects an unlisted `Host` before
   the view, so a rebinding test that does not set `ALLOWED_HOSTS` fails for the wrong reason.
+- **The client set-up lines live in three places.** The Profile page builds them (`lib/accessKeys.ts`:
+  `claudeCodeCommand`, `jsonConfig`, `curlCommand`), and `docs/mcp.md` and `README.md` show the same ones by
+  hand. No test connects them, so change all three together. Do not suggest `--scope project` for Claude Code
+  in any of them (it writes the key into a file meant to be committed), and keep the key out of every URL.
+- **`npx @modelcontextprotocol/inspector` prints the command it runs, key included.** Use a throwaway
+  read-only key with it (and revoke it), whether you are testing or following `docs/mcp.md`.
 
 ## 15. Decisions made while building (not asked of the owner)
 
@@ -1454,6 +1550,28 @@ Recorded so they can be revisited; none contradict section 2.
   `approve_storage_entry` is the one step besides the requests that is **not** `destructive`: it only agrees to
   the entry, and nothing counts towards what is stored until it is completed. `complete_storage_entry` is
   marked, because it is the step that changes the stock.
+- **The people's guide is its own file and says what was and was not run.** `docs/mcp.md` is for committee
+  members and OSC staff (and the administrators who help them), so it has no architecture in it; this file
+  stays the engineering record. The guide's tool tables, limits and status table are kept equal to section 7
+  by hand (no test reads it). It names the clients that were actually run (the SDKs, the Inspector CLI,
+  `curl`), the ones only checked against their own documentation (Claude Code's flags, VS Code's file) and the
+  one not checked at all (Cursor's file: its documentation addresses redirected to another product's site, so
+  the page could not be read), so a reader knows how far to trust each set of instructions.
+- **The guide steers people to the safe form for each client**: VS Code's `inputs` prompt (key typed once,
+  not in the file), Claude Code's `${NAME}` expansion if a project file is wanted, `read -rs` so a key is
+  not in shell history, Cursor's global file rather than a project one, and never `--scope project`. A
+  configuration file committed to a repository is a common way for a key to leak, so the advice is aimed
+  there.
+- **Operators cut a leaked key off through the service, not with SQL.** There is no administrator revoke
+  (revoking is the owner's act, see the access-token decisions above), so `deploy/README.md` gives a shell loop
+  over `revoke_token(token, token.user)`: the rule that keys are revoked only through `services` holds and the
+  key gets its `token.revoked` entry, at the cost of the entry naming the owner as the revoker, which the guide
+  says. Deactivating a person is documented as a stop-gap, because reactivating them revives their keys.
+- **"Recreate", not "restart".** `docker compose restart` does not re-read the environment, so for the two
+  start-up settings the documents say `docker compose up -d`. An earlier version of this file said "restart".
+- **The README holds a short summary and one example, and links to the guide**, rather than a copy of it, so
+  there is one place to keep current. The example uses the development address, which is what the README's
+  other commands use.
 
 ### The access key screens (the Profile page and the Audit page)
 
