@@ -8,10 +8,11 @@ from apps.accounts.models import Role, User
 from apps.accounts.seed import seed_roles
 from apps.catalog.models import Committee
 from apps.catalog.seed import seed_catalog
+from config.media import FILESYSTEM, media_storage
 
 
 @pytest.fixture(autouse=True)
-def isolate_environment(settings):
+def isolate_environment(settings, tmp_path):
     """Tests must not depend on the container's environment: pin the settings that vary."""
     settings.DEV_LOGIN_ENABLED = False
     settings.MS_TENANT_ID = ""
@@ -19,6 +20,10 @@ def isolate_environment(settings):
     settings.MS_CLIENT_SECRET = ""
     settings.INITIAL_ADMIN_EMAIL = ""
     settings.EMAIL_TRANSPORT = "console"
+    # Photos go to a throwaway directory, whatever MEDIA_BACKEND / MEDIA_ROOT the environment says
+    # (a developer's GCS settings must never make a test touch a real bucket).
+    settings.STORAGES = {**settings.STORAGES, "default": media_storage(FILESYSTEM)}
+    settings.MEDIA_ROOT = str(tmp_path / "media")
 
 
 @pytest.fixture

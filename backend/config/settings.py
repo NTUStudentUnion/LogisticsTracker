@@ -9,6 +9,8 @@ from pathlib import Path
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
+from config.media import media_storage
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 env = environ.Env(
@@ -121,8 +123,19 @@ USE_TZ = True
 
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+# --- Media (equipment photos) -----------------------------------------------------------------
+# filesystem (default): files live under MEDIA_ROOT, a Docker volume in both Compose stacks.
+# gcs: a private Google Cloud Storage bucket; credentials come from Application Default
+# Credentials (the Cloud Run service account). See config/media.py. There is deliberately no
+# MEDIA_URL and no /media/ route: photos are only served by the authenticated API.
+# A blank value (an empty line in .env) means the default, as for the other optional settings.
+MEDIA_BACKEND = env("MEDIA_BACKEND", default="").strip().lower() or "filesystem"
+MEDIA_ROOT = env("MEDIA_ROOT", default="") or str(BASE_DIR / "media")
+GS_BUCKET_NAME = env("GS_BUCKET_NAME", default="").strip()
+
 STORAGES = {
-    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "default": media_storage(MEDIA_BACKEND, GS_BUCKET_NAME),
     "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
 }
 if DEBUG:
