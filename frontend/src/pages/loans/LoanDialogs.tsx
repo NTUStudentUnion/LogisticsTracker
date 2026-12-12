@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ApiError, api, call } from "@/api/client";
 import { LOAN_KEYS, useApiMutation, useConditions, useItemOptions } from "@/api/hooks";
 import type { Loan, LoanUpdate } from "@/api/types";
+import { ItemThumb } from "@/components/ItemThumb";
 import { Button, ErrorNote, Field, Input, Modal, Select, Textarea } from "@/components/ui";
 import { formatDate, todayISO } from "@/lib/format";
 import { LinesEditor, newLine, toLines, type LineDraft } from "./LinesEditor";
@@ -52,9 +53,12 @@ export function ApproveDialog({ loan, open, onClose }: DialogProps) {
           const item = items.data?.find((candidate) => candidate.id === line.item);
           return (
             <div key={line.id} className="flex items-center justify-between gap-3">
-              <span>
-                <span className="font-medium">{line.item_name}</span>
-                {item && <span className="block text-xs text-ink-muted">{item.available} available</span>}
+              <span className="flex min-w-0 items-center gap-3">
+                <ItemThumb src={item?.cover} name={line.item_name} size="sm" />
+                <span className="min-w-0">
+                  <span className="font-medium">{line.item_name}</span>
+                  {item && <span className="block text-xs text-ink-muted">{item.available} available</span>}
+                </span>
               </span>
               <Input
                 aria-label={`Quantity of ${line.item_name}`}

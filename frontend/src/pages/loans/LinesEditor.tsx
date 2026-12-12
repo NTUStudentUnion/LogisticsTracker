@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import type { Item } from "@/api/types";
+import { ItemThumb } from "@/components/ItemThumb";
 import { Button, Input, Select } from "@/components/ui";
 
 export interface LineDraft {
@@ -51,6 +52,13 @@ export function LinesEditor({
           const available = item ? (availableByItem?.[item.id] ?? item.available) : undefined;
           return (
             <div key={line.key} className="flex items-start gap-2">
+              {/* Hidden on a phone, where the row has no room to spare: the name matters more there. */}
+              <ItemThumb
+                src={item?.cover}
+                name={item?.name ?? ""}
+                size="sm"
+                className="hidden sm:inline-flex"
+              />
               <Select
                 aria-label={`Item ${index + 1}`}
                 value={line.item}

@@ -452,7 +452,10 @@ it checks what ships. Status tones are also held apart from one another by a col
 - **`ItemThumb`** is the small cover photo used in lists and pickers: a fixed-size box (so nothing jumps),
   `loading="lazy"`, alt text the item's name, and a neutral placeholder icon when the item has no photo or
   the picture fails to load. It takes the `cover` URL straight from the API. The inventory list puts it
-  beside the name, which links to the item page.
+  beside the name, which links to the item page. The loan item picker (`LinesEditor`, where it is hidden on
+  phones because the row has no room to spare) and the approve dialog show it too, from the `cover` the item
+  options already carry, so they cost no extra request. Storage lines are free-text names kept per committee,
+  not inventory items, so they have no photos.
 - **`lib/images.ts`** mirrors the server's limits (`MAX_IMAGES_PER_ITEM`, `MAX_UPLOAD_BYTES`,
   `CAPTION_MAX_LENGTH`; keep them equal to `apps/inventory/images.py`) and holds the pure helpers with their
   tests: `photoProblem` / `planUploads` (pre-upload checks with plain-English reasons), `moveId` / `canMove`
