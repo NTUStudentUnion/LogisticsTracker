@@ -288,14 +288,31 @@ def test_a_post_needs_no_csrf_token_because_it_never_uses_the_session(mcp, secre
     assert reply.status == 401
 
 
-def test_using_the_key_records_when_it_was_last_used(mcp, issue_key, member):
+def test_using_the_key_records_when_it_was_last_used(
+    mcp, issue_key, member, django_capture_on_commit_callbacks
+):
     token, secret = issue_key(member, "read")
     token.refresh_from_db()
     token.last_used_at = None
     token.save()
-    mcp(secret, WHOAMI)
+    # Written once the request's transaction commits, not while the tool call is still running
+    # (see `services._touch_last_used`); the test's own transaction never commits, so run it here.
+    with django_capture_on_commit_callbacks(execute=True) as queued:
+        mcp(secret, WHOAMI)
+    assert len(queued) == 1
     token.refresh_from_db()
     assert token.last_used_at is not None
+
+
+def test_a_refused_call_does_not_mark_the_key_as_used(
+    mcp, issue_key, member, django_capture_on_commit_callbacks
+):
+    token, secret = issue_key(member, "read")
+    with django_capture_on_commit_callbacks(execute=True) as queued:
+        assert mcp(None, WHOAMI, authorization="Bearer " + secret[:-3] + "xyz").status == 401
+    assert queued == []
+    token.refresh_from_db()
+    assert token.last_used_at is None
 
 
 # --- Body size and shape -----------------------------------------------------------------------

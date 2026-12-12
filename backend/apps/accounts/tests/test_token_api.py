@@ -199,11 +199,14 @@ def test_the_list_says_whether_each_key_is_active_expired_or_revoked(member, api
 
 
 @pytest.mark.django_db
-def test_the_list_shows_when_a_key_was_last_used(member, api_client):
+def test_the_list_shows_when_a_key_was_last_used(
+    member, api_client, django_capture_on_commit_callbacks
+):
     client = api_client(member)
     body = create(client).json()
     assert client.get(URL).json()[0]["last_used_at"] is None
-    assert services.authenticate_bearer(body["token"]) is not None
+    with django_capture_on_commit_callbacks(execute=True):  # the write is made at commit
+        assert services.authenticate_bearer(body["token"]) is not None
     assert client.get(URL).json()[0]["last_used_at"] is not None
 
 

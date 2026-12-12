@@ -220,11 +220,23 @@ def authenticate_bearer(raw: str | None) -> tuple[AccessToken, User] | None:
 
 
 def _touch_last_used(token: AccessToken, now) -> None:
-    """Record that the token was used, at most once per `LAST_USED_RESOLUTION`."""
+    """Record that the token was used, at most once per `LAST_USED_RESOLUTION`.
+
+    The write is made when the surrounding transaction commits (at once if there is none), not
+    where it is asked for. Requests run in a transaction (`ATOMIC_REQUESTS`), and an `UPDATE` takes
+    the row's lock until that transaction ends, which would be after the tool call itself: parallel
+    calls from one assistant would queue behind the first, and revoking the key would wait for it.
+    Written after the commit, the lock is held for a moment. The cost is that a request that is
+    rolled back (an internal error) leaves no mark, which is right: it did not complete."""
     last = token.last_used_at
     if last is not None and now - last < LAST_USED_RESOLUTION:
         return
-    # A conditional update, so two calls arriving together write once and no row is locked for long.
+    # `robust`: a failure to note the time must never turn an answered request into an error.
+    transaction.on_commit(lambda: _write_last_used(token, now), robust=True)
+
+
+def _write_last_used(token: AccessToken, now) -> None:
+    # A conditional update, so two calls arriving together write once.
     cutoff = now - LAST_USED_RESOLUTION
     stale = Q(last_used_at__isnull=True) | Q(last_used_at__lte=cutoff)
     if AccessToken.objects.filter(stale, pk=token.pk).update(last_used_at=now):

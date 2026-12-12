@@ -6,9 +6,11 @@ The API side (session-only management, one-time reveal, rejection by every REST 
 
 import hashlib
 import re
+import threading
 from datetime import timedelta
 
 import pytest
+from django.db import connections, transaction
 from django.utils import timezone
 from django.views.debug import SafeExceptionReporterFilter
 from freezegun import freeze_time
@@ -331,30 +333,143 @@ def test_deleting_a_user_deletes_their_tokens(make_user):
 
 
 # --- last_used_at -------------------------------------------------------------------------------
+def last_used(issued):
+    return AccessToken.objects.get(pk=issued.token.pk).last_used_at
+
+
 @pytest.mark.django_db
-def test_last_used_is_set_on_first_use_then_at_most_once_a_minute(issued):
+def test_last_used_is_set_on_first_use_then_at_most_once_a_minute(
+    issued, django_capture_on_commit_callbacks
+):
+    """The write happens at commit, so each "request" here commits (`execute=True`)."""
     start = timezone.now().replace(microsecond=0)
-    assert AccessToken.objects.get(pk=issued.token.pk).last_used_at is None
+    assert last_used(issued) is None
 
-    with freeze_time(start):
-        services.authenticate_bearer(issued.secret)
-    assert AccessToken.objects.get(pk=issued.token.pk).last_used_at == start
+    def request_at(moment):
+        with freeze_time(moment), django_capture_on_commit_callbacks(execute=True):
+            services.authenticate_bearer(issued.secret)
 
-    with freeze_time(start + timedelta(seconds=59)):
-        services.authenticate_bearer(issued.secret)
-    assert AccessToken.objects.get(pk=issued.token.pk).last_used_at == start
-
-    with freeze_time(start + timedelta(seconds=61)):
-        services.authenticate_bearer(issued.secret)
-    assert AccessToken.objects.get(pk=issued.token.pk).last_used_at == start + timedelta(seconds=61)
+    request_at(start)
+    assert last_used(issued) == start
+    request_at(start + timedelta(seconds=59))
+    assert last_used(issued) == start
+    request_at(start + timedelta(seconds=61))
+    assert last_used(issued) == start + timedelta(seconds=61)
 
 
 @pytest.mark.django_db
-def test_a_burst_of_calls_writes_last_used_once(issued, django_assert_num_queries):
-    services.authenticate_bearer(issued.secret)  # the first call writes
+def test_a_burst_of_calls_writes_last_used_once(
+    issued, django_assert_num_queries, django_capture_on_commit_callbacks
+):
+    with django_capture_on_commit_callbacks(execute=True):
+        services.authenticate_bearer(issued.secret)  # the first call writes
     # A later call inside the minute is a single read: no UPDATE, no extra lookups.
-    with django_assert_num_queries(1):
+    with django_assert_num_queries(1), django_capture_on_commit_callbacks() as later:
         assert services.authenticate_bearer(issued.secret) is not None
+    assert later == []  # and it did not even ask for one at commit
+
+
+@pytest.mark.django_db
+def test_the_last_used_write_waits_for_the_commit_so_the_token_row_is_not_locked_meanwhile(
+    issued, django_capture_on_commit_callbacks
+):
+    """An `UPDATE` holds the row's lock until its transaction ends. Requests are one transaction
+    each, so writing at once would hold the key's row for the whole tool call."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(connection) as during, django_capture_on_commit_callbacks() as later:
+        services.authenticate_bearer(issued.secret)
+    assert [q["sql"] for q in during.captured_queries if q["sql"].startswith("UPDATE")] == []
+    assert len(later) == 1 and last_used(issued) is None  # queued, not written
+
+    with CaptureQueriesContext(connection) as at_commit:
+        later[0]()
+    assert [q["sql"] for q in at_commit.captured_queries if q["sql"].startswith("UPDATE")]
+    assert last_used(issued) is not None
+
+
+@pytest.mark.django_db
+def test_a_request_that_is_rolled_back_leaves_no_last_used_mark(
+    issued, django_capture_on_commit_callbacks
+):
+    with (
+        django_capture_on_commit_callbacks(execute=True) as callbacks,
+        pytest.raises(RuntimeError),
+        transaction.atomic(),
+    ):
+        services.authenticate_bearer(issued.secret)
+        raise RuntimeError("the request failed")
+    assert callbacks == [] and last_used(issued) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_used_outside_any_transaction_it_is_written_at_once(issued):
+    services.authenticate_bearer(issued.secret)
+    assert last_used(issued) is not None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_failing_to_note_the_time_never_fails_the_request(issued, monkeypatch, caplog):
+    def broken(token, now):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(services, "_write_last_used", broken)
+    with caplog.at_level("ERROR"), transaction.atomic():
+        assert services.authenticate_bearer(issued.secret) is not None  # the commit still happens
+    assert "disk full" in caplog.text  # logged by Django, not raised
+    assert last_used(issued) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_requests_with_one_key_do_not_wait_for_each_other_or_block_a_revoke(
+    issued, member
+):
+    """The behaviour the deferred write is for. One request holds its transaction open (a slow tool
+    call) after authenticating; while it does, a second request with the same key, and the owner
+    revoking the key, must both get through. With the `UPDATE` made at once they would wait for
+    the first to finish: the second on the row lock, then for the whole call."""
+    holding, release = threading.Event(), threading.Event()
+    outcome: dict[str, object] = {}
+
+    def slow_request():
+        try:
+            with transaction.atomic():
+                services.authenticate_bearer(issued.secret)
+                holding.set()
+                release.wait(timeout=20)  # the tool call, still running
+        finally:
+            connections.close_all()
+
+    def parallel_request():
+        try:
+            with transaction.atomic():
+                outcome["second"] = services.authenticate_bearer(issued.secret) is not None
+        finally:
+            connections.close_all()
+
+    def revoke():
+        try:
+            outcome["revoked"] = services.revoke_token(issued.token, member).revoked_at is not None
+        finally:
+            connections.close_all()
+
+    slow = threading.Thread(target=slow_request)
+    slow.start()
+    try:
+        assert holding.wait(timeout=10)
+        others = [threading.Thread(target=parallel_request), threading.Thread(target=revoke)]
+        for thread in others:
+            thread.start()
+        for thread in others:
+            thread.join(timeout=8)
+        assert not any(thread.is_alive() for thread in others), "a request waited for the lock"
+    finally:
+        release.set()
+        slow.join(timeout=20)
+    # The revoke may land before or after the second request authenticates, so the second is either
+    # answered or refused; what matters is that neither waited.
+    assert outcome["revoked"] is True and "second" in outcome
 
 
 @pytest.mark.django_db

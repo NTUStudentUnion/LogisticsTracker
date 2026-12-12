@@ -365,7 +365,11 @@ and is not part of the REST API.
 - **Authentication** (`authenticate_bearer`) answers `None` for an unknown, malformed, revoked or
   expired token and for one whose owner is inactive; the caller answers one identical `401`, so nobody
   learns which. It looks the token up by hash. `last_used_at` is written at most once a minute with a
-  conditional `UPDATE`.
+  conditional `UPDATE`, **made in `transaction.on_commit`** (at once when there is no transaction): the
+  request runs in one transaction, so an `UPDATE` made where it is asked for would hold the key's row lock
+  for the whole tool call, queueing parallel calls from the same assistant and making a revoke wait. A
+  request that is rolled back therefore leaves no mark; tests that look at `last_used_at` need
+  `django_capture_on_commit_callbacks(execute=True)`.
 - **Limits.** At most 10 active (not revoked, not expired) tokens per person (`MAX_ACTIVE_TOKENS`, a
   `409` `token_limit`; the owner's row is locked so two requests cannot both slip under). Expiry is
   30, 90 (default) or 365 days (`TOKEN_EXPIRY_DAYS`); there is no never-expiring token. The name is
