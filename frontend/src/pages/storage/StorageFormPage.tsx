@@ -120,8 +120,8 @@ export function StorageFormPage() {
                   className={
                     "flex-1 cursor-pointer rounded-lg border px-4 py-3 font-medium " +
                     (direction === value
-                      ? "border-primary-blue bg-blue-50 text-primary-blue"
-                      : "border-line hover:bg-blue-50")
+                      ? "border-brand bg-surface-hover text-brand"
+                      : "border-line-strong bg-surface hover:bg-surface-hover")
                   }
                 >
                   <input
@@ -134,7 +134,7 @@ export function StorageFormPage() {
                       setName("");
                       setLocation("");
                     }}
-                    className="mr-2 accent-primary-blue"
+                    className="mr-2 accent-brand"
                   />
                   {label}
                 </label>

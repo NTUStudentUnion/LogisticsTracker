@@ -70,7 +70,7 @@ function Filters({
   return (
     <div className="flex flex-wrap gap-3 border-b border-line p-4">
       <div className="relative min-w-56 flex-1">
-        <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-300" aria-hidden />
+        <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted" aria-hidden />
         <Input
           type="search"
           aria-label="Search"
@@ -132,8 +132,8 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
             onClick={() => set({ view: value })}
             className={
               view === value
-                ? "rounded-full bg-primary-blue px-3 py-1 text-[13px] font-medium text-white"
-                : "rounded-full border border-line bg-white px-3 py-1 text-[13px] font-medium text-ink-500 hover:bg-blue-50"
+                ? "rounded-full border border-brand-solid bg-brand-solid px-3 py-1 text-[13px] font-medium text-on-brand"
+                : "rounded-full border border-line-strong bg-surface px-3 py-1 text-[13px] font-medium text-ink-muted hover:bg-surface-hover"
             }
           >
             {VIEW_LABELS[value]}
@@ -171,11 +171,11 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
               </thead>
               <tbody>
                 {entries.data.results.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-blue-50">
+                  <tr key={entry.id} className="hover:bg-surface-hover">
                     <Td>
                       <Link
                         to={`/storage/requests/${entry.id}`}
-                        className="font-semibold text-primary-blue hover:underline"
+                        className="font-semibold text-brand hover:underline"
                       >
                         {entry.reference}
                       </Link>
@@ -191,9 +191,7 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
                     <Td className="whitespace-nowrap">
                       {entry.remove_by ? formatDate(entry.remove_by) : "–"}
                       {entry.days_past_removal > 0 && entry.status === "completed" && (
-                        <span className="block text-xs text-primary-red">
-                          {entry.days_past_removal} days past
-                        </span>
+                        <span className="block text-xs text-danger">{entry.days_past_removal} days past</span>
                       )}
                     </Td>
                     <Td>
@@ -271,7 +269,10 @@ function StoredTab({ showCommittee, canRequest }: { showCommittee: boolean; canR
                 name: item.name,
               });
               return (
-                <tr key={`${item.committee}-${item.location}-${item.name}`} className="hover:bg-blue-50">
+                <tr
+                  key={`${item.committee}-${item.location}-${item.name}`}
+                  className="hover:bg-surface-hover"
+                >
                   {showCommittee && <Td>{item.committee_name}</Td>}
                   <Td className="font-medium">{item.name}</Td>
                   <Td>{item.location_name}</Td>
@@ -285,7 +286,7 @@ function StoredTab({ showCommittee, canRequest }: { showCommittee: boolean; canR
                     <Td align="right">
                       <Link
                         to={`/storage/new?${preset.toString()}`}
-                        className="text-[13px] font-medium text-primary-blue hover:underline"
+                        className="text-[13px] font-medium text-brand hover:underline"
                       >
                         Request take-out
                       </Link>

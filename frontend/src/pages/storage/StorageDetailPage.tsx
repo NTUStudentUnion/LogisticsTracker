@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { useAuth } from "@/auth/AuthContext";
 import { DirectionBadge, StorageStatusBadge } from "@/components/StatusBadge";
-import { Button, Card, Detail, PageHeader, QueryGate } from "@/components/ui";
+import { Button, Card, Detail, Notice, PageHeader, QueryGate } from "@/components/ui";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { ApproveDialog, CancelDialog, CompleteDialog, EditDialog, RejectDialog } from "./StorageDialogs";
 
@@ -28,7 +28,7 @@ export function StorageDetailPage() {
   return (
     <>
       <p className="mb-2">
-        <Link to="/storage" className="text-[13px] font-medium text-primary-blue hover:underline">
+        <Link to="/storage" className="text-[13px] font-medium text-brand hover:underline">
           ← Storage
         </Link>
       </p>
@@ -75,27 +75,25 @@ export function StorageDetailPage() {
             />
 
             {entry.status === "requested" && !manager && (
-              <div className="mb-4 rounded-lg border border-line bg-yellow-100 px-4 py-3 text-yellow-800">
+              <Notice tone="warning" className="mb-4">
                 Your request is waiting for the Operations Support Committee. You will get an email as soon as
                 it is decided.
-              </div>
+              </Notice>
             )}
             {entry.status === "completed" && entry.days_past_removal > 0 && (
-              <div
-                role="alert"
-                className="mb-4 rounded-lg border border-secondary-coral bg-[#fde3de] px-4 py-3 text-[#7a2112]"
-              >
+              <Notice tone="alert" role="alert" className="mb-4">
                 These items are <strong>{entry.days_past_removal} days past</strong> their expected removal
                 date ({formatDate(entry.remove_by)}).
-              </div>
+              </Notice>
             )}
             {(entry.status === "rejected" || entry.status === "cancelled") && entry.decision_note && (
-              <Card className="mb-4 border-red-100 bg-red-50">
-                <p className="text-xs font-semibold tracking-wide text-primary-red uppercase">
-                  {entry.status === "rejected" ? "Reason for rejection" : "Note"}
-                </p>
-                <p className="mt-1 whitespace-pre-line">{entry.decision_note}</p>
-              </Card>
+              <Notice
+                tone="danger"
+                title={entry.status === "rejected" ? "Reason for rejection" : "Note"}
+                className="mb-4"
+              >
+                <p className="whitespace-pre-line">{entry.decision_note}</p>
+              </Notice>
             )}
 
             <Card className="max-w-3xl">
@@ -107,10 +105,7 @@ export function StorageDetailPage() {
                 <Detail label="Contact">
                   {entry.contact_name}
                   {entry.contact_email && (
-                    <a
-                      href={`mailto:${entry.contact_email}`}
-                      className="block text-primary-blue hover:underline"
-                    >
+                    <a href={`mailto:${entry.contact_email}`} className="block text-brand hover:underline">
                       {entry.contact_email}
                     </a>
                   )}
@@ -128,19 +123,19 @@ export function StorageDetailPage() {
                 <Detail label="Requested">
                   {formatDateTime(entry.created_at)}
                   {entry.requested_by_name && (
-                    <span className="block text-[13px] text-ink-500">by {entry.requested_by_name}</span>
+                    <span className="block text-[13px] text-ink-muted">by {entry.requested_by_name}</span>
                   )}
                 </Detail>
                 <Detail label="Decided">
                   {entry.decided_at ? formatDateTime(entry.decided_at) : null}
                   {entry.decided_by_name && (
-                    <span className="block text-[13px] text-ink-500">by {entry.decided_by_name}</span>
+                    <span className="block text-[13px] text-ink-muted">by {entry.decided_by_name}</span>
                   )}
                 </Detail>
                 <Detail label="Recorded">
                   {entry.completed_at ? formatDateTime(entry.completed_at) : null}
                   {entry.completed_by_name && (
-                    <span className="block text-[13px] text-ink-500">by {entry.completed_by_name}</span>
+                    <span className="block text-[13px] text-ink-muted">by {entry.completed_by_name}</span>
                   )}
                 </Detail>
               </dl>

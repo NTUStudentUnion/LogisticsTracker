@@ -54,9 +54,6 @@ const NOT_YET_MIGRATED: string[] = [
   "pages/admin/UsersPage.tsx",
   "pages/inventory/InventoryPage.tsx",
   "pages/settings/NotificationsPage.tsx",
-  "pages/storage/StorageDetailPage.tsx",
-  "pages/storage/StorageFormPage.tsx",
-  "pages/storage/StoragePage.tsx",
 ];
 
 function sourceFiles(): string[] {
