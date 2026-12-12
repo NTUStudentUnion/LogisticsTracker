@@ -21,6 +21,7 @@ import {
 import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
+import { Logo } from "@/components/Logo";
 import { cn } from "@/components/ui";
 
 interface NavItem {
@@ -73,7 +74,7 @@ function NavSection({
   return (
     <div>
       {title && (
-        <p className="px-3 pt-5 pb-1 text-[11px] font-semibold tracking-widest text-white/60 uppercase">
+        <p className="px-3 pt-5 pb-1 text-[11px] font-semibold tracking-widest text-sidebar-ink-muted uppercase">
           {title}
         </p>
       )}
@@ -87,9 +88,10 @@ function NavSection({
               className={({ isActive }) =>
                 cn(
                   "flex items-center gap-3 rounded-lg border-l-4 px-3 py-2 font-medium transition-colors",
+                  "focus-visible:outline-sidebar-ink",
                   isActive
-                    ? "border-secondary-yellow bg-white/10 text-white"
-                    : "border-transparent text-white/80 hover:bg-white/5 hover:text-white",
+                    ? "border-sidebar-marker bg-sidebar-active text-sidebar-ink"
+                    : "border-transparent text-sidebar-ink-muted hover:bg-sidebar-hover hover:text-sidebar-ink",
                 )
               }
             >
@@ -107,19 +109,19 @@ function UserMenu() {
   const { user, signOut } = useAuth();
   if (!user) return null;
   const item =
-    "flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 outline-none data-[highlighted]:bg-blue-100";
+    "flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-ink outline-none data-[highlighted]:bg-surface-hover";
   return (
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-white hover:bg-white/10">
+      <DropdownMenu.Trigger className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sidebar-ink hover:bg-sidebar-active focus-visible:outline-sidebar-ink">
         <span
           aria-hidden
-          className="grid size-9 shrink-0 place-items-center rounded-full bg-white/15 font-semibold"
+          className="grid size-9 shrink-0 place-items-center rounded-full bg-sidebar-active font-semibold"
         >
           {user.display_name.slice(0, 1).toUpperCase()}
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">{user.display_name}</span>
-          <span className="block truncate text-xs text-white/70">{user.role.name}</span>
+          <span className="block truncate text-xs text-sidebar-ink-muted">{user.role.name}</span>
         </span>
         <ChevronDown className="size-4 shrink-0" aria-hidden />
       </DropdownMenu.Trigger>
@@ -128,7 +130,7 @@ function UserMenu() {
           side="top"
           align="start"
           sideOffset={6}
-          className="z-50 min-w-56 rounded-card border border-line bg-white p-1 shadow-xl"
+          className="z-50 min-w-56 rounded-card border border-line bg-surface-raised p-1 text-ink shadow-xl"
         >
           <DropdownMenu.Item asChild>
             <Link to="/settings/profile" className={item}>
@@ -156,13 +158,13 @@ export function AppShell() {
   const close = () => setOpen(false);
 
   const sidebar = (
-    <div className="flex h-full flex-col bg-primary-blue">
+    <div className="flex h-full flex-col bg-sidebar text-sidebar-ink">
       <div className="px-5 pt-6 pb-4">
         <Link to="/" onClick={close} aria-label="NTUSU Store Room Logistics, home">
-          {/* The logo is used as supplied: white version on the primary blue, never recoloured. */}
-          <img src="/brand/ntusu-lockup-2-light.png" alt="NTUSU" className="h-11 w-auto" />
+          {/* The logo is used as supplied: the white lockup on the sidebar's blue, never recoloured. */}
+          <Logo on="sidebar" alt="NTUSU" className="h-11 w-auto" />
         </Link>
-        <p className="mt-3 text-[11px] font-semibold tracking-widest text-white/70 uppercase">
+        <p className="mt-3 text-[11px] font-semibold tracking-widest text-sidebar-ink-muted uppercase">
           Store Room Logistics
         </p>
       </div>
@@ -170,7 +172,7 @@ export function AppShell() {
         <NavSection items={MAIN_NAV} onNavigate={close} />
         <NavSection title="Administration" items={ADMIN_NAV} onNavigate={close} />
       </nav>
-      <div className="border-t border-white/10 p-3">
+      <div className="border-t border-sidebar-line p-3">
         <UserMenu />
       </div>
     </div>
@@ -182,17 +184,17 @@ export function AppShell() {
       <aside className="fixed inset-y-0 left-0 hidden w-64 lg:block">{sidebar}</aside>
 
       {/* Mobile top bar and drawer */}
-      <div className="sticky top-0 z-30 flex items-center justify-between bg-primary-blue px-4 py-3 lg:hidden">
+      <div className="sticky top-0 z-30 flex items-center justify-between bg-sidebar px-4 py-3 lg:hidden">
         <button
           type="button"
           aria-label="Open menu"
           aria-expanded={open}
           onClick={() => setOpen(true)}
-          className="rounded-lg p-1 text-white hover:bg-white/10"
+          className="rounded-lg p-1 text-sidebar-ink hover:bg-sidebar-active focus-visible:outline-sidebar-ink"
         >
           <Menu className="size-6" aria-hidden />
         </button>
-        <img src="/brand/ntusu-lockup-2-light.png" alt="NTUSU" className="h-8 w-auto" />
+        <Logo on="sidebar" alt="NTUSU" className="h-8 w-auto" />
         <span className="size-8" aria-hidden />
       </div>
       {open && (
@@ -200,7 +202,7 @@ export function AppShell() {
           <button
             type="button"
             aria-label="Close menu"
-            className="absolute inset-0 bg-neutral-dark/50"
+            className="absolute inset-0 bg-scrim"
             onClick={close}
           />
           <aside className="absolute inset-y-0 left-0 w-72 max-w-[85vw]">
@@ -209,7 +211,7 @@ export function AppShell() {
               type="button"
               aria-label="Close menu"
               onClick={close}
-              className="absolute top-4 right-3 rounded-lg p-1 text-white hover:bg-white/10"
+              className="absolute top-4 right-3 rounded-lg p-1 text-sidebar-ink hover:bg-sidebar-active focus-visible:outline-sidebar-ink"
             >
               <X className="size-5" aria-hidden />
             </button>

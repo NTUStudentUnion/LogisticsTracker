@@ -88,9 +88,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   if (me.isPending) return <Spinner label="Loading" />;
   if (me.isError) {
     return (
-      <div className="mx-auto mt-24 max-w-md rounded-card border border-line bg-white p-6 text-center shadow-card">
+      <div className="mx-auto mt-24 max-w-md rounded-card border border-line bg-surface p-6 text-center shadow-card">
         <h1 className="section-title">Cannot reach the server</h1>
-        <p className="mt-2 text-ink-500">Please check your connection and reload the page.</p>
+        <p className="mt-2 text-ink-muted">Please check your connection and reload the page.</p>
       </div>
     );
   }

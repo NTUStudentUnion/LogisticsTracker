@@ -3,7 +3,8 @@ import { useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { ME_KEY, useAuth } from "@/auth/AuthContext";
-import { Button, ErrorNote, Spinner } from "@/components/ui";
+import { Logo } from "@/components/Logo";
+import { Button, ErrorNote, Spinner, buttonClass, cn } from "@/components/ui";
 
 const SIGN_IN_ERRORS: Record<string, string> = {
   not_invited:
@@ -70,10 +71,10 @@ function DevSignIn({ next }: { next: string }) {
 
   return (
     <section aria-labelledby="dev-sign-in" className="mt-6 border-t border-line pt-5">
-      <h2 id="dev-sign-in" className="text-[13px] font-semibold tracking-wide text-ink-500 uppercase">
+      <h2 id="dev-sign-in" className="text-[13px] font-semibold tracking-wide text-ink-muted uppercase">
         Development sign-in
       </h2>
-      <p className="mt-1 text-[13px] text-ink-500">Only available while the site runs in debug mode.</p>
+      <p className="mt-1 text-[13px] text-ink-muted">Only available while the site runs in debug mode.</p>
       {users.isPending && <Spinner />}
       {users.isError && <ErrorNote className="mt-3" error={users.error} />}
       {error && <ErrorNote className="mt-3" error={error} />}
@@ -86,7 +87,7 @@ function DevSignIn({ next }: { next: string }) {
               onClick={() => void signIn(user.email)}
             >
               <span className="truncate">{user.display_name}</span>
-              <span className="text-xs text-ink-500">{user.role}</span>
+              <span className="text-xs text-ink-muted">{user.role}</span>
             </Button>
           </li>
         ))}
@@ -110,17 +111,14 @@ export function LoginPage() {
   const message = errorCode ? (SIGN_IN_ERRORS[errorCode] ?? "Sign-in failed. Please try again.") : null;
 
   return (
-    <div className="grid min-h-screen place-items-center bg-primary-blue px-4 py-10">
-      <div className="w-full max-w-md overflow-hidden rounded-card bg-white shadow-xl">
-        <div className="h-1.5 bg-primary-red" aria-hidden />
+    <div className="grid min-h-screen place-items-center bg-sidebar px-4 py-10">
+      <div className="w-full max-w-md overflow-hidden rounded-card border border-line bg-surface shadow-xl">
+        <div className="h-1.5 bg-accent" aria-hidden />
         <div className="p-8">
-          <img
-            src="/brand/ntusu-lockup-1-colour.png"
-            alt="NTU Students' Union"
-            className="mx-auto h-24 w-auto"
-          />
+          {/* The colour lockup on a light card, the white one on a dark card; the files are never recoloured. */}
+          <Logo lockup={1} on="surface" alt="NTU Students' Union" className="mx-auto h-24 w-auto" />
           <h1 className="page-title mt-6 text-center">Store Room Logistics</h1>
-          <p className="mt-2 text-center text-ink-500">
+          <p className="mt-2 text-center text-ink-muted">
             Loans, storage and equipment for the Operations Support Committee and every committee we support.
           </p>
 
@@ -132,7 +130,7 @@ export function LoginPage() {
             {config.data?.microsoft_enabled && (
               <a
                 href={`/api/auth/microsoft/login?next=${encodeURIComponent(next)}`}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary-blue px-4 py-3 font-medium text-white hover:bg-blue-700"
+                className={cn(buttonClass("primary"), "w-full py-3")}
               >
                 Sign in with Microsoft
               </a>
@@ -142,7 +140,7 @@ export function LoginPage() {
             )}
           </div>
 
-          <p className="mt-4 text-center text-xs text-ink-500">
+          <p className="mt-4 text-center text-xs text-ink-muted">
             Access is by invitation. If you cannot sign in, ask the Operations Support Committee to invite
             your email address.
           </p>

@@ -239,6 +239,7 @@ block for the dark ones).
 - **Logos** (`public/brand/`) are copied untouched from the design system. Never recolour, crop or
   restyle them. Choose between the existing files: the `light` (white) lockup on the blue sidebar and
   on any dark surface, the `colour` one on a light surface (`dark` is the black mono version).
+  `components/Logo.tsx` picks the right one for the surface and the theme.
 - **Copy.** British English, plain words, no jargon, sentence case. Say what will happen ("The
   borrower is emailed"), and what to do about an error.
 
@@ -247,7 +248,9 @@ block for the dark ones).
 **Rule: never hard-code a colour in a component.** No hex values, no `bg-white` / `text-white` /
 `text-black`, no Tailwind palette names (`bg-blue-50`, `text-red-700`), no brand palette names
 (`text-primary-blue`), no `dark:` variant to recolour something. Use a semantic token, so the
-colour follows the theme, and the token's contrast is already checked.
+colour follows the theme, and the token's contrast is already checked. `src/theme/tokens.test.ts`
+enforces this for every source file except the screens it lists as still to be migrated (that list
+shrinks as pages move over; delete it when it is empty).
 
 Tokens are Tailwind colour names (`bg-surface`, `text-ink-muted`, `border-line-strong`, ...). Each has a
 light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
@@ -263,8 +266,8 @@ light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
 | Sidebar | `sidebar`, `sidebar-ink`, `sidebar-ink-muted`, `sidebar-hover`, `sidebar-active`, `sidebar-line`, `sidebar-marker` | The navigation sidebar and the mobile top bar. It stays a deep brand blue in both themes |
 
 The brand accents `secondary-yellow`, `secondary-coral`, `secondary-light-blue` and `secondary-teal` do not
-change with the theme and are for decoration only. `index.css` also keeps a short `@theme inline` block
-of **deprecated aliases** (`ink-500`, `primary-blue`, `blue-50`, `page`, ...) that point at the semantic
+change with the theme, so components do not use them either (the tone tokens are derived from them).
+`index.css` also keeps a short `@theme inline` block of **deprecated aliases** (`ink-500`, `primary-blue`, `blue-50`, `page`, ...) that point at the semantic
 tokens so screens not yet migrated stay legible; never use them in new code, and delete an alias once
 nothing refers to it.
 
@@ -297,7 +300,7 @@ it checks what ships. Status tones are also held apart from one another by a col
 |---|---|
 | `api/` | `schema.d.ts` (generated), `client.ts` (typed fetch with CSRF + 401 handling), `hooks.ts`, `types.ts` |
 | `auth/` | `AuthContext` (current user, `can()`, `canAny()`, sign-out) |
-| `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx` |
+| `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `Logo.tsx` (the right lockup for the surface and theme) |
 | `layout/` | `AppShell` (sidebar, mobile drawer, user menu) |
 | `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
 | `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL) |

@@ -28,10 +28,10 @@ const buttonBase =
   "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors " +
   "disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap";
 const buttonVariants: Record<ButtonVariant, string> = {
-  primary: "bg-primary-blue text-white hover:bg-blue-700",
-  secondary: "border border-line bg-white text-neutral-dark hover:bg-blue-50",
-  danger: "bg-primary-red text-white hover:bg-[#6c070c]",
-  ghost: "text-primary-blue hover:bg-blue-100",
+  primary: "bg-brand-solid text-on-brand hover:bg-brand-solid-hover",
+  secondary: "border border-line-strong bg-surface text-ink hover:bg-surface-hover",
+  danger: "bg-danger-solid text-on-danger hover:bg-danger-solid-hover",
+  ghost: "text-brand hover:bg-surface-hover",
 };
 const buttonSizes = { sm: "px-3 py-1.5 text-[13px]", md: "px-4 py-2" };
 
@@ -88,8 +88,8 @@ export function LinkButton({
 
 // --- Form controls -------------------------------------------------------------------------------
 const controlClass =
-  "w-full rounded-lg border border-line bg-white px-3 py-2 text-neutral-dark placeholder:text-ink-300 " +
-  "focus-visible:border-primary-blue disabled:bg-blue-50 disabled:text-ink-500";
+  "w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-ink placeholder:text-ink-subtle " +
+  "focus-visible:border-brand disabled:bg-surface-sunken disabled:text-ink-muted";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className, ...rest },
@@ -133,19 +133,19 @@ export function Field({
 }) {
   return (
     <label className={cn("block", className)}>
-      <span className="mb-1 block text-[13px] font-medium text-neutral-dark">
+      <span className="mb-1 block text-[13px] font-medium text-ink">
         {label}
         {required && (
-          <span className="text-primary-red" aria-hidden>
+          <span className="text-danger" aria-hidden>
             {" "}
             *
           </span>
         )}
       </span>
       {children}
-      {hint && !error && <span className="mt-1 block text-xs text-ink-500">{hint}</span>}
+      {hint && !error && <span className="mt-1 block text-xs text-ink-muted">{hint}</span>}
       {error && (
-        <span role="alert" className="mt-1 block text-xs text-primary-red">
+        <span role="alert" className="mt-1 block text-xs text-danger">
           {error}
         </span>
       )}
@@ -164,12 +164,12 @@ export function Checkbox({
       <input
         id={id}
         type="checkbox"
-        className="mt-1 size-4 shrink-0 rounded border-line accent-primary-blue"
+        className="mt-1 size-4 shrink-0 rounded border-line-strong accent-brand"
         {...rest}
       />
       <label htmlFor={id} className="cursor-pointer">
         <span className="block font-medium">{label}</span>
-        {description && <span className="block text-[13px] text-ink-500">{description}</span>}
+        {description && <span className="block text-[13px] text-ink-muted">{description}</span>}
       </label>
     </div>
   );
@@ -186,7 +186,7 @@ export function Card({
   padded?: boolean;
 }) {
   return (
-    <div className={cn("rounded-card border border-line bg-white shadow-card", padded && "p-5", className)}>
+    <div className={cn("rounded-card border border-line bg-surface shadow-card", padded && "p-5", className)}>
       {children}
     </div>
   );
@@ -205,22 +205,23 @@ export function PageHeader({
     <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
         <h1 className="page-title">{title}</h1>
-        {subtitle && <p className="mt-1 text-ink-500">{subtitle}</p>}
+        {subtitle && <p className="mt-1 text-ink-muted">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }
 
-type Tone = "neutral" | "blue" | "yellow" | "sky" | "teal" | "red" | "coral";
+/** The status tones: each is a tint with its own readable text colour, in both themes. */
+export type Tone = "neutral" | "blue" | "yellow" | "sky" | "teal" | "red" | "coral";
 const toneClass: Record<Tone, string> = {
-  neutral: "bg-[#ececf1] text-ink-500",
-  blue: "bg-blue-100 text-primary-blue",
-  yellow: "bg-yellow-100 text-yellow-800",
-  sky: "bg-sky-100 text-sky-800",
-  teal: "bg-teal-100 text-teal-800",
-  red: "bg-red-100 text-primary-red",
-  coral: "bg-[#fde3de] text-[#a3301d]",
+  neutral: "bg-tone-neutral text-tone-neutral-ink",
+  blue: "bg-tone-blue text-tone-blue-ink",
+  yellow: "bg-tone-yellow text-tone-yellow-ink",
+  sky: "bg-tone-sky text-tone-sky-ink",
+  teal: "bg-tone-teal text-tone-teal-ink",
+  red: "bg-tone-red text-tone-red-ink",
+  coral: "bg-tone-coral text-tone-coral-ink",
 };
 
 export function Badge({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
@@ -239,7 +240,7 @@ export function Badge({ tone = "neutral", children }: { tone?: Tone; children: R
 // --- States --------------------------------------------------------------------------------------
 export function Spinner({ label = "Loading" }: { label?: string }) {
   return (
-    <div role="status" className="flex items-center justify-center gap-2 py-12 text-ink-500">
+    <div role="status" className="flex items-center justify-center gap-2 py-12 text-ink-muted">
       <LoaderCircle className="size-5 animate-spin" aria-hidden />
       <span>{label}…</span>
     </div>
@@ -253,7 +254,7 @@ export function ErrorNote({ error, className }: { error: unknown; className?: st
     <div
       role="alert"
       className={cn(
-        "flex items-start gap-2 rounded-lg border border-red-100 bg-red-50 px-3 py-2 text-primary-red",
+        "flex items-start gap-2 rounded-lg border border-danger-line bg-danger-tint px-3 py-2 text-danger",
         className,
       )}
     >
@@ -275,7 +276,7 @@ export function EmptyState({
   return (
     <div className="px-6 py-12 text-center">
       <p className="section-title">{title}</p>
-      {children && <p className="mx-auto mt-1 max-w-md text-ink-500">{children}</p>}
+      {children && <p className="mx-auto mt-1 max-w-md text-ink-muted">{children}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -300,7 +301,7 @@ export function Detail({ label, children }: { label: string; children: ReactNode
   if (shown.length === 0) return null;
   return (
     <div>
-      <dt className="text-xs font-semibold tracking-wide text-ink-500 uppercase">{label}</dt>
+      <dt className="text-xs font-semibold tracking-wide text-ink-muted uppercase">{label}</dt>
       <dd className="mt-0.5 whitespace-pre-line">{shown}</dd>
     </div>
   );
@@ -328,7 +329,7 @@ export function Th({
     <th
       scope="col"
       className={cn(
-        "border-b border-line bg-blue-50 px-4 py-2.5 text-xs font-semibold tracking-wide text-ink-500 uppercase",
+        "border-b border-line bg-surface-sunken px-4 py-2.5 text-xs font-semibold tracking-wide text-ink-muted uppercase",
         align === "right" && "text-right",
         className,
       )}
@@ -376,14 +377,14 @@ export function Pagination({
   const last = Math.min(page * pageSize, count);
   return (
     <nav aria-label="Pagination" className="flex items-center justify-between gap-3 px-4 py-3">
-      <p className="text-[13px] text-ink-500">
+      <p className="text-[13px] text-ink-muted">
         {first}-{last} of {count}
       </p>
       <div className="flex items-center gap-2">
         <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
           <ChevronLeft className="size-4" aria-hidden /> Previous
         </Button>
-        <span className="text-[13px] text-ink-500">
+        <span className="text-[13px] text-ink-muted">
           Page {page} of {pages}
         </span>
         <Button variant="secondary" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>
@@ -419,14 +420,12 @@ export function Tabs<T extends string>({
             onClick={() => onChange(tab.value)}
             className={cn(
               "-mb-px border-b-2 px-4 py-2 font-medium transition-colors",
-              active
-                ? "border-primary-red text-primary-blue"
-                : "border-transparent text-ink-500 hover:text-primary-blue",
+              active ? "border-accent text-brand" : "border-transparent text-ink-muted hover:text-brand",
             )}
           >
             {tab.label}
             {tab.count !== undefined && (
-              <span className="ml-2 rounded-full bg-blue-100 px-2 py-0.5 text-xs">{tab.count}</span>
+              <span className="ml-2 rounded-full bg-surface-hover px-2 py-0.5 text-xs">{tab.count}</span>
             )}
           </button>
         );
@@ -456,11 +455,11 @@ export function Modal({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-neutral-dark/50" />
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
         <Dialog.Content
           className={cn(
             "fixed top-1/2 left-1/2 z-50 max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto",
-            "rounded-card bg-white p-6 shadow-xl",
+            "rounded-card border border-line bg-surface-raised p-6 text-ink shadow-xl",
             wide ? "max-w-2xl" : "max-w-lg",
           )}
         >
@@ -468,14 +467,14 @@ export function Modal({
             <div>
               <Dialog.Title className="section-title">{title}</Dialog.Title>
               {description ? (
-                <Dialog.Description className="mt-1 text-ink-500">{description}</Dialog.Description>
+                <Dialog.Description className="mt-1 text-ink-muted">{description}</Dialog.Description>
               ) : (
                 <Dialog.Description className="sr-only">{title}</Dialog.Description>
               )}
             </div>
             <Dialog.Close
               aria-label="Close"
-              className="rounded-lg p-1 text-ink-500 hover:bg-blue-100 hover:text-primary-blue"
+              className="rounded-lg p-1 text-ink-muted hover:bg-surface-hover hover:text-brand"
             >
               <X className="size-5" aria-hidden />
             </Dialog.Close>
@@ -565,8 +564,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             key={toast.id}
             role={toast.tone === "error" ? "alert" : "status"}
             className={cn(
-              "pointer-events-auto flex items-start gap-2 rounded-lg px-4 py-3 text-white shadow-lg",
-              toast.tone === "error" ? "bg-primary-red" : "bg-primary-blue",
+              "pointer-events-auto flex items-start gap-2 rounded-lg px-4 py-3 shadow-lg",
+              toast.tone === "error" ? "bg-danger-solid text-on-danger" : "bg-brand-solid text-on-brand",
             )}
           >
             {toast.tone === "error" ? (

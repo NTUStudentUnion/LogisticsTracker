@@ -1,7 +1,8 @@
 import type { LoanStatus, StorageStatus } from "@/api/types";
-import { Badge } from "./ui";
+import { Badge, type Tone } from "./ui";
 
-type Tone = "neutral" | "blue" | "yellow" | "sky" | "teal" | "red" | "coral";
+// Each status has a fixed tone. The tones stay distinct from one another in both themes (index.css), and
+// the label always says the status in words, so colour is never the only cue.
 
 export const LOAN_STATUS: Record<LoanStatus, { label: string; tone: Tone }> = {
   requested: { label: "Waiting for decision", tone: "yellow" },

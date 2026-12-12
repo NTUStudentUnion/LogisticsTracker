@@ -43,12 +43,12 @@ export function RequirePermission({ anyOf }: { anyOf: string[] }) {
 /** Shown instead of a blank page or a stack trace when something unexpected breaks while rendering. */
 function ErrorScreen() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-page p-6">
+    <div className="flex min-h-screen items-center justify-center bg-canvas p-6">
       <Card className="max-w-md text-center">
         <EmptyState
           title="Something went wrong"
           action={
-            <a href="/" className="font-medium text-primary-blue hover:underline">
+            <a href="/" className="font-medium text-brand hover:underline">
               Reload the app
             </a>
           }
@@ -67,7 +67,7 @@ function NotFound() {
       <EmptyState
         title="Page not found"
         action={
-          <Link to="/" className="font-medium text-primary-blue hover:underline">
+          <Link to="/" className="font-medium text-brand hover:underline">
             Go to the dashboard
           </Link>
         }
