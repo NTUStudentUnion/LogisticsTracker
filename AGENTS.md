@@ -939,7 +939,7 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
 | File | Role |
 |---|---|
 | `AccessKeysCard.tsx` | The card: a plain-words explanation, the list of keys (`useAccessKeys`, query key `ACCESS_KEYS_KEY` = `["access-keys"]`), the empty state, *Create key* and *Revoke* (`ConfirmDialog`). |
-| `CreateKeyDialog.tsx` | One `Modal` with two stages: the form (name, access, lifetime), then the one-time reveal (the key, the address, the four setup snippets). |
+| `CreateKeyDialog.tsx` | One `Modal` with two stages: the form (name, access, lifetime), then the one-time reveal (the key, the address, the four setup snippets). The reveal is a second stage, not a second dialog, because one dialog keeps one "who opened me" for `useRestoreFocus`: closing it returns focus to *Create key* with no race between a closing dialog and an opening one. |
 | `components/CopyButton.tsx` | `CopyButton` and `copyToClipboard`: the button, and a polite live region beside it that says "Key copied."; `onCopied` tells a caller a copy worked. |
 | `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `displayPrefix`, `keyNameProblem`, `warnBeforeClosing` (whether closing the reveal must ask first), and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`) and `powerShellCommand` (with `powerShellQuote`). |
 
@@ -951,7 +951,8 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
   announcement or toast contains it (`CopyButton` says "Key copied.", never the text). Checked in a real
   browser by walking the client's query and mutation caches, storage, the URL and the DOM after closing.
   **Keep it that way:** returning the whole response from the mutation function would put the key in the
-  cache.
+  cache. (Clearing the cache on close instead would leave a window and depend on every future edit
+  remembering it; returning everything but the `token` leaves nothing to clear.)
 - **The reveal.** Focus moves to the warning ("Copy this key now"), not to the key, so a screen reader
   says the key will not be shown again before anyone hears it. The key is in a read-only `Input`
   (selectable; it selects itself on focus, so Ctrl+C works), with *Copy key* beside it. If the browser
@@ -968,8 +969,10 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
   `whoami` (POSIX quoting: macOS, Linux, Git Bash) and the same call as `Invoke-RestMethod` for Windows
   PowerShell, which is needed because `curl` there is an alias of `Invoke-WebRequest` (`-s` and `-H` do
   not bind) and curl.exe loses the quotes inside a JSON body (checked against the dev API in Windows
-  PowerShell 5.1). Each has its own copy button, and the key is in the `Authorization` header and nowhere
-  else (a key in a URL would end up in logs).
+  PowerShell 5.1; `cmd.exe` is not covered). Each has its own copy button, and the key is in the
+  `Authorization` header and nowhere else (a key in a URL would end up in logs). The address is the site's
+  own origin (`mcpUrl`: `window.location.origin` plus `/api/mcp`), so the snippets are right on a laptop, a
+  staging site and production alike.
 - **Focus after a dialog.** A dialog hands focus back to the button that opened it (`useRestoreFocus`), but
   after a revoke that row's *Revoke* button is gone, and once ten keys are active *Create key* is disabled
   (a disabled button cannot hold focus), so focus would fall to the top of the page. `AccessKeysCard`
@@ -1448,11 +1451,11 @@ Recorded so they can be revisited; none contradict section 2.
   browser draws them for the active theme; their contrast is the browser's, not something we measure.
 - Audit tagging uses a context variable (`audit.via`) rather than a `via=` argument on every service
   and `record` call: the loan and storage services stay ignorant of how they were reached, and a new
-  entry point (the MCP endpoint) is tagged by one `with` around the call. `via` is a short free-text
-  label, not a foreign key, so it survives the key being revoked; the label is cut to 80 characters.
-  It names the key by its name **and its display prefix**, because key names are not unique (two keys may
-  both be called "Claude", and a leaked key may borrow a familiar name): the prefix, which the key list
-  shows too, is what says which key to revoke. The longest label (a 60-character name) is 76 characters.
+  entry point is tagged by one `with` around the call. `via` is a short free-text label, not a foreign
+  key, so it survives the key being revoked. It names the key by its name **and its display prefix**,
+  because key names are not unique (two keys may both be called "Claude", and a leaked key may borrow a
+  familiar name): the prefix, which the key list shows too, says which key to revoke. The longest label (a
+  60-character name) is 76 characters, inside the 80 the field allows (section 9, `AuditEntry`).
 - Access tokens are stored as an unsalted SHA-256 digest, not a slow password hash: the secret is 256
   bits of randomness, so there is nothing to brute-force, and the digest must be a plain indexed
   lookup because the token is the only thing the client sends (no id to find the row by). The
@@ -1461,27 +1464,22 @@ Recorded so they can be revisited; none contradict section 2.
 - A read-scope token is narrowed by permission code (`read_only` on the registry entry), not by
   trusting each tool to remember to check the scope. The default is "not read-only", so forgetting
   to flag a new permission fails closed.
-- Expiry is required and limited to 30, 90 or 365 days; revoking is soft and idempotent; the cap is ten
-  active tokens per person, so a forgotten key costs little and a runaway client cannot fill the table.
-  Revoking someone else's key is out of scope: administrators deactivate the user instead.
-- A key's name may not contain `lt_pat_`, so a person who pastes the key into the name box (the most
-  likely accident) cannot put the secret into the key list or the audit log.
-- The key list is a plain array (not paginated) that also shows revoked and expired keys, because the
-  Profile page lists them with their status; the cap of ten applies to *active* keys, so the list stays
-  short in practice. Revoking is `DELETE` (soft), idempotent (`204` again, one audit entry), and a
-  key that is not yours is a `404` rather than a `403`, so ids of other people's keys are not
-  confirmed. The `expires_in_days` field is an integer enum (30, 90, 365) in the OpenAPI schema.
+- Keys expire (30, 90 or 365 days, never "never"), at most ten may be active, and revoking is soft, so
+  a forgotten key costs little, a runaway client cannot fill the table and the audit trail keeps its
+  rows. Revoking someone else's key is out of scope: administrators deactivate the user instead. A key's
+  name may not contain `lt_pat_`, because pasting the key into the name box is the likeliest accident and
+  the name lands in lists and the audit log. The numbers and rules are in section 7.
+- The key list is a plain array that includes revoked and expired keys, because the Profile page shows
+  their status, and a key that is not yours is a `404`, not a `403`, so ids are not confirmed. The shapes
+  are in section 10.
 - The security-critical rule "a key works only at the MCP endpoint" is enforced by what the REST API
   *does not* have (no token authentication class) and proven by a walk over every endpoint, rather than
-  by a deny-list of header values that a new endpoint could forget.
+  by a deny-list of header values that a new endpoint could forget (section 7 and section 14).
 - The MCP specification moved on while this was planned: its latest revision (2026-07-28) has **no
-  `initialize` handshake and no `ping`**, carries version and capabilities on every request and has
-  `server/discover`. The brief named 2025-06-18 and 2025-03-26 as the older revisions to support, but
-  most clients in the field still open with `initialize`, so the endpoint is **dual-era**: modern
-  requests are served as the new revision describes, and `initialize` clients as the legacy revisions
-  do, both statelessly (a legacy client's "session" is just the version it puts in a header).
-  2025-11-25 is supported as well as the two named, because it sits between them and is what many
-  current SDKs speak. Nothing in the tools differs between eras.
+  `initialize` handshake and no `ping`**, yet most clients in the field still open with `initialize`, so
+  the endpoint is **dual-era** and stateless (how: section 7, "What `protocol.py` does"). The brief named
+  2025-06-18 and 2025-03-26 as the older revisions; 2025-11-25 is served as well because it sits between
+  them and is what many current SDKs speak. Nothing in the tools differs between eras.
 - The modern revision's `Mcp-Method` / `Mcp-Name` / `MCP-Protocol-Version` headers are **enforced**
   (`-32020`), not just accepted, because the spec makes them mandatory so that no intermediary and the
   server can disagree about what a request is. Legacy requests are not asked for them. Batches are
@@ -1493,47 +1491,46 @@ Recorded so they can be revisited; none contradict section 2.
 - Tools declare their access (`permissions`, `write`) in the spec and the dispatcher enforces it, rather
   than each handler checking: one rule (`registry.refusal`) serves both `tools/list` and `tools/call`
   so they cannot disagree, and a guard test walks the registry so a forgotten check on a future write
-  tool fails the build instead of being a hole. A malformed spec is an `ImproperlyConfigured` at
-  start-up, not a surprise on the first call.
-- The access check runs **before** argument validation: a tool the key cannot use is answered with
-  "You do not have permission" (an `isError` result, so the model reads it) and never with schema
-  complaints that would describe it. An unknown tool is a `-32602` protocol error, as the spec says; every
-  business failure is an `isError` result so the assistant can adjust, and so is (from revision 2025-11-25)
-  an argument that breaks the input schema: see the next item.
-- Tool arguments are validated with `jsonschema` against the very schema the assistant was shown, so
-  the contract and its enforcement cannot drift. Every input schema must be a closed object
-  (`additionalProperties: false`); results are capped at 64 KB and lists at 50 rows a page, because a
-  result goes into a model's context.
-- A tool call runs in its own savepoint and builds its result inside it, so a call that fails or whose
-  result cannot be returned leaves nothing half-written even though the HTTP request itself succeeds
-  (`ATOMIC_REQUESTS` only rolls back on an error status).
-- Handlers act as the key's real owner (`ctx.user`), so every service, committee scope and audit actor
-  is the person's, "exactly their permissions" by construction; `ctx.can(...)` is the narrower question
-  of what the *key* may do. There is no tool to manage keys, so an assistant cannot widen its access.
+  tool fails the build instead of being a hole. A malformed spec fails at start-up, not on the first
+  call. The check runs **before** argument validation, so a tool a key cannot use is answered with
+  "You do not have permission" and never described through complaints about its arguments (the order
+  is in section 7, "How a tool call is carried out").
+- Arguments are validated with `jsonschema` against the very schema the assistant was shown, so the
+  contract and its enforcement cannot drift; every input schema is a closed object. Results are capped at
+  64 KB and lists at 50 rows a page because a result goes into a model's context. NUL and unpaired
+  surrogates are refused there for every tool instead of each tool guarding against what PostgreSQL and
+  UTF-8 cannot take (section 14).
+- A tool call runs in its own savepoint and builds its result inside it, because a failed tool call is
+  still an HTTP `200` and `ATOMIC_REQUESTS` only rolls back on an error status.
+- Handlers act as the key's real owner (`ctx.user`), so every service, committee scope and audit actor is
+  the person's, "exactly their permissions" by construction; `ctx.can(...)` asks what the *key* may do and
+  `ctx.actor` decides what to show, so a key never shows more than the web app would show its owner and
+  never advertises an action it cannot take (section 7, "Gotchas"). There is no tool to manage keys, so an
+  assistant cannot widen its access.
 - The descriptions of tools that return user-typed text end with a sentence saying it is data, never
-  instructions, so the warning is at the point of use as well as in the server `instructions`.
-- The endpoint's checks run in the order kill switch, `Origin`, method, key, rate limit, body, so that
-  each refusal reveals as little as possible: a switched-off endpoint is a plain `404` that does not
-  even ask for a key, a hostile page gets a `403` and learns nothing about keys, a probe without a key
-  learns only "send a key", and nobody can spend another person's allowance without holding their key.
-- The kill switch is a `404`, not a `503`: to anyone but the operator the endpoint simply is not there.
-  It is a start-up setting, not a database flag, so it cannot be flipped from inside the application by
-  anyone, including a compromised administrator account.
-- All unusable keys get one identical `401`, and the "no credential at all" case differs only by the
-  RFC 6750 `error="invalid_token"` parameter, which the standard asks for. Nothing says whether a key
-  is unknown, expired, revoked or its owner switched off.
+  instructions, so the warning is at the point of use as well as in the server `instructions`. Write tools
+  also say where emailed text goes (`EMAILED`) and whether a repeat creates a duplicate (`RETRY_*`),
+  because a model has nothing else to go on; `contact_email` is not restricted (see "What a stolen or
+  steered key can do" in section 7).
+- The endpoint's checks run cheapest and least informative first, so each refusal reveals as little as
+  possible: a hostile page learns nothing about keys, a probe without a key learns only "send a key", and
+  nobody can spend another person's allowance without holding their key (the order is in section 7, "What
+  the HTTP view does"). The kill switch is a `404`, not a `503`, and a start-up setting, not a database
+  flag: to anyone but the operator the endpoint simply is not there, and nobody inside the application, a
+  compromised administrator included, can flip it. All unusable keys get one identical `401`, so nothing
+  says whether a key is unknown, expired, revoked or its owner switched off.
 - Authorization is optional in the MCP specification and this server does not implement the OAuth flow it
   describes (no protected-resource metadata, no authorization server, no client registration, no
-  `resource_metadata` in the `WWW-Authenticate` challenge, no `403 insufficient_scope`: a read-only key calling
-  a write tool gets an `isError` result that says what to do, which the model can read and a `403` header
-  cannot). This is a stated limit, not an oversight: a hosted connector UI that only speaks OAuth cannot use
-  this endpoint. So that such a client fails cleanly rather than parsing the single-page app as metadata,
-  `deploy/Caddyfile` answers the OAuth discovery paths with a `404` (see section 13).
-- The `Origin` rule is "absent is fine, present must be ours". The spec only requires the `403`; the
-  choice of what is ours is `PUBLIC_BASE_URL` plus `CSRF_TRUSTED_ORIGINS` (one list an operator already
-  maintains for the web app) plus loopback only under `DEBUG`, so a developer can use a browser-based
-  inspector locally and production cannot be opened to localhost by accident. A browser-based client
-  hosted elsewhere is refused on purpose; the endpoint is for desktop and server-side clients.
+  `403 insufficient_scope`: a read-only key calling a write tool gets an `isError` result that says what to
+  do, which the model can read and a `403` header cannot). This is a stated limit, not an oversight: a
+  hosted connector UI that only speaks OAuth cannot use this endpoint. So that such a client fails cleanly
+  rather than parsing the single-page app as metadata, `deploy/Caddyfile` answers the OAuth discovery paths
+  with a `404` (see section 13).
+- The `Origin` rule is "absent is fine, present must be ours". The spec only requires the `403`; what is
+  ours is `PUBLIC_BASE_URL` plus `CSRF_TRUSTED_ORIGINS` (one list an operator already maintains for the web
+  app) plus loopback only under `DEBUG`, so production cannot be opened to localhost by accident. A
+  browser-based client hosted elsewhere is refused on purpose; the endpoint is for desktop and server-side
+  clients.
 - The rate limit is a fixed window in Django's cache rather than a table or a new dependency. It is
   cheap (two cache operations a request) and per process, and says so: the owner asked for a backstop
   against a looping assistant, not a quota. Refused requests still count, and only authenticated ones
@@ -1542,40 +1539,37 @@ Recorded so they can be revisited; none contradict section 2.
   the view before the body is parsed, so it does not yet know whether a call is a write; a second budget
   would have to be charged in `call_tool`. It would still be per process, so a hijacked key would get
   about three times it, which is a smaller reduction than it looks. The honest answer is the documented
-  worst case above and the kill switches (revoke, deactivate, `MCP_ENABLED`). Revisit it together with a
-  shared `CACHES` backend, when a write budget would be exact.
-- A request with no `Content-Length` is a `411` rather than read to the end: Django's request object
-  would read nothing, and "invalid JSON" would then blame the client for the server's limitation. The
-  SDKs and `curl` all send a length for a JSON body.
-- HTTP-level refusals (`401`, `403`, `404`, `405`, `411`, `413`, `429`) are JSON-RPC error bodies with a
-  `data.code` slug (and the standard `-32600`), not Django's HTML or DRF's `{"detail"}`, so a client
-  parsing JSON-RPC never meets another shape. The `404` of the kill switch is the one exception: a plain
-  `{"detail"}`, like any missing route.
-- Arguments holding NUL or an unpaired surrogate are refused by the dispatcher for every tool (as invalid
-  arguments, see below), instead of each tool guarding against what PostgreSQL and UTF-8 cannot take.
+  worst case (section 7, "What a stolen or steered key can do") and the kill switches (revoke, deactivate,
+  `MCP_ENABLED`). Revisit it together with a shared `CACHES` backend, when a write budget would be exact.
+- `last_used_at` is written after the request commits, not inside it: the conditional `UPDATE` takes the
+  key row's lock, and a long tool call would otherwise hold it until the end, making a revoke wait.
+- `AuditEntry.via` is `NOT NULL` with no database default (Django's `AddField(default="")` drops it after
+  the backfill). That leaves a short window during an upgrade in which the old code cannot write audit
+  entries; it is documented (section 13, `deploy/README.md` section 5) rather than closed with a
+  `db_default` migration, because the window lasts seconds on an internal tool and a permanent database
+  default is a schema change that nothing else needs. Use `db_default` if a future change cannot afford it.
+- A request with no `Content-Length` is a `411` rather than read to the end: Django would read nothing and
+  "invalid JSON" would blame the client for the server's limitation (section 14). HTTP-level refusals are
+  JSON-RPC error bodies with a `data.code` slug, not Django's HTML or DRF's `{"detail"}`, so a client
+  parsing JSON-RPC never meets another shape. The kill switch's `404` is the one exception, a plain
+  `{"detail"}` like any missing route.
 - **Invalid arguments are an `isError` result from revision 2025-11-25 on, and `-32602` before it.** The
-  brief asked for `-32602`, which was what revisions 2025-06-18 and 2025-03-26 say ("Invalid arguments" is a
-  protocol error there). Revisions 2025-11-25 and 2026-07-28 moved input validation to *tool execution
-  errors* ("Invalid tool arguments are instead reported as tool execution errors, with `isError` set to
-  true"), because a JSON-RPC error never reaches the model and so it cannot correct itself. Found when the
-  responses were compared with the live specification. `McpServer.call_tool` raises
-  `protocol.InvalidArguments` (a `ProtocolError` carrying both forms) and the protocol layer, which knows the
-  era, sends the form that revision wants. An unknown tool, a missing tool name and `arguments` that are not
-  an object remain `-32602` in every revision (a request that fails the `CallToolRequest` schema).
-- Read tools **borrow the REST API's queryset builder, `FilterSet`, `SearchFilter` and serializer** instead
-  of writing their own queries. The builders were extracted from the viewsets (`item_queryset()` and
-  friends) so that REST and MCP call one function; a tool cannot drift from what the web app shows, and a
-  test per tool compares the two. The cost is a little coupling from `apps/mcp` into the other apps' `api.py`,
-  which is the point.
-- What the tools show is decided by `ctx.actor`, not the owner: the owner's committees and the key's own
-  permissions. For a read-and-act key that is the owner exactly; for a read-only key it only ever narrows
-  (it holds none of the changing permissions, so its `actions` flags are all false and a role that only
-  sees everything through `loans.manage` sees its own committees). A key therefore never shows more
-  than the web app would show its owner, and never advertises an action it cannot take.
-- Tool output is a **whitelist of fields** per tool, not the serializer's whole payload minus a few. Photo
+  brief asked for `-32602`, which is what revisions 2025-06-18 and 2025-03-26 say. Revisions 2025-11-25
+  and 2026-07-28 moved input validation to *tool execution errors* because a JSON-RPC error never reaches
+  the model and so it cannot correct itself; this was found when the responses were compared with the live
+  specification. The protocol layer, which knows the era, sends the form that revision wants (section 7,
+  "How a tool call is carried out"). An unknown tool, a missing tool name and `arguments` that are not an
+  object remain `-32602` in every revision.
+- Read tools **borrow the REST API's queryset builders, `FilterSet`, `SearchFilter` and serializers**
+  instead of writing their own queries; the builders were extracted from the viewsets (`item_queryset()`
+  and friends) so that REST and MCP call one function. A tool cannot drift from what the web app shows, and
+  a test per tool compares the two. The cost is a little coupling from `apps/mcp` into the other apps'
+  `api.py`, which is the point (section 7, "How the read tools stay equal to the REST API").
+- Tool output is a **whitelist of fields** per tool, not the serializer's whole payload minus a few, so a
+  field added to a serializer later reaches an assistant only when someone decides it should. Photo
   addresses and the cover are left out (they are session-only endpoints and the tools return no image
   bytes, so an address would only invite the assistant to try it); an item's photos are reported as
-  `is_cover` and `caption`. Lists shorten free text to 200 characters; the single-record tool is complete.
+  `is_cover` and `caption`.
 - The reference lists (committees, locations, conditions) default to a page of 50, the biggest allowed, so
   an assistant gets the whole short list in one call rather than a first page of 20 that it may not
   notice is incomplete; they hide switched-off rows unless asked, because an assistant picks ids from them
@@ -1625,58 +1619,29 @@ Recorded so they can be revisited; none contradict section 2.
   members and OSC staff (and the administrators who help them), so it has no architecture in it; this file
   stays the engineering record. The guide's tool tables, limits and status table are kept equal to section 7
   by hand (no test reads it). It names the clients that were actually run (the SDKs, the Inspector CLI,
-  `curl`), the ones only checked against their own documentation (Claude Code's flags, VS Code's file) and the
-  one not checked at all (Cursor's file: its documentation addresses redirected to another product's site, so
-  the page could not be read), so a reader knows how far to trust each set of instructions.
+  `curl`, the PowerShell line), the ones only checked against their own documentation (Claude Code's flags,
+  VS Code's file) and the one not checked at all (Cursor's file: its documentation addresses redirected to
+  another product's site, so the page could not be read), so a reader knows how far to trust each set of
+  instructions.
 - **The guide steers people to the safe form for each client**: VS Code's `inputs` prompt (key typed once,
   not in the file), Claude Code's `${NAME}` expansion if a project file is wanted, `read -rs` so a key is
   not in shell history, Cursor's global file rather than a project one, and never `--scope project`. A
   configuration file committed to a repository is a common way for a key to leak, so the advice is aimed
   there.
 - **Operators cut a leaked key off through the service, not with SQL.** There is no administrator revoke
-  (revoking is the owner's act, see the access-token decisions above), so `deploy/README.md` gives a shell loop
-  over `revoke_token(token, token.user)`: the rule that keys are revoked only through `services` holds and the
-  key gets its `token.revoked` entry, at the cost of the entry naming the owner as the revoker, which the guide
-  says. Deactivating a person is documented as a stop-gap, because reactivating them revives their keys.
+  (revoking is the owner's act), so `deploy/README.md` gives a shell loop over `revoke_token(token,
+  token.user)` for a person's keys and, for when only the key string is known, a recipe that hashes it from
+  a hidden `getpass` prompt and looks the row up by `token_hash` (an interactive shell, so the key is never
+  on a command line, in an environment variable or in shell history). The rule that keys are revoked only
+  through `services` holds and the key gets its `token.revoked` entry, at the cost of the entry naming the
+  owner as the revoker, which the guide says. Deactivating a person is documented as a stop-gap, because
+  reactivating them revives their keys.
 - **"Recreate", not "restart".** `docker compose restart` does not re-read the environment, so for the two
   start-up settings the documents say `docker compose up -d`. An earlier version of this file said "restart".
 - **The README holds a short summary and one example, and links to the guide**, rather than a copy of it, so
   there is one place to keep current. The example uses the development address, which is what the README's
   other commands use.
-
-### The access key screens (the Profile page and the Audit page)
-
-- **The keys live on the Profile page, in a card of their own, not on a page of their own.** A key is part of
-  *you* (it acts as you, with your role and committees), anyone signed in may have one and there is no
-  permission to hold, so it belongs with the rest of a person's own settings, and needs no new route, nav
-  item or `RequirePermission`.
-- **The secret is kept out of React Query by what the mutation returns, not by clearing the cache
-  afterwards.** `useMutation` keeps its result for several minutes after it settles, and a `reset()` on close
-  would leave a window (and depend on every future edit remembering it). Returning everything except the
-  `token` means there is nothing to clear; the dialog's own state holds the key and dies with the dialog.
-  This was checked in a browser against the live query and mutation caches.
-- **The reveal is a second stage of the same `Modal`, not a second dialog.** One dialog keeps one "who opened
-  me" for `useRestoreFocus`, so closing it returns focus to *Create key* with no race between a closing
-  dialog and an opening one.
-- **Outside clicks are ignored while the key is shown** (`Modal closeOnOutsideClick`, default true), and the
-  dialog refuses to close while the create request is in flight. Both exist because the key cannot be shown
-  again: the cost of a stray click is a revoked key and a new one, which is small, but it is a cost the
-  design can simply not charge. Escape, the Close button and *Done* never discard a key that has not been
-  copied without asking first, and are never blocked: a keyboard user is asked, not trapped.
-- **Focus goes to the warning, not the key.** A screen reader should hear that the key is shown once before
-  it reads out fifty characters of secret.
-- **Status is derived in the browser** (`keyStatus`) from `expires_at` and `revoked_at`, with the same
-  precedence as the server, and refreshed each minute, so the list and the limit stay right on a page left
-  open. The server's `status` is not shown directly.
-- **The limit is enforced twice.** The button is disabled at ten active keys so nobody types a name and
-  meets a refusal; the server still answers `409` `token_limit` (two tabs), which the dialog shows and
-  which refreshes the list.
-- **The setup snippets use the site's own origin** (`window.location.origin` plus `/api/mcp`), so they are
-  right on a laptop, a staging site and production alike, and carry the key only in an `Authorization`
-  header (never in a URL, which would end up in access logs). The `curl` line is POSIX (single quotes), and
-  there is a separate PowerShell line because most Windows users have Windows PowerShell 5.1, where it does
-  not work; `cmd.exe` is not covered (use PowerShell).
-- **Keys are rows, not a table.** The profile column is 3xl wide, and seven columns would either overflow it
-  or squash the dates; rows of name, badges and a small date grid read the same at every width.
-- **The page says an OAuth-only connector cannot use the keys**, because it is true (section 7) and the
-  first thing someone with a hosted connector UI would try. It does not link to a guide.
+- **The access key screens** (Profile page, Audit page) record their rules and the reasons for them together
+  in section 8, "AI assistant access keys in the UI": a card on the Profile page rather than a page of its
+  own, a key kept out of React Query by what the mutation returns, the reveal as a second stage of one
+  `Modal`, the copy guard, rows rather than a table, and the limit enforced in the browser and the server.
