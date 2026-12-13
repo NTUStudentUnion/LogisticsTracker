@@ -732,6 +732,19 @@ production stack beyond the Caddy and gunicorn checks recorded in section 13.
   shapes. Nothing is remembered between requests, so a client that never sent `initialize` is served.
 - `server/discover` may arrive with no `_meta` or headers (it is how a client finds out what we
   speak); any it does send must agree.
+- **A malformed modern request is `-32602` with HTTP 400, whatever is wrong with its `_meta`.** The
+  specification says a request missing a required `_meta` field is malformed (`-32602`, 400). A request is
+  "plainly modern" (`protocol._claims_modern`) when `params._meta` has the protocol-version key (**whatever it
+  holds**: `null` is a value of the wrong type, not "no version", and used to be served as a legacy request
+  in a 200), when it carries the modern `MCP-Protocol-Version` header (the other two modern headers mean
+  nothing without it), or when it is `server/discover`, which only exists in the modern revision. For
+  those, each of these is a 400: `params` that is not an object (so there is no `_meta`), a `_meta` that is
+  not an object, a version that is not a string, a missing or non-object `clientCapabilities` (on
+  `server/discover` it may be left out, but if sent it must be an object). A request that is *not* plainly
+  modern (no key, no modern header) keeps the legacy status for the same faults, `-32602` in a 200, because
+  nothing there is required of a legacy request's `_meta`. Inside a batch the error is that message's own
+  element in the 200 array, as for every error; a notification is a 202 whatever its `_meta` holds (the
+  specification defines no header or `_meta` rules for them).
 - An unsupported `MCP-Protocol-Version` header, or `_meta` version, is HTTP 400 and `-32022`
   `UnsupportedProtocolVersion` with `data.supported` and `data.requested`. **The version a modern
   request names in `_meta` must be 2026-07-28** (`protocol.MODERN_VERSIONS`): naming a handshake

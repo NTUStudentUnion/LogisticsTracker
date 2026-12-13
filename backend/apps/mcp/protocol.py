@@ -338,7 +338,12 @@ def _route(
     if params is None:
         params = {}
     if not isinstance(params, dict):
-        raise _invalid_params("The params must be an object.")
+        # Without params there is no `_meta`, so a request that is plainly modern is missing the
+        # required fields, which is a 400.
+        raise _invalid_params(
+            "The params must be an object.",
+            http_status=400 if _claims_modern(method, transport) else None,
+        )
 
     era = _resolve_era(method, params, transport, single=single)
     not_found = ProtocolError(
@@ -381,15 +386,36 @@ def _decorate(
     return decorated
 
 
+def _claims_modern(method: str, transport: Transport) -> bool:
+    """True when a request says, outside its `_meta`, that it is in the modern revision: it carries
+    the modern `MCP-Protocol-Version` header, or it is `server/discover`, which only exists there.
+    (The other two modern headers mean nothing without the first, and legacy clients never send
+    any of them.) A request like that is held to the modern rules whatever its `_meta` looks like,
+    including when the `_meta` is so broken that it cannot be read for its own version."""
+    return method == "server/discover" or transport.protocol_version in MODERN_VERSIONS
+
+
 def _resolve_era(method: str, params: dict[str, Any], transport: Transport, *, single: bool) -> Era:
+    """Work out which era a request speaks, or refuse it.
+
+    Anything *modern* that is malformed is `-32602` with HTTP 400, as the specification requires of
+    a request missing a required `_meta` field: a request is modern when its `_meta` has the
+    protocol-version key (whatever its value, so `null` counts) or when `_claims_modern` says so.
+    Only a request that is plainly legacy is answered with the legacy status (200) for a `_meta`
+    that is not an object."""
     meta = params.get("_meta")
     if meta is not None and not isinstance(meta, dict):
-        raise _invalid_params("The _meta must be an object.")
+        raise _invalid_params(
+            "The _meta must be an object.",
+            http_status=400 if _claims_modern(method, transport) else None,
+        )
     meta = meta or {}
     declared = meta.get(META_PROTOCOL_VERSION)
     lenient = method == "server/discover"  # may arrive bare: it is how a client finds out
 
-    if declared is None:
+    # The key being there is what makes a request modern, not what it holds: `null` is a value of
+    # the wrong type (refused below), not "no version".
+    if META_PROTOCOL_VERSION not in meta:
         version = transport.protocol_version or ASSUMED_LEGACY_VERSION
         if lenient:
             _check_headers(method, params, transport, declared=None, single=single)
@@ -408,10 +434,13 @@ def _resolve_era(method: str, params: dict[str, Any], transport: Transport, *, s
         raise _handshake_version_in_meta(declared)
     if declared not in MODERN_VERSIONS:
         raise _unsupported_version(declared)
-    if not lenient and not isinstance(meta.get(META_CLIENT_CAPABILITIES), dict):
+    # Required, and an object, except that `server/discover` may leave it out (it may arrive bare);
+    # even there, one that is sent as something else is malformed.
+    capabilities = meta.get(META_CLIENT_CAPABILITIES)
+    if not isinstance(capabilities, dict) and (not lenient or META_CLIENT_CAPABILITIES in meta):
         raise _invalid_params(
-            f"Missing required field params._meta[{META_CLIENT_CAPABILITIES!r}]; "
-            "send an object, {} if you have no capabilities.",
+            f"params._meta[{META_CLIENT_CAPABILITIES!r}] is required and must be an object; "
+            "send {} if you have no capabilities.",
             http_status=400,
         )
     _check_headers(method, params, transport, declared=declared, single=single)

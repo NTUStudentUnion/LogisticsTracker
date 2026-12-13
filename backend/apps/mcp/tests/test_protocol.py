@@ -475,6 +475,189 @@ def test_a_meta_that_is_not_an_object_is_invalid_params(server):
     assert error_of(run(message, server))["code"] == INVALID_PARAMS
 
 
+# A request that is plainly modern but has a malformed `_meta` is -32602 with HTTP 400, as the
+# specification says of a request missing a required field. "Plainly modern" is the protocol
+# version key in `_meta` (whatever it holds), the modern MCP-Protocol-Version header, or
+# `server/discover`, which only exists in the modern revision.
+MALFORMED_META = [
+    pytest.param("x", id="meta-a-string"),
+    pytest.param(5, id="meta-a-number"),
+    pytest.param(["a"], id="meta-a-list"),
+    pytest.param(True, id="meta-true"),
+    pytest.param(False, id="meta-false"),
+    pytest.param(0, id="meta-zero"),
+    pytest.param("", id="meta-empty-string"),
+]
+MALFORMED_MODERN_META = [
+    pytest.param({PV: LATEST_VERSION}, id="capabilities-missing"),
+    pytest.param({PV: LATEST_VERSION, CAPS: "none"}, id="capabilities-a-string"),
+    pytest.param({PV: LATEST_VERSION, CAPS: None}, id="capabilities-null"),
+    pytest.param({PV: LATEST_VERSION, CAPS: []}, id="capabilities-a-list"),
+    pytest.param({PV: LATEST_VERSION, CAPS: 0}, id="capabilities-zero"),
+    pytest.param({PV: None, CAPS: {}}, id="version-null"),
+    pytest.param({PV: 20260728, CAPS: {}}, id="version-a-number"),
+    pytest.param({PV: ["2026-07-28"], CAPS: {}}, id="version-a-list"),
+    pytest.param({PV: {}, CAPS: {}}, id="version-an-object"),
+    pytest.param({PV: True, CAPS: {}}, id="version-true"),
+    pytest.param({CAPS: {}}, id="version-missing"),
+    pytest.param({}, id="nothing"),
+]
+
+
+def _assert_malformed_modern(reply, server):
+    assert reply.status == 400
+    assert error_of(reply)["code"] == INVALID_PARAMS
+    assert reply.body["id"] == 1 and "result" not in reply.body
+    assert server.calls == []
+
+
+@pytest.mark.parametrize("meta", MALFORMED_META)
+@pytest.mark.parametrize("method", ["tools/list", "tools/call", "server/discover"])
+def test_a_meta_that_is_not_an_object_is_a_400_under_the_modern_header(server, meta, method):
+    message = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": {"name": "echo", "_meta": meta},
+    }
+    transport = headers(method, "echo")
+    _assert_malformed_modern(run(message, server, transport), server)
+
+
+@pytest.mark.parametrize("meta", MALFORMED_META)
+def test_discover_is_modern_so_a_meta_that_is_not_an_object_is_a_400_even_with_no_headers(
+    server, meta
+):
+    message = {"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": meta}}
+    for transport in (None, Transport(protocol_version="2025-11-25")):
+        _assert_malformed_modern(run(message, server, transport), server)
+
+
+@pytest.mark.parametrize("meta", MALFORMED_META)
+def test_a_meta_that_is_not_an_object_stays_a_legacy_200_when_nothing_says_modern(server, meta):
+    """Legacy errors travel in a 200 (a legacy request's `_meta` is not required, so nothing makes
+    this request modern); it is still -32602, never a result."""
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": meta}}
+    for transport in (None, Transport(protocol_version="2025-11-25")):
+        reply = run(message, server, transport)
+        assert reply.status == 200 and error_of(reply)["code"] == INVALID_PARAMS
+
+
+PARAMS_NOT_AN_OBJECT = ["x", 5, ["a"], True, False, 0, ""]
+
+
+@pytest.mark.parametrize("params", PARAMS_NOT_AN_OBJECT)
+@pytest.mark.parametrize("method", ["tools/list", "tools/call", "server/discover"])
+def test_params_that_are_not_an_object_are_a_400_under_the_modern_header(server, params, method):
+    message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+    _assert_malformed_modern(run(message, server, headers(method, "echo")), server)
+
+
+@pytest.mark.parametrize("params", PARAMS_NOT_AN_OBJECT)
+@pytest.mark.parametrize("transport", [None, Transport(protocol_version="2025-11-25")])
+def test_params_that_are_not_an_object_stay_a_legacy_200_when_nothing_says_modern(
+    server, params, transport
+):
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": params}
+    reply = run(message, server, transport)
+    assert reply.status == 200 and error_of(reply)["code"] == INVALID_PARAMS
+
+
+@pytest.mark.parametrize("meta", MALFORMED_MODERN_META)
+@pytest.mark.parametrize("method", ["tools/list", "tools/call"])
+def test_every_malformed_modern_meta_is_a_400_under_the_modern_header(server, meta, method):
+    extra = {"name": "echo"} if method == "tools/call" else {}
+    message = modern(method, meta=meta, **extra)
+    _assert_malformed_modern(run(message, server, headers(method, extra.get("name"))), server)
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        pytest.param({PV: None, CAPS: {}}, id="version-null"),
+        pytest.param({PV: 20260728, CAPS: {}}, id="version-a-number"),
+        pytest.param({PV: ["2026-07-28"], CAPS: {}}, id="version-a-list"),
+        pytest.param({PV: LATEST_VERSION}, id="capabilities-missing"),
+        pytest.param({PV: LATEST_VERSION, CAPS: "none"}, id="capabilities-a-string"),
+    ],
+)
+def test_a_meta_with_the_version_key_is_modern_even_with_no_headers_at_all(server, meta):
+    """The key makes the request modern, whatever it holds. A `null` version used to read as "no
+    version" and the request was served as a legacy one, in a 200."""
+    _assert_malformed_modern(run(modern("tools/list", meta=meta), server, Transport()), server)
+
+
+def test_a_null_version_with_good_capabilities_is_not_served_as_legacy(server):
+    message = modern("tools/list", meta={PV: None, CAPS: {}})
+    for transport in (None, Transport(), Transport(protocol_version="2025-11-25")):
+        reply = run(message, server, transport)
+        assert reply.status == 400 and error_of(reply)["code"] == INVALID_PARAMS
+        assert "result" not in reply.body
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        pytest.param({PV: LATEST_VERSION, CAPS: "none"}, id="capabilities-a-string"),
+        pytest.param({PV: LATEST_VERSION, CAPS: None}, id="capabilities-null"),
+        pytest.param({PV: LATEST_VERSION, CAPS: []}, id="capabilities-a-list"),
+        pytest.param({PV: None}, id="version-null"),
+        pytest.param({PV: 7}, id="version-a-number"),
+    ],
+)
+def test_discover_may_leave_the_capabilities_out_but_not_send_them_wrong(server, meta):
+    reply = run(modern("server/discover", meta=meta), server)
+    _assert_malformed_modern(reply, server)
+    # left out altogether it is fine, as before
+    bare = run(modern("server/discover", meta={PV: LATEST_VERSION}), server)
+    assert bare.status == 200
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        pytest.param("x", id="meta-a-string"),
+        pytest.param({PV: None, CAPS: {}}, id="version-null"),
+        pytest.param({PV: LATEST_VERSION}, id="capabilities-missing"),
+        pytest.param({PV: LATEST_VERSION, CAPS: "none"}, id="capabilities-a-string"),
+        pytest.param({PV: ["x"], CAPS: {}}, id="version-a-list"),
+    ],
+)
+def test_in_a_batch_a_malformed_modern_message_is_an_invalid_params_element_in_a_200(server, meta):
+    """A message inside a batch always travels in a 200, so its error is its own array element: it
+    must still be -32602, carry that message's id, and not stop the good messages around it."""
+    bad = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": meta}}
+    good = modern("tools/list", 1)
+    for transport in (headers(version=LATEST_VERSION), Transport()):
+        reply = run([good, bad, good | {"id": 3}], server, transport)
+        assert reply.status == 200
+        first, second, third = reply.body
+        if transport.protocol_version:
+            assert first["result"]["resultType"] == "complete"
+            assert third["result"]["resultType"] == "complete"
+        assert second["id"] == 2
+        assert second["error"]["code"] == INVALID_PARAMS and "result" not in second
+    assert server.calls == []
+
+
+def test_a_batch_of_malformed_params_is_answered_element_by_element(server):
+    batch = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": "x"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": ["x"]},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {"_meta": 5}},
+    ]
+    reply = run(batch, server, headers(version=LATEST_VERSION))
+    assert reply.status == 200
+    assert [r["id"] for r in reply.body] == [1, 2, 3]
+    assert [r["error"]["code"] for r in reply.body] == [INVALID_PARAMS] * 3
+
+
+def test_a_notification_with_a_malformed_meta_is_still_accepted_without_a_body(server):
+    """Header and `_meta` rules are for requests; the spec defines none for notifications."""
+    notification = {"jsonrpc": "2.0", "method": "notifications/x", "params": {"_meta": "x"}}
+    assert run(notification, server, headers(version=LATEST_VERSION)).status == 202
+
+
 def test_client_info_and_unknown_meta_keys_are_accepted(server):
     meta = {
         PV: LATEST_VERSION,

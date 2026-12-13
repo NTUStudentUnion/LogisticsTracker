@@ -576,6 +576,42 @@ def test_a_handshake_revision_named_in_the_meta_is_refused_with_the_ones_we_spea
     assert mcp(secret, WHOAMI).result["resultType"] == "complete"
 
 
+PV_KEY = protocol.META_PROTOCOL_VERSION
+CAPS_KEY = protocol.META_CLIENT_CAPABILITIES
+MODERN_HEADER = {"MCP-Protocol-Version": MODERN}
+
+
+@pytest.mark.parametrize(
+    ("method", "params", "headers"),
+    [
+        pytest.param("tools/list", {"_meta": "x"}, MODERN_HEADER, id="meta-not-an-object"),
+        pytest.param("tools/list", "x", MODERN_HEADER, id="params-not-an-object"),
+        pytest.param(
+            "tools/list", {"_meta": {PV_KEY: None, CAPS_KEY: {}}}, {}, id="version-null-no-headers"
+        ),
+        pytest.param(
+            "tools/list", {"_meta": {PV_KEY: MODERN, CAPS_KEY: 1}}, {}, id="capabilities-wrong-type"
+        ),
+        pytest.param("server/discover", {"_meta": "x"}, {}, id="discover-meta-not-an-object"),
+    ],
+)
+def test_a_malformed_modern_request_is_invalid_params_with_a_400(
+    mcp, secret, method, params, headers
+):
+    body = json.dumps({"jsonrpc": "2.0", "id": 5, "method": method, "params": params})
+    reply = mcp(secret, raw=body, headers=headers)
+    assert reply.status == 400 and reply.body["id"] == 5 and "result" not in reply.body
+    assert reply.error["code"] == protocol.INVALID_PARAMS
+
+
+def test_in_a_batch_a_malformed_modern_message_is_its_own_invalid_params_element(mcp, secret):
+    bad = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": "x"}}
+    reply = mcp(secret, [modern("tools/list"), bad], headers={"MCP-Protocol-Version": MODERN})
+    assert reply.status == 200
+    assert reply.body[0]["result"]["resultType"] == "complete"
+    assert reply.body[1]["id"] == 2 and reply.body[1]["error"]["code"] == protocol.INVALID_PARAMS
+
+
 def test_a_method_that_does_not_exist_is_not_found(mcp, secret):
     assert mcp(secret, modern("resources/list")).status == 404
     reply = mcp(secret, legacy("resources/list"))
