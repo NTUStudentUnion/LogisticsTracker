@@ -54,20 +54,13 @@ locals {
     WEB_CONCURRENCY  = tostring(var.gunicorn_workers)
     GUNICORN_THREADS = tostring(var.gunicorn_threads)
   })
-
-  # Everything a revision needs to exist before it is created: its secrets (with a value), the account
-  # that reads them, and the grants that account needs, with time for Google's IAM to propagate.
-  runtime_ready = [
-    time_sleep.runtime_iam_propagation,
-    google_secret_manager_secret_version.secret_key,
-    google_secret_manager_secret_version.database_password,
-    google_secret_manager_secret_version.microsoft_client_secret_placeholder,
-  ]
 }
 
 # IAM changes reach Cloud Run's checks after a short, undocumented delay. A revision created in that
 # gap is refused ("Permission denied on secret"), which fails the very first apply and leaves a
-# half-built service to clean up. A one-time pause after the runtime account's grants is cheaper.
+# half-built service to clean up. A one-time pause after the runtime account's grants is cheaper. The
+# service and both jobs depend on it (a `depends_on` cannot read a local, so each names the same list), on
+# the secret versions their revisions read, and on the APIs being enabled.
 resource "time_sleep" "runtime_iam_propagation" {
   create_duration = "60s"
 

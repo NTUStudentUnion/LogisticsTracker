@@ -195,3 +195,24 @@ def test_the_liveness_probe_does_not_ask_the_database():
     # A database outage must not make Cloud Run restart every healthy instance.
     assert terraform_variable_default("liveness_check_path") == "/api/live"
     assert terraform_variable_default("health_check_path") == "/api/health"
+
+
+# --- Terraform ----------------------------------------------------------------------------------
+
+
+def test_every_terraform_local_is_used():
+    # A local nothing reads is dead weight that a reader takes for load-bearing: `runtime_ready`
+    # listed what a revision must wait for, but a `depends_on` cannot read a local, so each resource
+    # names the list itself and the local did nothing. `terraform validate` accepts an unused local.
+    files = sorted(TERRAFORM.glob("*.tf")) + sorted((TERRAFORM / "tests").glob("*.hcl"))
+    text = "\n".join(read(path) for path in files)
+    defined: dict[str, str] = {}
+    for path in sorted(TERRAFORM.glob("*.tf")):
+        for block in re.finditer(r"^locals \{\n(.*?)^\}", read(path), re.S | re.M):
+            for name in re.findall(r"^  ([a-z][a-z0-9_]*)\s*=", block.group(1), re.M):
+                defined[name] = path.name
+    assert len(defined) > 20, "the pattern no longer finds the locals: update this test"
+    unused = {
+        name: file for name, file in defined.items() if not re.search(rf"\blocal\.{name}\b", text)
+    }
+    assert not unused, f"locals that nothing uses (remove them): {unused}"
