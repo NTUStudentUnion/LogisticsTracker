@@ -177,12 +177,12 @@ export function AppShell() {
   const sidebar = (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-ink">
       <div className="px-5 pt-6 pb-4">
-        <Link to="/" onClick={close} aria-label="NTUSU Store Room Logistics, home">
+        <Link to="/" onClick={close} aria-label="NTUSU Logistics Tracker, home">
           {/* The logo is used as supplied: the white lockup on the sidebar's blue, never recoloured. */}
           <Logo on="sidebar" alt="NTUSU" className="h-11 w-auto" />
         </Link>
         <p className="mt-3 text-[11px] font-semibold tracking-widest text-sidebar-ink-muted uppercase">
-          Store Room Logistics
+          Logistics Tracker
         </p>
       </div>
       <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 pb-4">

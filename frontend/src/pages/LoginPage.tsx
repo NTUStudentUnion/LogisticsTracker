@@ -119,7 +119,7 @@ export function LoginPage() {
         <div className="p-8">
           {/* The colour lockup on a light card, the white one on a dark card; the files are never recoloured. */}
           <Logo lockup={1} on="surface" alt="NTU Students' Union" className="mx-auto h-24 w-auto" />
-          <h1 className="page-title mt-6 text-center">Store Room Logistics</h1>
+          <h1 className="page-title mt-6 text-center">Logistics Tracker</h1>
           <p className="mt-2 text-center text-ink-muted">
             Loans, storage and equipment for the Operations Support Committee and every committee we support.
           </p>

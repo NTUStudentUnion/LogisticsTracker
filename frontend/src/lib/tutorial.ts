@@ -24,7 +24,7 @@ export interface TutorialStep {
 }
 
 /** The name Claude's form asks for. People can type another; this is the one that will be recognised later. */
-export const CONNECTOR_NAME = "Store Room Logistics";
+export const CONNECTOR_NAME = "Logistics Tracker";
 
 export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {

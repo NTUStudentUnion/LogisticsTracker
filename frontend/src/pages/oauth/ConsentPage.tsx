@@ -76,7 +76,7 @@ export function ConsentPage() {
               <div>
                 <h1 className="page-title text-center">Connect {request.data.client.name}?</h1>
                 <p className="mt-2 text-center text-ink-muted">
-                  It will be able to use the Store Room Logistics tracker as you
+                  It will be able to use the Logistics Tracker as you
                   {user ? (
                     <>
                       , <strong className="font-medium text-ink">{user.display_name}</strong>
