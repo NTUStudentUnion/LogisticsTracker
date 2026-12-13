@@ -1,0 +1,59 @@
+# Build context for deploy/gcp/Dockerfile (the repository root). Only the backend, the frontend and
+# the runtime files in deploy/gcp/ go in; the per-directory .dockerignore files of backend/ and
+# frontend/ apply to the Compose builds, whose context is that directory, not to this one.
+
+.git
+.github
+.gitattributes
+.gitignore
+.editorconfig
+.claude
+
+# Secrets and local configuration
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Documentation, the original spreadsheet, backups, Compose and the self-hosted edge
+docs
+backups
+compose.yaml
+compose.prod.yaml
+**/*.md
+deploy/backup.sh
+deploy/restore.sh
+deploy/Caddyfile
+deploy/gcp/terraform
+deploy/gcp/README.md
+
+# Dependencies, caches and build output that must be produced inside the build
+**/node_modules
+frontend/dist
+frontend/coverage
+**/.vite
+**/*.tsbuildinfo
+**/__pycache__
+**/*.pyc
+**/.venv
+**/venv
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.coverage
+**/htmlcov
+backend/staticfiles
+backend/media
+backend/schema.yml
+backend/conftest.py
+backend/Dockerfile
+backend/.dockerignore
+frontend/Dockerfile
+frontend/.dockerignore
+**/*.log
+
+# Terraform state and plans must never reach an image
+**/.terraform
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfvars

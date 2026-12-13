@@ -78,7 +78,7 @@ that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's
 | Images and media | Pillow (decode, re-encode, strip metadata); Django `STORAGES` with the filesystem (default) or Google Cloud Storage (`django-storages[google]`), chosen by `MEDIA_BACKEND` |
 | Frontend | React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS (NTUSU tokens), Radix UI primitives |
 | Package managers | `uv` (backend, `uv.lock`), **Yarn classic 1.x** (frontend, `yarn.lock`) |
-| Packaging | Docker everywhere: dev and production Compose stacks, multi-stage Dockerfiles |
+| Packaging | Docker everywhere: dev and production Compose stacks, multi-stage Dockerfiles, and one application image for Cloud Run (`deploy/gcp/Dockerfile`: Django serves the SPA) |
 
 ## 4. Repository layout
 
@@ -91,7 +91,10 @@ compose.prod.yaml      PRODUCTION stack (built images, Caddy, restart policies, 
 backend/               Django project (commands in section 6, architecture in section 7)
 frontend/              React SPA
 deploy/                Caddyfile, backup and restore scripts (database and photos), deployment notes
-deploy/gcp/            Google Cloud (Cloud Run): the image's gunicorn.conf.py; the rest is added with it
+deploy/gcp/            Google Cloud (Cloud Run): `Dockerfile` (the one application image), `gunicorn.conf.py`,
+                       `precompress.mjs` (build step), `smoke.sh` (checks a running instance)
+.dockerignore          the build context of `deploy/gcp/Dockerfile` (the repository root); backend/ and
+                       frontend/ keep their own for the Compose builds
 docs/mcp.md            the people's guide to AI assistant access (keys, clients, prompts, safety, limits)
 docs/reference/        the original spreadsheet, kept for reference
 ```
@@ -214,6 +217,24 @@ mounted, so `../backend/schema.yml` does not exist there (and `localhost:8000` i
 **After any API change** (endpoint, serializer, filter, enum): run `spectacular`, then
 `yarn gen:api:file`, and commit `frontend/src/api/schema.d.ts` with the change. CI fails otherwise.
 
+### The Cloud Run image (from the repository root)
+
+```sh
+docker build -f deploy/gcp/Dockerfile -t logistics-tracker-run .   # the context is the repo root, not backend/
+sh deploy/gcp/smoke.sh http://127.0.0.1:8080                       # 9 checks against a running container
+shellcheck deploy/gcp/smoke.sh                                      # in Docker: koalaman/shellcheck
+```
+
+One image runs the web service, the `migrate` job and the `worker` job (the jobs override the command). It
+needs a database and the usual environment (`SECRET_KEY`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `DB_*`); there
+is no Compose file for it. To try it as Cloud Run runs it, start a throwaway Postgres and the image on a
+throwaway network (name everything `lt-deploy-*` so only your own containers are ever removed) with
+`--read-only --tmpfs /tmp --memory 1g --user 10001`, publish `127.0.0.1:18080:8080`, and set
+`ALLOWED_HOSTS=127.0.0.1`. The `PORT` variable (8080 in the image) is the port gunicorn listens on. `docker
+run ... --entrypoint sh <image> -c "python manage.py migrate"` is the migrate job. The Postgres container's
+`/var/run/postgresql` shared through a volume with `DB_HOST` set to that directory is the Cloud SQL unix
+socket, and `--network none` on the app proves nothing else is used.
+
 ## 7. Backend architecture
 
 Django project in `backend/`; settings in `config/settings.py` (all deployment values come from the
@@ -278,7 +299,7 @@ start-up.
 
 | Path (matched case-insensitively) | Answer |
 |---|---|
-| `/api`, `/static`, `/django-admin`, `/healthz`, and anything beneath | Django, untouched. An unknown API path is still Django's own 404 (**HTML, not JSON**: that is how it already was, and it is not index.html), and `/api/v1/loans` still redirects to the slash form |
+| `/api` (including `/api/health`), `/static`, `/django-admin`, `/healthz`, and anything beneath | Django, untouched. An unknown API path is still Django's own 404 (**HTML, not JSON**: that is how it already was, and it is not index.html), and `/api/v1/loans` still redirects to the slash form |
 | `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` | A bare `404` for every method, as Caddy answers, so an MCP client probing for OAuth is told there is none (`docs/mcp.md` relies on it) |
 | a malformed path: `..` or `.` segment, `//`, a backslash, a control character or NUL | `404` |
 | any method but `GET` and `HEAD` | `405`, `Allow: GET, HEAD` |
@@ -468,7 +489,8 @@ and is not part of the REST API.
   error-report filter was checked to fail when the decorator is removed.
 - **A key sent in the URL is not kept in the request log.** The endpoint ignores `?token=...` (a `401`), but a
   client that does it by mistake has already put the key in the request line, which web servers log. So
-  production's gunicorn access log (`--access-logformat` in `backend/Dockerfile`) records the method, the
+  production's gunicorn access log (`--access-logformat` in `backend/Dockerfile`, and the same format in
+  `deploy/gcp/gunicorn.conf.py`) records the method, the
   path and the protocol and **leaves the query string out** (for every request, so search terms are not kept
   either), Caddy writes no access log, and the dev server's `django.server` logger (named in `LOGGING`, which
   replaces Django's default handler for it, so its format is restated there) carries
@@ -1297,6 +1319,37 @@ and `ALLOWED_HOSTS`; production refuses the development `SECRET_KEY`. Cookies ar
 (`SECURE_COOKIES`) and the Django admin is off (`ENABLE_ADMIN`) unless set. Back up with
 `deploy/backup.sh`; restore with `deploy/restore.sh <file> --yes`.
 
+**The Cloud Run image** (`deploy/gcp/Dockerfile`, built from the repository root) is a second way to run
+the same code, not a replacement for the Compose stack: one container with Django (gunicorn, `gunicorn.conf.py`)
+serving the API and the built SPA, so there is no Caddy. Stages: `web` (`yarn build`, then
+`precompress.mjs`), `venv` (`uv sync --frozen --no-dev`), `runtime` (python 3.13-slim, uid 10001, `HOME=/tmp`,
+`PORT=8080`, `SPA_DIST_DIR=/app/spa`, `collectstatic` and `compileall` done at build, `/app` owned by root so
+nothing can be written there). It writes **only to `/tmp`** and was run with `--read-only --tmpfs /tmp`. It has
+no `/data/media`: photos go to Cloud Storage (`MEDIA_BACKEND=gcs`), and with `filesystem` left on by mistake an
+upload fails with `Permission denied` instead of filling memory that Cloud Run throws away. Its `HEALTHCHECK`
+(Docker only; Cloud Run uses its own probes) asks `/api/health`. Cloud Run reserves some URL paths that end in
+`z`, so anything probed through its front end (probes, `smoke.sh`) uses `/api/health`; `/healthz` stays for
+Docker, Compose and Caddy.
+
+Verified for real on 13 Dec 2026 (Docker Desktop; **not** on Google Cloud, so Cloud SQL, Cloud Storage with
+real credentials, Cloud Run's front end, Workload Identity Federation and GitHub Actions are untested):
+`docker build` (image 388 MB on disk, 86 MB compressed); `migrate` and `seed_defaults` as a one-shot job on
+`--network none`, reaching Postgres only through a shared unix socket directory, and `pg_stat_activity` showed
+every app connection as a unix socket one; the web service with PORT 8080, uid 10001, `--read-only`, tmpfs
+`/tmp`, 1 GiB and 1 CPU (about 150 MB idle); `smoke.sh` 9 of 9; headers compared with `deploy/Caddyfile` line by
+line (the same, plus Django's HSTS and `Cross-Origin-Opener-Policy`, and no `header -Server`: gunicorn names
+itself); `//`, `..`, `%2e%2e`, backslash, NUL and dotfile paths all `404` or the shell, none a file; a `SIGTERM`
+while a 520 KB asset was being read slowly through a tiny receive window let the response finish (all
+bytes) and the container exit with status 0 in under 6 seconds, inside Cloud Run's 10; three simultaneous
+40-megapixel PNG uploads with transparency (the documented worst case) peaked at about 840 MB of the 1 GiB limit
+and all returned 201 with no out-of-memory kill, so 1 GiB works but with little to spare and 2 GiB is the number
+to give it; the photo path (`add_image`, read, delete) against `fsouza/fake-gcs-server` through
+`STORAGE_EMULATOR_HOST`; and in a real browser (Playwright, a `DEBUG` build bound to `127.0.0.1` with the dev
+login) a deep-link reload, sign-in, adding an item, uploading a photo that then displayed from the bucket, the
+brand logos, no console errors apart from the expected 401 and 404, the pre-paint theme script running under the
+CSP **by hash** (with the bundle blocked, a dark device still got the `dark` class) and an injected inline
+script being refused.
+
 **Backup and restore** cover the database **and** the photo volume in one archive,
 `logistics-YYYYMMDD-HHMMSS.tar.gz`, holding `database.sql` (a `pg_dump`) and `media/`. Both scripts
 read and write the volume through a throwaway `docker compose run --rm --no-deps -T api sh -c ...`
@@ -1479,6 +1532,27 @@ never an argument, a result or a key.
 - **`index.html`'s inline script and the CSP.** Edit that script and three things must follow: the hash in
   `deploy/Caddyfile`, `src/theme/prepaint.test.ts` (which prints it) and the Django CSP check in `test_spa.py`
   (which compares the value Django computes with the Caddyfile's). Django's own hash needs no editing.
+
+- **Do not probe a path that ends in `z` through Cloud Run.** The documentation reserves "some paths ending
+  with `z`" and tells you to avoid all of them; forum reports show its front end answering `/healthz` itself with
+  a 404 that never reaches the container. Use `/api/health` (same view) for anything that goes through it.
+- **The Cloud Run image has a read-only job.** Anything that writes (a cache, a `.pyc`, a lock file, a socket)
+  belongs under `/tmp`, which is memory; `PYTHONDONTWRITEBYTECODE=1`, `HOME=/tmp` and
+  `control_socket_disable` exist for that reason. A new feature that writes to disk must say where, or it
+  fails only on Cloud Run. `/app` is root-owned and unwritable on purpose.
+- **Two `.dockerignore` files apply to different builds.** The repository root's belongs to
+  `deploy/gcp/Dockerfile` (context `.`); `backend/.dockerignore` and `frontend/.dockerignore` belong to the
+  Compose builds (context `./backend`, `./frontend`). A file in `backend/` that the Cloud Run image should not
+  carry (`schema.yml`, `conftest.py`, the Dockerfile) is excluded from the root one; a file the Cloud Run
+  image needs must not be.
+- **The smoke test's candidate URL has its own host name.** A Cloud Run tag URL
+  (`https://candidate---SERVICE-HASH.REGION.run.app`) is not the service's usual one, and Django answers a
+  `Host` that is not in `ALLOWED_HOSTS` with `400` before anything else, so `/api/health` fails there too.
+  `ALLOWED_HOSTS` must include it (a leading-dot entry such as `.run.app` covers every tag, at the cost of any
+  Cloud Run service's name being accepted).
+- **A native Windows `curl` under Git Bash fails now and then writing to `/dev/null`** ("client returned ERROR
+  on write"), seen once as 60 seconds of `000`. `smoke.sh` therefore writes every body to a file in its own
+  temporary directory and says what `curl` reported when the service does not answer.
 
 ## 15. Decisions made while building (not asked of the owner)
 
@@ -1766,3 +1840,40 @@ Recorded so they can be revisited; none contradict section 2.
 - **The backend's prefixes are reserved by a test, not by a deny list that could be forgotten**: every route in
   the URL configuration must classify as the backend's, so a new top-level route fails the suite until it moves
   under `/api` (or the list is extended on purpose).
+- **One application image for Cloud Run, and Compose is left as it was.** Django serves the SPA (section 7),
+  so there is no Caddy and no second container, and the web service, the `migrate` job and the `worker` job run
+  the same image with different commands. The Compose Dockerfiles, `compose.yaml`, `compose.prod.yaml` and the
+  Caddyfile are untouched, so the self-hosted route keeps working and its Caddyfile stays the specification of
+  the headers. The cost is that the SPA's headers now exist twice; a test ties the one value that could drift
+  (the CSP hash) to the Caddyfile.
+- **The image runs as uid 10001 on a read-only application directory, with `HOME=/tmp`.** Cloud Run's root
+  file system is writable but is memory, so a stray write costs RAM and vanishes; making `/app` unwritable turns
+  a forgotten `MEDIA_BACKEND=gcs` into an immediate, visible `Permission denied`. `collectstatic` (with a
+  throwaway SQLite URL, before `SPA_DIST_DIR` is set) and `compileall` run at build time, so nothing is written
+  at start-up and a cold start is as quick as it can be.
+- **gunicorn settings live in a Python file**, `deploy/gcp/gunicorn.conf.py`, not a long command line: the
+  numbers need arithmetic and validation (`PORT`, `WEB_CONCURRENCY` and so on stop start-up with a message when
+  they are not whole numbers in range) and the reasons belong next to them. 2 workers with 4 threads each (8
+  concurrent requests, so Cloud Run's concurrency should be set to 8), `gthread` so a slow photo upload does not
+  hold a whole worker, 120 s worker timeout, a graceful stop of 8 s because Cloud Run's SIGKILL comes 10 s after
+  SIGTERM, `max_requests` 1000 with jitter as a guard against slow growth after big decodes,
+  `forwarded_allow_ips="*"` because Cloud Run's front end is the only peer and sets `X-Forwarded-Proto`, no
+  control socket. `compose.prod.yaml` keeps its own command line.
+- **Where the memory goes sets the defaults, not a guess.** Measured: three simultaneous worst-case uploads
+  peaked at about 840 MB in a 1 GiB container, matching the 850 MB the arithmetic gives (2 workers, one decode
+  each at a time, 350 MB per decode, 75 MB base). 1 GiB is the floor and 2 GiB the recommendation.
+- **Database connections are budgeted, not left to chance.** An instance holds at most `workers x threads` (8),
+  and Cloud SQL's smaller tiers allow 25 (db-f1-micro), 50 (db-g1-small) and 100 (3.75 GB and up), so
+  `max_instances x 8 + 2 (jobs) + 10 (headroom)` must stay under the tier's limit: at most 1 instance on
+  f1-micro, 4 on g1-small, 11 on a 3.75 GB machine. Whatever sets Cloud Run's maximum instances must respect it.
+- **`/api/health` beside `/healthz`**, not instead of it, because of Cloud Run's reserved `z` paths (section
+  14). It is the same view, so there is nothing to keep in step.
+- **API responses are not compressed** (the SPA's files are, ahead of time): the API's bodies are small, Cloud
+  Run does not compress for you, and compressing a response that reflects a secret next to attacker-influenced
+  text (the one-time access key shown at creation) invites BREACH, so there is no gain worth that risk. Caddy
+  does compress the API; that difference is deliberate.
+- **`smoke.sh` is POSIX `sh` plus `curl`**, stops at the first failure with what was expected and what came back
+  (and the response headers), waits for a cold start (`SMOKE_WAIT_SECONDS`, default 60), and takes one optional
+  extra header (`SMOKE_HEADER`) so the same script can reach a private service with an identity token or a
+  plain-HTTP container with `X-Forwarded-Proto: https`. It is shellcheck clean (default severity), and was
+  checked to fail against the API alone and against Vite, each at the check that should catch it.
