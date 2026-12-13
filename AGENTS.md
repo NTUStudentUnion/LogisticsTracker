@@ -946,7 +946,7 @@ page past the end of a list is an empty page.
 
 | Tool | Needs | What it returns |
 |---|---|---|
-| `whoami` | any key | The person, role, committees, the key's own permission codes, scope, expiry and today's date. |
+| `whoami` | any key | The person, role, committees (`id`, short `name`, `full_name`, `division`: an explicit list of fields), the key's own permission codes, scope, expiry and today's date. |
 | `search_inventory` | `inventory.view` | Equipment with the derived stock numbers (`on_loan`, `reserved`, `in_room`, `available`). Filters: `q`, `owner_committee_id`, `location_id`, `only_available`, `include_retired` (retired items are hidden by default). |
 | `get_item` | `inventory.view` | One item in full (retired ones too) with its photos' captions in order (`photos[]`: `is_cover`, `caption`). No image bytes and no photo addresses: they need a signed-in browser. |
 | `list_loans` | `loans.view` or `loans.view_all` | Loans and requests, newest first, scoped to the person's committees unless they may view all. Filters: `status` (any of), `committee_id`, `overdue_only`, `open_only`, `q` (contact, purpose, committee, item). Rows are summaries with up to six lines, `line_count` and the `actions` flags. |

@@ -37,7 +37,13 @@ def test_whoami_describes_a_committee_member_with_a_read_only_key(make_server, m
         "role": "Committee Member",
     }
     assert [c["name"] for c in info["committees"]] == ["WIC"]
-    assert set(info["committees"][0]) == {"id", "name"}
+    # The short name, plus the full name and division an assistant needs to talk to people about it.
+    assert info["committees"][0] == {
+        "id": info["committees"][0]["id"],
+        "name": "WIC",
+        "full_name": "Wellbeing Initiatives Committee",
+        "division": "policy",
+    }
     # the key's own permissions: the owner's, narrowed to the looking ones
     assert info["permissions"] == ["inventory.view", "loans.view", "storage.view"]
     assert info["access_key"]["name"] == "Laptop assistant"

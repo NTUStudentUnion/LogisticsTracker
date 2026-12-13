@@ -32,7 +32,15 @@ def whoami(ctx: ToolContext, arguments: dict[str, Any]) -> dict[str, Any]:
             "display_name": me["display_name"],
             "role": me["role"]["name"],
         },
-        "committees": sorted(me["committees"], key=lambda committee: committee["name"].lower()),
+        # An explicit list of fields, so one added to the session serializer later does not reach an
+        # assistant unless someone decides it should. The full name and division are what let the
+        # assistant say "the Operations Support Committee" to a person who only ever hears "OSC".
+        "committees": [
+            {field: committee[field] for field in ("id", "name", "full_name", "division")}
+            for committee in sorted(
+                me["committees"], key=lambda committee: committee["name"].lower()
+            )
+        ],
         # The key's own permissions, not its owner's: a read-only key lists only the looking ones.
         "permissions": sorted(ctx.token.effective_permissions),
         "access_key": {

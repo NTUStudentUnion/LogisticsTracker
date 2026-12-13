@@ -265,7 +265,7 @@ your committees unless your role sees them all):
 
 | Tool | What it gives |
 |---|---|
-| `whoami` | Who the key acts as, its role and committees, what the key may do, and when it expires |
+| `whoami` | Who the key acts as, its role and committees (short and full name, and division), what the key may do, and when it expires |
 | `search_inventory`, `get_item` | Equipment, with how many are on loan, reserved, in the room and still available; one item in full, with its photo captions |
 | `list_loans`, `get_loan` | Loans and requests, or one loan in full (by number or by `LN-00001`) |
 | `list_storage_entries`, `get_storage_entry`, `list_stored_items` | The storage ledger, one entry, and what each committee has in the store room now |
