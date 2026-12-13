@@ -1073,7 +1073,9 @@ it checks what ships. Status tones are also held apart from one another by a col
   narrower, they stack one to a row, so "Move earlier" is never clipped. Checked in a real browser from 320
   to 1920 px, light and dark, with no caption, a short one and a three-line one.
 - **`PhotoLightbox`** is a Radix `Dialog` mounted only while open: arrow keys, the two buttons and a sideways
-  swipe move between photos (wrapping at the ends), Escape closes, Tab stays inside, the caption is always
+  swipe move between photos (wrapping at the ends; a plain arrow key only: with Alt, Ctrl, Meta or Shift
+  the key is left to the browser and not `preventDefault`ed, so Alt+Left and Alt+Right still go Back and
+  Forward, see `lightboxStep` in `lib/images.ts`), Escape closes, Tab stays inside, the caption is always
   visible, and the caption block is a polite live region so changing photo is announced. The thumbnail
   (already cached) stands in while the full-size photo loads; the neighbours are preloaded. It uses only
   surface tokens, never a black backdrop, so it follows the theme.
@@ -1094,8 +1096,12 @@ it checks what ships. Status tones are also held apart from one another by a col
   button the person pressed is disabled while it saves, which would leave focus on the page behind the
   dialog). Checked with the keyboard in a real browser for each of those paths.
 - **Uploading** (`PhotoUploader`, `usePhotoUploads`): a *Choose photos* button (several files) and a drop
-  zone. Files go through `photoProblem` / `planUploads` first (type, size, free places), the ones that pass
-  are sent **one at a time**, in the order chosen, so photos land in that order and the server's item lock
+  zone. Files go through `photoProblem` / `planUploads` first (type, size, free places). A file that does
+  not fit says how many files were chosen, how many places were free, that photos are added in the order
+  chosen, and to delete a photo to make room (or, for a full item, that it has no free places); the
+  screen-reader summary (`batchAnnouncement`, built from the plan) says the same and keeps "no room" apart
+  from "not a usable photo". The ones that pass are sent **one at a time**, in the order chosen, so photos
+  land in that order and the server's item lock
   is never contended, and every file keeps its own status and error in a list (errors stay until
   dismissed; finished uploads tidy themselves away). The queue runs on `postForm` in `api/client.ts`: the
   typed client only sends JSON, and `fetch` cannot report how much of an upload has gone, so uploads use
@@ -1893,10 +1899,10 @@ alike.
   which parses a multipart body (spooling a large file to disk) before permissions are checked.
   `ItemImageViewSet.perform_authentication` therefore refuses an oversized declared
   `Content-Length` first. Keep that if the upload view is refactored; a request-body limit at the
-  reverse proxy is the first line of defence, not the only one. Tested with CSRF enforcement on
-  (`test_a_huge_declared_body_is_refused_before_the_csrf_check_can_read_it`, which fails if the
-  body is read at all); removing the guard fails it, as does removing the CSRF check fail
-  `test_an_upload_without_the_csrf_token_is_refused`.
+  reverse proxy is the first line of defence, not the only one. It is tested with CSRF enforcement on:
+  `test_a_huge_declared_body_is_refused_before_the_csrf_check_can_read_it` fails if the body is read at
+  all (removing the guard fails it), and `test_an_upload_without_the_csrf_token_is_refused` fails if the
+  CSRF check is removed.
 - **Caddy's body limits do not nest.** `request_body max_size` wraps the body reader, so a small
   site-wide limit plus a larger one inside a route still caps that route at the small one.
   `deploy/Caddyfile` therefore has two directives with exclusive matchers: 12 MB for the upload path
