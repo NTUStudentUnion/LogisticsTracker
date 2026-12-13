@@ -1086,6 +1086,13 @@ it checks what ships. Status tones are also held apart from one another by a col
   re-created. Each button's name says which photo it is for ("Delete (photo 3)"). The delete mutation lives
   in `ItemGallery` (the focus code reads its `isPending`), not in the dialog, so it is `reset()` each time
   Delete is pressed (`askToDelete`): otherwise a failed delete's error would greet the next dialog.
+  **The caption dialog's focus**: it opens on the caption field with its text selected (so typing replaces
+  it, an arrow key edits it; not on the Close button, which Radix would otherwise pick), Enter in the field
+  saves, and the dialog closes by saving, Escape or Cancel with focus back on the *Edit caption* (or *Add
+  caption*) button of the same photo (it is the same element after a save, only its words change). A
+  failed save keeps the dialog open and puts focus back on the field, with the error announced (the Save
+  button the person pressed is disabled while it saves, which would leave focus on the page behind the
+  dialog). Checked with the keyboard in a real browser for each of those paths.
 - **Uploading** (`PhotoUploader`, `usePhotoUploads`): a *Choose photos* button (several files) and a drop
   zone. Files go through `photoProblem` / `planUploads` first (type, size, free places), the ones that pass
   are sent **one at a time**, in the order chosen, so photos land in that order and the server's item lock
@@ -1874,7 +1881,14 @@ alike.
 - **Do not use `autoFocus` inside a dialog.** `useRestoreFocus` (used by `Modal`) remembers the element
   that had focus when Radix mounts the dialog's focus scope, and React runs `autoFocus` just before
   that, so it would remember the dialog's own field and focus could not return to the button that
-  opened it. Radix already focuses the first control.
+  opened it. Radix moves focus to the dialog's **first tabbable element**, which in `Modal` is the Close
+  button (it comes before the content in the DOM), not the first field. To start on a field, pass
+  `initialFocus={ref}` to `Modal` (or `useRestoreFocus(ref)` to a hand-built `Dialog.Content`): it is
+  focused from Radix's own `onOpenAutoFocus` (with the opener recorded first, and a text field's text
+  selected), so no `autoFocus` is involved. Only the photo caption dialog does so far; the other `Modal`s
+  still open on the Close button. A Save button that sets `loading` is disabled while it saves, and a
+  focused button that becomes disabled drops focus to `body`: after a failed save, put it back on the field
+  (`CaptionDialog` does, in `onError`).
 - **Session auth reads a POST body before the view runs.** DRF's CSRF check looks at `request.POST`,
   which parses a multipart body (spooling a large file to disk) before permissions are checked.
   `ItemImageViewSet.perform_authentication` therefore refuses an oversized declared

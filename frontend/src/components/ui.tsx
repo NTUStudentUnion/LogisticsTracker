@@ -484,12 +484,24 @@ export function Tabs<T extends string>({
  * (a button sets `open`), so there is no trigger and focus would drop to the top of the page, which
  * loses a keyboard user's place. Spread the result onto `Dialog.Content`: it remembers the element
  * that had focus as the dialog opened and returns focus there on close (unless it has since gone).
+ *
+ * Radix also moves focus into a dialog as it opens, to its first tabbable element. In `Modal` that is the
+ * Close button (it comes before the content), which is rarely where a person wants to start. Pass
+ * `initialFocus`, a ref to the control that should have focus instead (and not `autoFocus`: see
+ * AGENTS.md): it is focused as the dialog opens, and a text field has its text selected, ready to be
+ * replaced or edited. A ref that is empty leaves Radix's choice alone.
  */
-export function useRestoreFocus() {
+export function useRestoreFocus(initialFocus?: { current: HTMLElement | null }) {
   const opener = useRef<HTMLElement | null>(null);
   return {
-    onOpenAutoFocus: () => {
+    onOpenAutoFocus: (event: Event) => {
+      // Read before anything moves focus: this is the element that opened the dialog.
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const target = initialFocus?.current;
+      if (!target) return;
+      event.preventDefault(); // Radix would otherwise move focus to the first tabbable element
+      target.focus();
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) target.select();
     },
     onCloseAutoFocus: (event: Event) => {
       event.preventDefault();
@@ -507,6 +519,7 @@ export function Modal({
   footer,
   wide,
   closeOnOutsideClick = true,
+  initialFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -517,8 +530,10 @@ export function Modal({
   wide?: boolean;
   /** False for a dialog showing something that cannot be shown again: a stray click outside must not lose it. Escape and the Close button still close it. */
   closeOnOutsideClick?: boolean;
+  /** A ref to the control that gets focus as the dialog opens, instead of the Close button (see `useRestoreFocus`). */
+  initialFocus?: { current: HTMLElement | null };
 }) {
-  const restoreFocus = useRestoreFocus();
+  const restoreFocus = useRestoreFocus(initialFocus);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
