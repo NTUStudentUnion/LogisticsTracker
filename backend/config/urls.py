@@ -2,6 +2,7 @@
 
 Layout:
     /healthz            liveness/readiness probe (no auth)
+    /api/health         the same check, for Cloud Run (see the comment on the route)
     /api/schema/        OpenAPI schema (drf-spectacular)
     /api/auth/...       session and Microsoft sign-in endpoints
     /api/v1/...         the REST API (see config/api_urls.py)
@@ -21,6 +22,12 @@ schema_permissions = [AllowAny] if settings.DEBUG else [IsAuthenticated]
 
 urlpatterns = [
     path("healthz", health, name="health"),
+    # The same view under /api. Cloud Run documents that it reserves "some paths ending with z" and
+    # advises avoiding them all, and forum reports have its front end answering /healthz with its
+    # own 404 before the request reaches the container. Anything that goes through that front end
+    # (the deploy's smoke test, Cloud Run's probes) uses this path; /healthz stays for Docker and
+    # Compose.
+    path("api/health", health, name="health-api"),
     path(
         "api/schema/",
         SpectacularAPIView.as_view(permission_classes=schema_permissions),

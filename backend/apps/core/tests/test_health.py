@@ -5,10 +5,18 @@ from apps.core.models import SiteSettings
 
 
 @pytest.mark.django_db
-def test_health_reports_ok(client):
-    response = client.get(reverse("health"))
+@pytest.mark.parametrize(("name", "path"), [("health", "/healthz"), ("health-api", "/api/health")])
+def test_health_reports_ok_at_both_paths(client, name, path):
+    # /api/health exists because Cloud Run reserves some paths that end in "z" (see config/urls.py).
+    assert reverse(name) == path
+    response = client.get(path)
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+@pytest.mark.django_db
+def test_health_only_answers_get(client):
+    assert client.post("/api/health").status_code == 405
 
 
 @pytest.mark.django_db
