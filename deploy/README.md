@@ -244,6 +244,12 @@ command. The same applies the other way round: starting the old image against th
 the same way, so roll back by restoring the backup (above), not by switching the image alone. With Cloud
 Run, old revisions that are still serving have the same problem until traffic moves.
 
+Those migrations (`audit` 0002, and `accounts` 0002 for the person's theme, in the same way) are the
+exception. From now on every migration must work under the release that is still serving (add first, remove
+in a later release; a new `NOT NULL` column needs `db_default=`), and a test
+(`backend/apps/core/tests/test_migration_safety.py`) refuses the ones that do not, so an upgrade after that
+release should not meet this window. The rule is in `AGENTS.md`, section 7.
+
 ## 6. Operations
 
 ```sh

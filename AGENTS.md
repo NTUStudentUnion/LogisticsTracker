@@ -285,6 +285,31 @@ Put rules in services so the API, the worker and tests all share them.
   ledger by (committee, location, lower-cased name), with `canonical_name` keeping spelling stable.
   Never add columns for these.
 - **Ordering.** Django ignores `Meta.ordering` on grouped/annotated queries; order explicitly.
+- **Migrations must be safe for the previous release (expand, then contract).** The Cloud Run pipeline runs
+  the `migrate` job *while the previous revision is still serving*, and rolling traffic back puts the old code
+  on the new schema, so every migration has to work under the code that is live when it is applied. Make
+  schema changes in two releases: **expand** first (add a table, add a column, add an index), and only
+  **contract** (remove or rename something) in a later release, once no code that still uses the old shape
+  can be running. In practice:
+  - A new column that is `NOT NULL` needs `db_default=` (or `null=True`). **A Python `default=` is not
+    enough**: Django fills the existing rows and then drops the default from the column, so the old code's
+    `INSERT`, which does not know the column, fails. (Checked against PostgreSQL: `default=` alone fails with
+    a not-null violation; `db_default=` and `null=True` do not.) This is what `audit` 0002 (`via`) and
+    `accounts` 0002 (`theme`) did; nothing was deployed then, so it is history, and
+    `deploy/README.md` ("A short window of failed writes") records it.
+  - Never remove or rename a column, table or model in the same release that stops using it. Release N stops
+    reading and writing it (a nullable column is left behind); release N+1 drops it.
+  - Changing a column's type or length, making an existing column `NOT NULL`, or adding a unique or check
+    constraint can break the old code's writes: make the old code comply in an earlier release first.
+  - A data migration (`RunPython`, `RunSQL`) runs while the old code is writing: keep it idempotent and short,
+    and do not rewrite a big table in one statement.
+  - `apps/core/tests/test_migration_safety.py` enforces the common cases (no database needed). It refuses
+    any migration that has `RemoveField`, `DeleteModel`, `RenameField`, `RenameModel`, `AlterModelTable`,
+    `AlterField`, `AddConstraint`, `AlterUniqueTogether`, `RunPython`, `RunSQL`, `SeparateDatabaseAndState`
+    or any other operation it does not know, or an `AddField` that is `NOT NULL` without `db_default`. When
+    one of those is really safe, put a comment line in the migration: `# deploy-safe: <why the previous
+    release keeps working, at least 15 characters>`. The twelve migrations that existed when the rule was
+    introduced are listed in the test (`GRANDFATHERED`); **never add a name to that list**.
 - **British English** in user-facing text, comments and docs. Dates as `3 Nov 2020`, times `08:30am`.
 
 ### Serving the SPA from Django (`apps/core/spa.py`)
@@ -1286,6 +1311,15 @@ are keyed by string) and this table.
   as `settings.py` would put it. The test client reads a literal `//x` as a host, so double slashes are sent
   encoded (`/%2Fx`); `deploy/gcp/smoke.sh` and the container checks send the real thing. The CSP-equals-Caddyfile
   test is described in section 7 ("Serving the SPA from Django").
+- Migration safety (`apps/core/tests/test_migration_safety.py`, no database): `problems(source)` reads a
+  migration's `operations` with `ast` and applies the rule in section 7. The test over the repository's
+  migrations passes today only because the twelve that exist are grandfathered, so the rest of the file is what
+  proves the guard: a parametrised list of what it must let through (a new table, a nullable or `db_default`
+  column, an index ...) and what it must refuse (every operation named in section 7, a `NOT NULL` column with
+  only `default=` as in `audit` 0002, an unreadable `operations`), and the marker rules. It was checked by
+  mutation (treating `RemoveField` as harmless, treating every `AddField` as safe, accepting a marker with no
+  reason: each fails the suite) and against a real migration file: a throwaway `RemoveField` migration made the
+  test fail with a readable report, and the same file with a marker passed.
 - The worker (`apps/notifications/tests/`): the `registry` fixture (`conftest.py`) swaps in an empty job
   registry, so a test never runs the real jobs. `test_worker.py` covers `run_worker --once`: a job, the
   scheduler step or the delivery step failing each raise `CommandError` while the other step still runs, a
@@ -1407,6 +1441,15 @@ login) a deep-link reload, sign-in, adding an item, uploading a photo that then 
 brand logos, no console errors apart from the expected 401 and 404, the pre-paint theme script running under the
 CSP **by hash** (with the bundle blocked, a dark device still got the `dark` class) and an injected inline
 script being refused.
+
+**Migrations run while the previous revision is still serving.** The pipeline executes the `migrate` job
+(`migrate --noinput && seed_defaults`) before it moves any traffic, and a rollback puts the old code on the
+newer schema, so a migration has to work under the code that is live when it is applied: expand first, contract
+in a later release. The rule, the `db_default` fix for a new `NOT NULL` column, and the test that enforces it
+(`test_migration_safety.py`, with a `# deploy-safe: <reason>` marker for the rare operation that is safe) are in
+section 7, "Conventions to follow". It is what makes `gcloud run services update-traffic --to-revisions` a safe
+rollback. If the `migrate` job fails the pipeline stops before any traffic moves and the previous revision keeps
+serving; each migration is one PostgreSQL transaction, so a failed one leaves the schema as it was.
 
 **Backup and restore** cover the database **and** the photo volume in one archive,
 `logistics-YYYYMMDD-HHMMSS.tar.gz`, holding `database.sql` (a `pg_dump`) and `media/`. Both scripts
@@ -1947,7 +1990,21 @@ Recorded so they can be revisited; none contradict section 2.
   status) would stop a repeat, but a process killed in between would then lose the message unless something
   swept stale claims. A duplicate loan reminder is the lesser harm, and the window is only a kill between the
   mail server's answer and the commit.
-- **`--once` is red when a job or the delivery step raised, green when a mail server merely said no.** A refused
+- **`--once` is red when a job or the delivery step raised, green when a mail server merely said no.** Cloud
+  Run and Cloud Scheduler read the exit status, not the logs: a pass that logged an exception and exited 0
+  would be green for ever while no mail went out. A refused
   message has its own bookkeeping (attempts, back-off, `failed`), so it does not fail the Cloud Run execution;
   a bug or a lost database does. A job that raised counts as having had its turn (it is tried again at its
   interval), so a retried task does not run it a second time straight away.
+- **A migration guard in a test, not a review checklist.** A migration that the previous release cannot live with
+  (a removed column, or a new `NOT NULL` column with no database default) is invisible in review and only shows
+  as `500`s during a deploy, so the common cases are caught by `test_migration_safety.py`. It reads the migration
+  files with `ast` (no database, milliseconds) and uses an **allow list**: only `CreateModel`, the index
+  operations, `RemoveConstraint` and the no-SQL option operations pass untouched, and `AddField` passes when the
+  column is nullable, has a `db_default` or is a many-to-many; everything else, including an operation it has
+  never heard of, needs a `# deploy-safe: <reason>` line. The marker is per file and must carry a reason (15
+  characters or more) so that it reads as a decision rather than a switch. It deliberately does not try to
+  work out what an `AlterField` changed (that needs the previous model state): it asks a person to look.
+  The existing migrations are grandfathered by name rather than edited, because they were never deployed and
+  rewriting history would only hide the example the rule came from (`audit` 0002 added `via` as `NOT NULL` with a
+  Python default, so the previous release could not write an audit entry once it was applied).
