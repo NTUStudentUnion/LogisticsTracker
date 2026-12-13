@@ -391,15 +391,27 @@ database backup); the file alone is an orphan that `prune_item_images` would rem
 ## Rotating a secret
 
 - **Microsoft client secret** (Entra secrets expire): add a new version with `gcloud secrets versions add`
-  (above). It is picked up by each instance as it starts, so run the Deploy workflow, or wait for scaling, to
-  replace the running ones. Disable the old version once nothing uses it.
-- **`SECRET_KEY`**: `terraform apply -replace=random_password.secret_key`, then run the Deploy workflow.
-  Everyone is signed out (Django's sessions are tied to the key); personal access keys are not affected (they are
-  stored as hashes, not signed).
+  (above). It is picked up by each instance as it starts, so the running ones have to be replaced (below).
+  Disable the old version once nothing uses it.
+- **`SECRET_KEY`**: `terraform apply -replace=random_password.secret_key`, then replace the running instances
+  (below). Everyone is signed out (Django's sessions are tied to the key); personal access keys are not
+  affected (they are stored as hashes, not signed).
 - **Database password**: `terraform apply -replace=random_password.database` changes the password on the Cloud SQL
   user and stores it as a new secret version in the same apply. Instances that are already running keep the old
-  password and fail on new connections until they are replaced, so run the Deploy workflow straight after and
-  expect a short burst of errors.
+  password and fail on new connections until they are replaced, so replace them straight after and expect a
+  short burst of errors.
+
+**Replacing the running instances is not something the Deploy workflow is certain to do.** Nothing in the service's
+definition changes in a rotation (it reads `latest`), and the workflow's image tag is the commit's SHA, so run again
+on the commit that is already live it asks for the same image with the same settings, and `gcloud run services
+update` may create no new revision (it then smoke-tests and keeps the one that is serving). That has **not been
+tried against a real project**. So after running the workflow, check that a revision created after the rotation
+exists and has the traffic (`gcloud run revisions list --service NAME --region REGION --limit 3`; `gcloud run
+services describe NAME --region REGION --format='yaml(status.traffic)'`). If there is none, push a commit that
+changes a file the workflow does not ignore (anything but Markdown, `docs/` and `.github/dependabot.yml`), which
+gives the next release a new image tag; do not rely on an empty commit, which changes no file. Waiting for scaling
+works only when instances go away (`min_instances = 0` and a quiet hour), so it is not a plan for a database
+password. `../README.md`, section 6, has the same steps.
 
 Cloud Run reads `latest` when an instance starts. Google recommends pinning a version for environment variables
 instead, so a bad new version cannot stop new instances from starting; the module uses `latest` because the

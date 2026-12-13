@@ -162,7 +162,8 @@ Keep the output close:
 ```sh
 terraform output -raw github_repository_variables     # step 1.3
 terraform output -raw microsoft_redirect_uri          # step 1.4
-terraform output service_url
+terraform output public_base_url                      # the address people use; the one to open and to smoke-test
+terraform output service_url                          # what Cloud Run reports; not guaranteed to be in ALLOWED_HOSTS
 ```
 
 ### 1.3 The GitHub repository variables
@@ -246,8 +247,8 @@ Run the Deploy workflow: push any commit to `main`, or Actions, Deploy, *Run wor
 `gh workflow run deploy.yml --ref main -R OWNER/REPO`. It runs CI, builds the image, pushes it to Artifact
 Registry, then runs the release described in section 2. This is the first time the `migrate` job really runs: it
 applies the migrations, adds the default roles and lists, and invites `initial_admin_email` as the first
-administrator. When it finishes, the service's address (the *Deploy to Google Cloud* job's environment link, or
-`terraform output service_url`) shows the application, and the worker job's executions start to succeed.
+administrator. When it finishes, the application's address (the *Deploy to Google Cloud* job's environment link, or
+`terraform output public_base_url`) shows the application, and the worker job's executions start to succeed.
 
 ### 1.7 Sign in
 
@@ -255,9 +256,16 @@ Open the address and choose *Sign in with Microsoft* with the account named in `
 everyone else under *Users*, as in section 3 of [`../README.md`](../README.md). Check that things work:
 
 ```sh
-sh deploy/gcp/smoke.sh "$(terraform -chdir=deploy/gcp/terraform output -raw service_url)"    # 9 checks; from the repository root
-gcloud run jobs executions list --job "$NAME-worker" --region "$REGION" --limit 5             # recent ones should be succeeded
+ROOT=$(git rev-parse --show-toplevel)       # the clone's root, so this works from any directory inside it
+sh "$ROOT/deploy/gcp/smoke.sh" "$(terraform -chdir="$ROOT/deploy/gcp/terraform" output -raw public_base_url)"    # 9 checks
+gcloud run jobs executions list --job "$NAME-worker" --region "$REGION" --limit 5    # recent ones should be succeeded
 ```
+
+The smoke test is given `public_base_url`, the address the application is told is its own, because Django answers
+any other host name with a `400` and so fails the test: `terraform output service_url` is the address Cloud Run
+reports, which is not guaranteed to be one of the names in `ALLOWED_HOSTS`. If you set `custom_domain` and its DNS
+records are not in place yet, that address does not answer yet; use the project-number address instead:
+`https://$NAME-$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)').$REGION.run.app`.
 
 Then use the app to make something that sends an email, and look at *Email outbox* (administrators): a message
 that went out is `sent`, one that did not shows its last error.
@@ -467,9 +475,29 @@ Terraform input and apply (section 2). The inputs that most often change:
 
 **Rotating a secret** is in `terraform/README.md`, "Rotating a secret". The short version: the Microsoft client
 secret is a new version added with `gcloud secrets versions add` (section 1.4); `SECRET_KEY` and the database password
-are `terraform apply -replace=random_password.secret_key` / `random_password.database`, each followed by the
-Deploy workflow. Secrets are read when an instance starts (the `latest` version), so a new value reaches a running
-service only when its instances are replaced, which a deploy does.
+are `terraform apply -replace=random_password.secret_key` / `random_password.database`. Secrets are read when an
+instance starts (the `latest` version), so a new value reaches the service only when its instances are replaced.
+
+**Do not assume the Deploy workflow replaces them.** A rotation changes nothing in the service's definition (it
+reads `latest`, whatever that is), and the workflow's image tag is the commit's SHA: run again on the commit that is
+already live it uses the same tag, and `gcloud run services update` with an unchanged image and settings may create
+no new revision, so no instance is replaced and the old secret stays in use. That has not been tried against a real
+project (see "What has not been verified"), so check instead of trusting it. After every rotation:
+
+1. Run the Deploy workflow (or push a commit).
+2. Confirm a revision **newer than the rotation** exists and has the traffic:
+   `gcloud run revisions list --service "$NAME" --region "$REGION" --limit 3` (the creation times) and
+   `gcloud run services describe "$NAME" --region "$REGION" --format='yaml(status.traffic)'`.
+3. If none appeared, push a commit that changes a file the workflow does not ignore, that is, anything but
+   Markdown, `docs/` and the Dependabot file: its SHA is a new image tag, which changes the service's definition.
+   (An empty commit changes no file at all, so whether the path filter lets it through is not certain; do not rely
+   on it.) Then check again as in step 2.
+4. Only then disable the old version of a secret you added by hand (the Microsoft client secret).
+
+**The database password has a short burst of errors.** `terraform apply -replace=random_password.database` changes
+the password on the database user at once, and the instances that are already running keep the old one, so every
+*new* connection they open fails (an error page for the people who hit it) until the new revision takes traffic. Run the
+apply and the deploy straight after one another, at a quiet hour, and expect a minute or two of it.
 
 ## 7. Sizing: connections and memory
 
@@ -503,9 +531,12 @@ force; stop at the first that fits.
 
 **The Microsoft client secret expired or is wrong.** Create a new secret on the app registration and add it as a
 new version (section 1.4, step 2). The service reads `latest` when an instance starts, so it reaches users once
-instances are replaced: run the Deploy workflow (a new secret version does not make a new revision by itself, so
-Cloud Run will not replace instances on its own; if GitHub is unavailable, deploy by hand, section 2). Then disable
-the old version: `gcloud secrets versions disable VERSION --secret "$NAME-microsoft-client-secret"`.
+instances are replaced. A new secret version does not make a new revision by itself, and running the Deploy workflow
+again on the commit that is already live may not make one either (section 6, "Rotating a secret", explains why and
+has the steps): after the workflow, check that a revision newer than the new secret exists and has the traffic, and
+if none does, push a commit that changes a file other than Markdown (or deploy by hand, section 2, if GitHub is
+unavailable). Then disable the old version: `gcloud secrets versions disable VERSION --secret
+"$NAME-microsoft-client-secret"`.
 
 **No administrator can sign in, or there is none.** The migrate job creates the first administrator from
 `initial_admin_email`, but only while no **active** administrator exists, and it does so only for an email that is
@@ -818,6 +849,37 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   (`TAG---NAME-PROJECTNUMBER.REGION.run.app`) in `ALLOWED_HOSTS`; Google says the deterministic address is the one it
   shows first, but a longer name that does not fit the 63-character limit has none, and the check is made at
   plan time only for the tag.
+- **Which address `gcloud` reports for the live service.** Step 6 of the release smoke-tests the service's
+  `status.url`, and Terraform's `ALLOWED_HOSTS` lists the project-number form
+  (`NAME-PROJECTNUMBER.REGION.run.app`), the public address and the candidate's. Cloud Run also has an older,
+  hash-based address for the same service (`NAME-HASH-REGION.a.run.app`), and `status.url` and `terraform output
+  service_url` (the provider's `uri`) are whatever the API reports, not necessarily the project-number form; which
+  it is has not been seen. If `status.url` is not in `ALLOWED_HOSTS`, Django
+  answers every smoke check but the health check with `400`, the live check fails, and **every release is rolled
+  back** at step 6 (the run is red and traffic returns to the previous revision, so nothing is harmed, but nothing
+  ever deploys). The failure says which host was used; the fix is to put that host in `extra_allowed_hosts`, apply,
+  and run the Deploy workflow again. The same goes for a browser: open `public_base_url`, not `service_url`.
+- **Cloud Scheduler calling the worker job.** The Scheduler job POSTs to the Cloud Run Admin API's `jobs:run`
+  endpoint with an OAuth token for its own account (`roles/run.invoker` on the job). Whether that is the right
+  endpoint and scope, whether Cloud Scheduler's own service agent can mint that token with no grant from us
+  (`scheduler.tf` relies on its built-in role, as Google's documentation describes, and adds nothing), and what a
+  run looks like when one pass overlaps the next are all unobserved. The first sign of trouble is the worker job's
+  executions list (section 1.6) staying empty or failing after a good deploy, or the Scheduler job's own log
+  showing a `403` or `404`.
+- **Real Cloud Storage.** Photo storage was exercised only against an in-memory bucket and `fake-gcs-server`. That
+  Application Default Credentials on Cloud Run work as the library expects, that the runtime account's object
+  rights are enough for upload, read and delete, and that the bucket's retention and versioning behave as described
+  in section 9 are untested. The first photo upload after the first deploy is the test.
+- **The Cloud SQL connection end to end.** The unix-socket form was checked against a local PostgreSQL socket, never
+  against the Cloud SQL connector that Cloud Run mounts at `/cloudsql/...`: that the socket path is the one
+  `DB_HOST` names, that `connector_enforcement` stays `NOT_REQUIRED` and the connection works, that TLS
+  (`ssl_mode = ENCRYPTED_ONLY`) is satisfied through the connector, and that the instance's connection limits are
+  what section 7 says. The first migrate job is the test.
+- **The first runs of the GitHub side.** The CI and Deploy workflows and Dependabot's configuration have been read
+  by `actionlint` and checked against each action's `action.yml`, but none has run on GitHub: the first CI run, the
+  `id-token` request and the exchange for Google credentials, the `production` environment's rules, the path
+  filter, and the first Dependabot pull requests (including whether it can read the Dockerfile's digest-pinned
+  base images, and how it groups its updates) are unobserved.
 - **Every command in sections 3, 5, 8 and 9 that changes something in Google**: the job executions with `--args`
   (the `sh -c` and `python` commands are the job definitions' own, tested only in Docker), `gcloud sql backups
   restore` (including that the database user's password and the backup configuration come back as described, and

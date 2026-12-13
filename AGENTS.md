@@ -1554,8 +1554,11 @@ and `terraform fmt`, `validate` and `test` (21 runs), every `gcloud` flag in the
 documents against `gcloud` 595.0.0's `--help`, every `uses:` tag and `with:` input against the action's own
 `action.yml`, every repository path in the documents, and `apps/core/tests/test_deploy_contract.py` (section 12).
 What none of that can show (a real `terraform apply`, Workload Identity Federation, Cloud Scheduler calling the
-Cloud Run Admin API, Cloud SQL's `public` schema rights, the `Host` Cloud Run's probes really send) is listed in
-`deploy/gcp/README.md`, "What has not been verified".
+Cloud Run Admin API, Cloud SQL's `public` schema rights and the Cloud SQL connector end to end, real Cloud Storage
+with Application Default Credentials, the `Host` Cloud Run's probes really send, which address `gcloud` reports
+for the live service (the smoke test of step 6 needs it in `ALLOWED_HOSTS`; the guide's smoke test is given
+`public_base_url`, not `service_url`), a rotation replacing instances, and the first runs of the workflows and
+Dependabot on GitHub) is listed in `deploy/gcp/README.md`, "What has not been verified".
 
 **Migrations run while the previous revision is still serving.** The pipeline executes the `migrate` job
 (`migrate --noinput && seed_defaults`) before it moves any traffic, and a rollback puts the old code on the
@@ -2387,7 +2390,12 @@ Recorded so they can be revisited; none contradict section 2.
   its state. The container alone would leave the first revision unable to start, so a non-credential
   placeholder is version 1, with a variable to remove it. All secret references use `latest` (Google
   recommends pinning for environment variables): the hand-added secret's version is unknown to Terraform, and
-  `latest` keeps a rollback working across a rotation.
+  `latest` keeps a rollback working across a rotation. The price, written into the guides: **a rotation does not
+  change the service's definition, so nothing replaces the running instances by itself, and the Deploy workflow
+  run again on the live commit (same image tag, same settings) may create no revision either**, which is not
+  tried against a real project. The guides therefore tell the operator to check that a revision newer than the
+  rotation exists and has the traffic, and if not to push a commit that changes a file the workflow does not
+  ignore (a new SHA is a new image tag); they do not promise that an empty commit works (the path filter).
 - **Terraform leaves traffic to the pipeline** (`ignore_changes` on `traffic` and the image), so a rollback
   with `update-traffic` survives an apply. The price: a Terraform change to the service takes effect only when
   the Deploy workflow next runs.
