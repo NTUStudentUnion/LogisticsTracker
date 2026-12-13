@@ -79,6 +79,7 @@ that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's
 | Frontend | React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS (NTUSU tokens), Radix UI primitives |
 | Package managers | `uv` (backend, `uv.lock`), **Yarn classic 1.x** (frontend, `yarn.lock`) |
 | Packaging | Docker everywhere: dev and production Compose stacks, multi-stage Dockerfiles, and one application image for Cloud Run (`deploy/gcp/Dockerfile`: Django serves the SPA) |
+| Infrastructure (Google Cloud) | Terraform (`deploy/gcp/terraform/`, providers `google`, `random` and `time`, versions pinned in `.terraform.lock.hcl`): Cloud Run service and jobs, Cloud SQL for PostgreSQL, Cloud Storage, Secret Manager, Artifact Registry, Cloud Scheduler, Workload Identity Federation. An operator applies it by hand; no pipeline does |
 
 ## 4. Repository layout
 
@@ -93,6 +94,8 @@ frontend/              React SPA
 deploy/                Caddyfile, backup and restore scripts (database and photos), deployment notes
 deploy/gcp/            Google Cloud (Cloud Run): `Dockerfile` (the one application image), `gunicorn.conf.py`,
                        `precompress.mjs` (build step), `smoke.sh` (checks a running instance)
+deploy/gcp/terraform/  Terraform for the Google Cloud deployment (one file per concern, plus the committed
+                       `.terraform.lock.hcl`)
 .dockerignore          the build context of `deploy/gcp/Dockerfile` (the repository root); backend/ and
                        frontend/ keep their own for the Compose builds
 docs/mcp.md            the people's guide to AI assistant access (keys, clients, prompts, safety, limits)
@@ -234,6 +237,25 @@ throwaway network (name everything `lt-deploy-*` so only your own containers are
 run ... --entrypoint sh <image> -c "python manage.py migrate"` is the migrate job. The Postgres container's
 `/var/run/postgresql` shared through a volume with `DB_HOST` set to that directory is the Cloud SQL unix
 socket, and `--network none` on the app proves nothing else is used.
+
+### Terraform (`deploy/gcp/terraform/`)
+
+There is no Terraform on the host; run the pinned image against the directory (set `MSYS_NO_PATHCONV=1` under
+Git Bash, as for the other `docker` commands). `init -backend=false` needs no state bucket and no credentials:
+
+```sh
+TF="docker run --rm -v $PWD/deploy/gcp/terraform:/w -w /w hashicorp/terraform:1.17.3"
+$TF fmt -check -recursive      # drop -check to fix
+$TF init -backend=false        # downloads the providers into .terraform/ (git-ignored)
+$TF validate
+$TF providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 \
+    -platform=darwin_arm64 -platform=windows_amd64    # after a provider change: commit the lock file
+```
+
+`validate` checks names, types and references against the provider's own schema, which is as far as it can go
+without a Google Cloud project: **nothing here has been planned or applied against a real project**. Never
+commit `terraform.tfvars`, state, a plan or `.terraform/` (all git-ignored); `terraform.tfvars.example` and
+`.terraform.lock.hcl` are committed.
 
 ## 7. Backend architecture
 

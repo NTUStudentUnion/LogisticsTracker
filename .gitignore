@@ -48,3 +48,21 @@ media/
 
 # Database dumps written by deploy/backup.sh
 backups/
+
+# Terraform (deploy/gcp/terraform): provider downloads, state, saved plans, local variable files and
+# crash logs. The lock file (.terraform.lock.hcl) and terraform.tfvars.example ARE committed. State holds
+# generated secrets: it belongs in the private state bucket, never in git.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+*.tfvars
+*.tfvars.json
+backend.hcl
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
