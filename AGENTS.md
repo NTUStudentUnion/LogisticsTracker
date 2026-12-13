@@ -2131,7 +2131,9 @@ alike.
   tier makes every plan fail in a test unless it expects the warning (`check.database_tier_is_not_shared_core`),
   because a failed `check` block counts as a failure there; the tests use a dedicated-core tier except the one
   that is about the default. The same goes for a missing repository ID
-  (`check.workload_identity_pins_the_repository_id`): both test files set one, and one run expects the warning.
+  (`check.workload_identity_pins_the_repository_id`): every test file sets one, and one run expects the warning.
+  `tests/workload_identity_ids.tftest.hcl` gives the pool and provider IDs a run per rule (the reserved `gcp-` prefix,
+  3 and 33 characters, upper case, a hyphen at either end, an underscore, and the IDs that must plan).
 - **A data source that waits for `google_project_service` is unknown at plan time.** `data.google_project.this`
   has no `depends_on` on purpose: the project number feeds every address, `ALLOWED_HOSTS` entry and check, and
   the first plan would otherwise leave them all unknown. `cloudresourcemanager` is switched on by hand in the
@@ -2591,6 +2593,14 @@ Recorded so they can be revisited; none contradict section 2.
   plan) and the guide has the `gh api` command. The condition does not pin the workflow file
   (`job_workflow_ref`), so any workflow that lands on `main` can use the environment: that is what branch
   protection and the environment's required reviewers are for (`deploy/gcp/README.md`, section 11).
+- **Workload Identity pool and provider IDs follow Google's documented rules, with one deliberate caution.** Google's
+  documentation (the IAM guide "Manage workload identity pools and providers" and the REST reference) says 4 to 32
+  lower-case letters, digits and hyphens and that the prefix `gcp-` is reserved and "can't be used"; it says nothing
+  of the first and last character for ordinary pools, and says "start and end with an alphanumeric character" for
+  the TRUST_DOMAIN pools that managed identities need. The variables therefore refuse `gcp-` (a plan error with a
+  message, rather than the provider's terser one at apply) and require a letter or digit at both ends. They used to
+  require a **letter** first, which refused IDs such as `1github` that no document rules out; that was
+  loosened, and the hyphen-at-the-ends rule kept because the one place Google states it, it states it that way.
 - **The worker schedule is on by default** even though the worker job cannot run the placeholder image: a
   forgotten "paused" flag would silently stop all email, while a few failed executions before the first deploy
   are visible and harmless.

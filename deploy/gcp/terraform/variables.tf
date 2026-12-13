@@ -726,23 +726,33 @@ variable "github_environment" {
 }
 
 variable "workload_identity_pool_id" {
-  description = "The ID of the Workload Identity pool. Pool IDs are global to the project and, once deleted, cannot be reused for 30 days (the pool can be restored instead). Share one pool between applications in a project by leaving this alone and giving each its own provider id."
+  description = "The ID of the Workload Identity pool: 4 to 32 lower-case letters, digits and hyphens, starting and ending with a letter or digit, and not starting with gcp- (Google reserves that prefix). Pool IDs are global to the project and, once deleted, cannot be reused for 30 days (the pool can be restored instead). Share one pool between applications in a project by leaving this alone and giving each its own provider id."
   type        = string
   default     = "github"
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{2,30}[a-z0-9]$", var.workload_identity_pool_id))
-    error_message = "workload_identity_pool_id must be 4 to 32 characters: lower-case letters, digits and hyphens, starting with a letter."
+    condition     = can(regex("^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$", var.workload_identity_pool_id))
+    error_message = "workload_identity_pool_id must be 4 to 32 characters: lower-case letters, digits and hyphens, starting and ending with a letter or digit."
+  }
+
+  validation {
+    condition     = !can(regex("^gcp-", var.workload_identity_pool_id))
+    error_message = "workload_identity_pool_id must not start with \"gcp-\": Google reserves that prefix for its own pools and refuses it."
   }
 }
 
 variable "workload_identity_provider_id" {
-  description = "The ID of the provider inside the pool (the GitHub Actions identity provider). Same rules and 30-day reuse delay as the pool."
+  description = "The ID of the provider inside the pool (the GitHub Actions identity provider). Same rules (including no gcp- prefix) and 30-day reuse delay as the pool."
   type        = string
   default     = "github-actions"
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{2,30}[a-z0-9]$", var.workload_identity_provider_id))
-    error_message = "workload_identity_provider_id must be 4 to 32 characters: lower-case letters, digits and hyphens, starting with a letter."
+    condition     = can(regex("^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$", var.workload_identity_provider_id))
+    error_message = "workload_identity_provider_id must be 4 to 32 characters: lower-case letters, digits and hyphens, starting and ending with a letter or digit."
+  }
+
+  validation {
+    condition     = !can(regex("^gcp-", var.workload_identity_provider_id))
+    error_message = "workload_identity_provider_id must not start with \"gcp-\": Google reserves that prefix for its own providers and refuses it."
   }
 }

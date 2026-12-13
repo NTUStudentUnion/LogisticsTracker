@@ -238,8 +238,8 @@ full description and a validation that says what is accepted, and this table is 
 | `github_repository_id` | `string` | `null` | The repository's numeric ID (`gh api repos/OWNER/NAME --jq .id`). Strongly recommended, not required: a plan warns while it is null (a name can be reused, an ID cannot). |
 | `github_branch` | `string` | `"main"` | Only workflow runs on this branch may deploy (the token's ref must be refs/heads/BRANCH). |
 | `github_environment` | `string` | `"production"` | Only jobs that declare this GitHub environment (`environment: production` in the workflow) may deploy. |
-| `workload_identity_pool_id` | `string` | `"github"` | The ID of the Workload Identity pool. |
-| `workload_identity_provider_id` | `string` | `"github-actions"` | The ID of the provider inside the pool (the GitHub Actions identity provider). |
+| `workload_identity_pool_id` | `string` | `"github"` | The ID of the Workload Identity pool: 4 to 32 lower-case letters, digits and hyphens, starting and ending with a letter or digit, and **not starting with `gcp-`** (Google reserves that prefix; a plan refuses it). |
+| `workload_identity_provider_id` | `string` | `"github-actions"` | The ID of the provider inside the pool (the GitHub Actions identity provider). Same rules as the pool's. |
 
 ## Outputs
 
@@ -496,7 +496,8 @@ checks that the defaults plan, that the addresses, `ALLOWED_HOSTS`, environment 
 condition come out as documented, and that each safety check refuses what it is for: too many instances for the
 database, too little memory for the workers, an edition that does not suit the tier, high availability on a
 shared-core tier, a candidate-tag address too long for a DNS label, a malformed repository name, a provider with
-neither branch nor environment, and so on, and that the two warnings (a shared-core database, no repository ID) fire.
+neither branch nor environment, a pool or provider ID that Google would refuse (`gcp-` prefix, wrong length, a
+hyphen at either end), and so on, and that the two warnings (a shared-core database, no repository ID) fire.
 After changing a provider version, run `$TF providers lock` for the
 five platforms (`linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`, `windows_amd64`) and commit
 `.terraform.lock.hcl`.
