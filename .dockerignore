@@ -29,6 +29,12 @@ deploy/gcp/tests
 deploy/gcp/*.sh
 deploy/gcp/README.md
 
+# The tests and their fixtures: nothing at run time imports them, and test helpers that make users and
+# access keys have no place in a container that serves the internet. (backend/.dockerignore, for the
+# Compose builds, keeps them: the dev target of that image runs the tests.)
+backend/**/tests
+backend/**/conftest.py
+
 # Dependencies, caches and build output that must be produced inside the build
 **/node_modules
 frontend/dist
@@ -47,7 +53,6 @@ frontend/coverage
 backend/staticfiles
 backend/media
 backend/schema.yml
-backend/conftest.py
 backend/Dockerfile
 backend/.dockerignore
 frontend/Dockerfile

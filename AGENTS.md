@@ -1895,8 +1895,12 @@ alike.
 - **Two `.dockerignore` files apply to different builds.** The repository root's belongs to
   `deploy/gcp/Dockerfile` (context `.`); `backend/.dockerignore` and `frontend/.dockerignore` belong to the
   Compose builds (context `./backend`, `./frontend`). A file in `backend/` that the Cloud Run image should not
-  carry (`schema.yml`, `conftest.py`, the Dockerfile) is excluded from the root one; a file the Cloud Run
-  image needs must not be.
+  carry (`schema.yml`, every `tests/` directory and `conftest.py`, the Dockerfile) is excluded from the root one;
+  a file the Cloud Run image needs must not be. The tests are left out of the Cloud Run image on purpose (nothing
+  imports them, and helpers that make users and access keys do not belong in a container that serves the
+  internet), but `backend/.dockerignore` keeps them: the Compose `dev` target is built from the same directory
+  and runs `pytest`. If a module outside a `tests/` directory ever imports from one, the image fails at
+  start-up (the CI image job catches that), so keep shared helpers out of `tests/`.
 - **The smoke test's candidate URL has its own host name.** A Cloud Run tag URL
   (`https://candidate---SERVICE-PROJECTNUMBER.REGION.run.app`) is not the service's usual one, and Django answers
   a `Host` that is not in `ALLOWED_HOSTS` with `400` before anything else, so every smoke check but the health
