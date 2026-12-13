@@ -184,7 +184,7 @@ The dev `api` runs as root, so the volume needs no setup; the production image d
 
 | URL | What |
 |---|---|
-| http://localhost:5173 | The SPA (Vite; proxies `/api`, `/static`, `/django-admin` to the API) |
+| http://localhost:5173 | The SPA (Vite; proxies `/api`, `/static`, `/django-admin` to the API; answers the OAuth probe paths with a bare `404`, like Caddy and Django, see the "Serving the SPA from Django" table in section 7) |
 | http://localhost:8000 | The API directly; schema at `/api/schema/` |
 | http://localhost:8000/api/mcp | The MCP endpoint for AI assistants (`POST` only, needs an access key; also reachable through Vite at `http://localhost:5173/api/mcp`, which is what the Profile page offers). Not in the schema. See section 7 |
 | http://localhost:8025 | Mailpit, which catches all outgoing email |
@@ -376,7 +376,7 @@ start-up.
 | Path (matched case-insensitively) | Answer |
 |---|---|
 | `/api` (including `/api/health` and `/api/live`), `/static`, `/django-admin`, `/healthz`, and anything beneath | Django, untouched. An unknown API path is still Django's own 404 (**HTML, not JSON**: that is how it already was, and it is not index.html), and `/api/v1/loans` still redirects to the slash form |
-| `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` | A bare `404` for every method, as Caddy answers, so an MCP client probing for OAuth is told there is none (`docs/mcp.md` relies on it) |
+| `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` | A bare `404` for every method, as Caddy answers, so an MCP client probing for OAuth is told there is none (`docs/mcp.md` relies on it). The Vite dev server answers the same paths the same way (the `noOAuthProbes` plugin in `frontend/vite.config.ts`, with the matching in `frontend/src/lib/oauthProbes.ts`; its test reads the Caddyfile and this module and fails if the lists drift), so the development address the Profile page offers (`http://localhost:5173/api/mcp`) behaves like production for an assistant that probes. Django's rule is the widest of the three (a path beneath `/token`, `/register` or `/authorize` is a 404 as well, and a percent-encoded spelling is decoded first), and the Vite function follows it |
 | a malformed path: `..` or `.` segment, `//`, a backslash, a control character or NUL | `404` |
 | any method but `GET` and `HEAD` | `405`, `Allow: GET, HEAD` |
 | a missing file under `/assets/` or `/brand/` | `404`, never the shell |
@@ -1844,7 +1844,8 @@ proxy, Caddy passes `Authorization` through, and Caddy's 1 MB body limit applies
 route (the view enforces its own 1 MiB as well). Caddy does answer the paths an OAuth-minded MCP client probes
 after a `401` (`/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`,
 `/register`) with a plain `404`, because this server has no OAuth and the single-page-app fallback would
-otherwise answer each with `index.html` and a `200`. All of it was checked through the repository's
+otherwise answer each with `index.html` and a `200` (the Vite dev server does the same, see section 7, so the
+development address behaves like production). All of it was checked through the repository's
 `Caddyfile` in a throwaway `caddy:2-alpine` container on the Compose network: a signed call, the
 trailing-slash path (no redirect), a `405` for `GET`, Caddy's own `413` for 1.5 MB, a chunked body reaching
 the view as `411`.

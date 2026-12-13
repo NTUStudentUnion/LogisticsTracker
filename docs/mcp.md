@@ -343,8 +343,8 @@ than is stored or skip a step, and a refused step changes nothing. It tells the 
 
 - **No sign-in with Microsoft (OAuth).** The assistant must be able to send a header. Hosted connector
   screens that only offer "sign in" or "connect with OAuth" cannot use this server; its address answers
-  with a plain 401, and on the production site the paths such clients try next (`/authorize`, `/token`,
-  `/register` and `/.well-known/oauth-*`) answer 404. A browser page on another website cannot use it
+  with a plain 401, and on the production site (and on the development address) the paths such clients
+  try next (`/authorize`, `/token`, `/register` and `/.well-known/oauth-*`) answer 404. A browser page on another website cannot use it
   either (the request is refused if it carries a foreign `Origin`); desktop assistants, command-line
   tools and server-side programs are fine.
 - **Keys:** at most 10 working keys per person; a life of 30, 90 or 365 days; a name of up to 60
