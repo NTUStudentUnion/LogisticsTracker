@@ -123,7 +123,7 @@ state bucket private, versioned and readable only by the people who run Terrafor
 ### 1.2 First apply
 
 ```sh
-cd deploy/gcp/terraform
+cd deploy/gcp/terraform                               # the Terraform commands in sections 1.2 to 1.5 run here
 cp terraform.tfvars.example terraform.tfvars         # git ignores it
 $EDITOR terraform.tfvars                              # at least project_id and github_repository
 terraform init -backend-config="bucket=$PROJECT_ID-tfstate" -backend-config="prefix=$NAME"
@@ -573,7 +573,7 @@ gcloud sql backups restore BACKUP_ID --restore-instance "$NAME-db" --project "$P
 # 4. The restored schema may be older than the code: apply any missing migrations
 gcloud run jobs execute "$NAME-migrate" --region "$REGION" --wait
 # 5. Put the Scheduler job and the backup settings back as Terraform has them
-cd deploy/gcp/terraform && terraform apply
+terraform -chdir=deploy/gcp/terraform apply        # from the repository root
 ```
 
 Why step 5: Google documents that restoring resets the instance's backup configuration to the defaults, and
@@ -586,7 +586,7 @@ release's** schema restores an older schema, and step 4 brings it forward.
 always makes a **new** instance; it never rewinds the live one:
 
 ```sh
-gcloud sql instances clone "$NAME-db" "$NAME-db-recovered" --point-in-time '2026-12-14T02:41:00.000Z' --project "$PROJECT_ID"
+gcloud sql instances clone "$NAME-db" "$NAME-db-recovered" --point-in-time '2026-12-12T02:41:00.000Z' --project "$PROJECT_ID"
 ```
 
 The time is UTC, in RFC 3339, and must be inside the retention window. Connect to the clone with the Auth Proxy
