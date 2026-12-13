@@ -227,7 +227,9 @@ def _touch_last_used(token: AccessToken, now) -> None:
     the row's lock until that transaction ends, which would be after the tool call itself: parallel
     calls from one assistant would queue behind the first, and revoking the key would wait for it.
     Written after the commit, the lock is held for a moment. The cost is that a request that is
-    rolled back (an internal error) leaves no mark, which is right: it did not complete."""
+    rolled back (an internal error) leaves no mark, which is right: it did not complete.
+
+    The hook runs before the response is sent, so it must not wait either (`_write_last_used`)."""
     last = token.last_used_at
     if last is not None and now - last < LAST_USED_RESOLUTION:
         return
@@ -236,8 +238,23 @@ def _touch_last_used(token: AccessToken, now) -> None:
 
 
 def _write_last_used(token: AccessToken, now) -> None:
-    # A conditional update, so two calls arriving together write once.
+    """Set `last_used_at`, if it is stale and nobody else has the key's row.
+
+    Run from the commit hook, in autocommit, so it holds the row for this one statement. But the
+    hook runs before the response is sent, and the owner revoking the key holds the same row
+    (`revoke_token` locks it) until their own request commits: a plain `UPDATE` queued behind
+    them and the assistant's reply waited too. "Last used" is a display field, so a locked row is
+    skipped (`SKIP LOCKED`) and the next call writes it. Two calls arriving together still write
+    once: the first takes the row, the second skips it or finds it fresh."""
     cutoff = now - LAST_USED_RESOLUTION
     stale = Q(last_used_at__isnull=True) | Q(last_used_at__lte=cutoff)
-    if AccessToken.objects.filter(stale, pk=token.pk).update(last_used_at=now):
-        token.last_used_at = now
+    with transaction.atomic():
+        free_and_stale = (
+            AccessToken.objects.select_for_update(skip_locked=True)
+            .filter(stale, pk=token.pk)
+            .values_list("pk", flat=True)
+        )
+        if not list(free_and_stale):
+            return
+        AccessToken.objects.filter(pk=token.pk).update(last_used_at=now)
+    token.last_used_at = now

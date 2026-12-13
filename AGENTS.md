@@ -545,7 +545,15 @@ and is not part of the REST API.
   request runs in one transaction, so an `UPDATE` made where it is asked for would hold the key's row lock
   for the whole tool call, queueing parallel calls from the same assistant and making a revoke wait. A
   request that is rolled back therefore leaves no mark; tests that look at `last_used_at` need
-  `django_capture_on_commit_callbacks(execute=True)`.
+  `django_capture_on_commit_callbacks(execute=True)`. The hook runs in autocommit, so it holds the row for
+  one statement and no longer; but it runs **before the response is sent**, and a revoke in progress
+  (`revoke_token` locks the row `FOR UPDATE` until its own request commits) used to make that `UPDATE`
+  queue behind it, so the assistant's reply waited for the revoke (milliseconds, bounded by the other
+  request, never indefinite, but a wait for a display field). `_write_last_used` therefore selects the row
+  `FOR UPDATE SKIP LOCKED` (in a one-statement atomic block) and **skips the write when the row is locked**;
+  the next call writes it. The behaviour is shown with real connections in
+  `apps/accounts/tests/test_token_touch.py` (the write skips and returns while another transaction holds the
+  row; it fails by waiting against a plain `UPDATE`; eight simultaneous writers leave the field set, once).
 - **Limits.** At most 10 active (not revoked, not expired) tokens per person (`MAX_ACTIVE_TOKENS`, a
   `409` `token_limit`; the owner's row is locked so two requests cannot both slip under). Expiry is
   30, 90 (default) or 365 days (`TOKEN_EXPIRY_DAYS`); there is no never-expiring token. The name is
@@ -2247,7 +2255,9 @@ Recorded so they can be revisited; none contradict section 2.
   worst case (section 7, "What a stolen or steered key can do") and the kill switches (revoke, deactivate,
   `MCP_ENABLED`). Revisit it together with a shared `CACHES` backend, when a write budget would be exact.
 - `last_used_at` is written after the request commits, not inside it: the conditional `UPDATE` takes the
-  key row's lock, and a long tool call would otherwise hold it until the end, making a revoke wait.
+  key row's lock, and a long tool call would otherwise hold it until the end, making a revoke wait. The
+  write itself skips a row that someone else holds (`SKIP LOCKED`) instead of queueing behind it, because
+  the hook runs before the response is sent and "last used" is not worth a wait (section 7, "Authentication").
 - `AuditEntry.via` is `NOT NULL` with no database default (Django's `AddField(default="")` drops it after
   the backfill). That leaves a short window during an upgrade in which the old code cannot write audit
   entries; it is documented (section 13, `deploy/README.md` section 5) rather than closed with a
