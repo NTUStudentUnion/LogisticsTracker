@@ -302,7 +302,12 @@ Google checks the attribute condition on GitHub's signed token before any accoun
 All parts that are set must hold; setting either of `github_branch` and `github_environment` to `null` drops that
 one rule (not both). The environment rule is what lets GitHub's own protections (required reviewers, a
 deployment-branch rule) be enforced by Google as well: a workflow cannot reach Google while skipping them.
-`terraform output workload_identity_attribute_condition` prints the exact condition.
+`terraform output workload_identity_attribute_condition` prints the exact condition. Each claim the condition
+reads is also mapped to a provider attribute (`attribute.repository`, `attribute.ref`, and `attribute.environment`
+or `attribute.repository_id` when those rules are on), because Google's deployment-pipeline guidance says every
+field of a condition must have an attribute mapping, although its main reference says a condition may read the raw
+`assertion` without one. Mapping them removes the doubt; a claim the condition does not use is left unmapped, so
+that a missing claim cannot refuse a token on its own.
 
 ## Database
 

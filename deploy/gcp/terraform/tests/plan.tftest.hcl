@@ -98,6 +98,16 @@ run "defaults_plan" {
   }
 
   assert {
+    condition = (
+      google_iam_workload_identity_pool_provider.github.attribute_mapping["attribute.repository"] == "assertion.repository"
+      && google_iam_workload_identity_pool_provider.github.attribute_mapping["attribute.ref"] == "assertion.ref"
+      && google_iam_workload_identity_pool_provider.github.attribute_mapping["attribute.environment"] == "assertion.environment"
+      && !contains(keys(google_iam_workload_identity_pool_provider.github.attribute_mapping), "attribute.repository_id")
+    )
+    error_message = "Each claim the default condition uses (repository, ref, environment) should be mapped, and the repository ID, which it does not use, should not."
+  }
+
+  assert {
     condition     = google_cloud_run_v2_service.app.template[0].timeout == "300s" && google_cloud_run_v2_job.worker.template[0].template[0].max_retries == 0
     error_message = "Request timeout 300 s; the worker job is not retried."
   }
@@ -220,6 +230,16 @@ run "repository_id_and_branch_only" {
   assert {
     condition     = local.github_attribute_condition == "assertion.repository == \"example-org/example-repo\" && assertion.repository_id == \"123456789\" && assertion.ref == \"refs/heads/main\""
     error_message = "The condition should name the repository, its ID and the branch, and no environment."
+  }
+
+  # Every claim the condition uses is mapped, and a claim it does not use is not (a token without an
+  # environment must not be refused for a mapping alone once the environment rule is switched off).
+  assert {
+    condition = (
+      google_iam_workload_identity_pool_provider.github.attribute_mapping["attribute.repository_id"] == "assertion.repository_id"
+      && !contains(keys(google_iam_workload_identity_pool_provider.github.attribute_mapping), "attribute.environment")
+    )
+    error_message = "attribute.repository_id should be mapped, attribute.environment should not."
   }
 }
 

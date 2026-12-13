@@ -27,6 +27,24 @@ locals {
     var.github_environment == null ? "" : "assertion.environment == \"${var.github_environment}\"",
   ])
   github_attribute_condition = join(" && ", local.github_conditions)
+
+  # Google's guidance for deployment pipelines is that every field of the attribute condition also has an
+  # attribute mapping ("You must have an attribute mapping for all attribute condition fields"), although
+  # its main reference says a condition may read the raw `assertion` without one. Mapping them costs
+  # nothing and removes the doubt, so each claim the condition above uses is mapped. The two optional
+  # ones are mapped only when the condition uses them: a claim that is missing from a token makes the
+  # mapping fail, and a job without an environment must not be refused for that reason alone if
+  # github_environment has been switched off.
+  github_attribute_mapping = merge(
+    {
+      "google.subject"             = "assertion.sub"
+      "attribute.repository"       = "assertion.repository"
+      "attribute.repository_owner" = "assertion.repository_owner"
+      "attribute.ref"              = "assertion.ref"
+    },
+    var.github_repository_id == null ? {} : { "attribute.repository_id" = "assertion.repository_id" },
+    var.github_environment == null ? {} : { "attribute.environment" = "assertion.environment" },
+  )
 }
 
 resource "google_iam_workload_identity_pool" "github" {
@@ -43,12 +61,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   display_name                       = "GitHub Actions"
   description                        = "Accepts OIDC tokens from ${var.github_repository} that satisfy the attribute condition."
 
-  attribute_mapping = {
-    "google.subject"             = "assertion.sub"
-    "attribute.repository"       = "assertion.repository"
-    "attribute.repository_owner" = "assertion.repository_owner"
-    "attribute.ref"              = "assertion.ref"
-  }
+  attribute_mapping = local.github_attribute_mapping
 
   attribute_condition = local.github_attribute_condition
 
