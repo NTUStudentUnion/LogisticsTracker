@@ -14,6 +14,7 @@ import {
   displayPrefix,
   expiryDate,
   jsonConfig,
+  keyFacts,
   keyNameProblem,
   keyStatus,
   lastUsedLabel,
@@ -136,6 +137,45 @@ describe("how a key is shown", () => {
 
   it("shows the non-secret start of the key", () => {
     expect(displayPrefix("AbCd1234")).toBe("lt_pat_AbCd1234…");
+  });
+});
+
+describe("keyFacts", () => {
+  const key = {
+    created_at: new Date(2026, 9, 3, 9, 0).toISOString(),
+    last_used_at: new Date(2026, 9, 20, 14, 5).toISOString(),
+    expires_at: new Date(2027, 0, 1, 9, 0).toISOString(),
+    revoked_at: null as string | null,
+  };
+
+  it("gives a key that works Created, Last used and Expires, in that order", () => {
+    expect(keyFacts(key)).toEqual([
+      { label: "Created", value: "3 Oct 2026" },
+      { label: "Last used", value: "20 Oct 2026, 02:05pm" },
+      { label: "Expires", value: "1 Jan 2027" },
+    ]);
+  });
+
+  it("keeps the expiry of a revoked key and adds when it was revoked", () => {
+    const revoked = { ...key, revoked_at: new Date(2026, 9, 25, 10, 0).toISOString() };
+    expect(keyFacts(revoked)).toEqual([
+      { label: "Created", value: "3 Oct 2026" },
+      { label: "Last used", value: "20 Oct 2026, 02:05pm" },
+      { label: "Expires", value: "1 Jan 2027" },
+      { label: "Revoked", value: "25 Oct 2026" },
+    ]);
+  });
+
+  it("says Never for a key that was never used, and still shows its expiry", () => {
+    const facts = keyFacts({ ...key, last_used_at: null });
+    expect(facts.find((fact) => fact.label === "Last used")?.value).toBe("Never");
+    expect(facts.find((fact) => fact.label === "Expires")?.value).toBe("1 Jan 2027");
+  });
+
+  it("uses the same labels for every key, so a column never changes meaning", () => {
+    const revoked = { ...key, revoked_at: new Date(2026, 9, 25).toISOString() };
+    const labels = (facts: { label: string }[]) => facts.map((fact) => fact.label);
+    expect(labels(keyFacts(revoked)).slice(0, 3)).toEqual(labels(keyFacts(key)));
   });
 });
 

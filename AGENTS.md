@@ -1149,7 +1149,7 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
 | `AccessKeysCard.tsx` | The card: a plain-words explanation, the list of keys (`useAccessKeys`, query key `ACCESS_KEYS_KEY` = `["access-keys"]`), the empty state, *Create key* and *Revoke* (`ConfirmDialog`). |
 | `CreateKeyDialog.tsx` | One `Modal` with two stages: the form (name, access, lifetime), then the one-time reveal (the key, the address, the four setup snippets). The reveal is a second stage, not a second dialog, because one dialog keeps one "who opened me" for `useRestoreFocus`: closing it returns focus to *Create key* with no race between a closing dialog and an opening one. |
 | `components/CopyButton.tsx` | `CopyButton` and `copyToClipboard`: the button, and a polite live region beside it that says "Key copied."; `onCopied` tells a caller a copy worked. |
-| `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `displayPrefix`, `keyNameProblem`, `warnBeforeClosing` (whether closing the reveal must ask first), and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`) and `powerShellCommand` (with `powerShellQuote`). |
+| `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `keyFacts` (the labelled dates of a row), `displayPrefix`, `keyNameProblem`, `warnBeforeClosing` (whether closing the reveal must ask first), and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`) and `powerShellCommand` (with `powerShellQuote`). |
 
 - **The key never enters the React Query cache.** `create` is a `useApiMutation` whose function splits
   `{ token, ...key }` off the response, hands the `token` to the dialog's own `useState`, and returns only
@@ -1187,8 +1187,12 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
   checks after each close and, if nothing useful has focus, puts it on the card's heading
   (`tabIndex={-1}`); a cancelled dialog is left alone. Checked in a real browser for both cases.
 - **The list.** One row per key (not a table: a table does not fit the 3xl-wide page or a phone): name,
-  access and status as badges, `lt_pat_` plus the first characters, created, last used (or "Never") and
-  expires (or revoked on). *Revoke* is offered for active keys only. The status is worked out by
+  access and status as badges, `lt_pat_` plus the first characters, then the dates from `keyFacts`, always
+  with the same labels in the same order: *Created*, *Last used* (or "Never") and *Expires*, plus *Revoked*
+  for a key that has been (so a revoked key keeps its expiry, which is still true, and a column never
+  changes meaning from row to row; the label stays *Expires* after the date has passed, as the *Expired*
+  badge already says so; the row is a four-column grid when there is a *Revoked* date, three otherwise,
+  and two columns on a phone). *Revoke* is offered for active keys only. The status is worked out by
   `keyStatus` from `expires_at` and `revoked_at`, refreshed every minute, not read from `status`, so a key
   that runs out while the page is open shows as *Expired* and stops counting towards the limit.
 - **The limit.** *Create key* is disabled at ten active keys, with the reason beside it. A refused create

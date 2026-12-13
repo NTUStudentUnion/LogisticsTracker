@@ -10,18 +10,18 @@ import {
   EmptyState,
   ErrorNote,
   Spinner,
+  cn,
   type Tone,
 } from "@/components/ui";
 import {
   MAX_ACTIVE_KEYS,
   atKeyLimit,
   displayPrefix,
+  keyFacts,
   keyStatus,
-  lastUsedLabel,
   scopeLabel,
   statusLabel,
 } from "@/lib/accessKeys";
-import { formatDate } from "@/lib/format";
 import { CreateKeyDialog } from "./CreateKeyDialog";
 
 const STATUS_TONE: Record<AccessKeyStatus, Tone> = { active: "teal", expired: "yellow", revoked: "neutral" };
@@ -186,6 +186,7 @@ function KeyRow({
   onRevoke: () => void;
 }) {
   const status = keyStatus(key, now);
+  const facts = keyFacts(key);
   return (
     <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0 space-y-2">
@@ -195,14 +196,17 @@ function KeyRow({
           <Badge tone={STATUS_TONE[status]}>{statusLabel(status)}</Badge>
         </div>
         <p className="font-mono text-[13px] text-ink-muted">{displayPrefix(key.prefix)}</p>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-[13px] sm:grid-cols-3">
-          <Fact label="Created">{formatDate(key.created_at)}</Fact>
-          <Fact label="Last used">{lastUsedLabel(key.last_used_at)}</Fact>
-          {status === "revoked" ? (
-            <Fact label="Revoked">{formatDate(key.revoked_at)}</Fact>
-          ) : (
-            <Fact label="Expires">{formatDate(key.expires_at)}</Fact>
+        <dl
+          className={cn(
+            "grid grid-cols-2 gap-x-6 gap-y-2 text-[13px]",
+            facts.length > 3 ? "sm:grid-cols-4" : "sm:grid-cols-3",
           )}
+        >
+          {facts.map((fact) => (
+            <Fact key={fact.label} label={fact.label}>
+              {fact.value}
+            </Fact>
+          ))}
         </dl>
       </div>
       {status === "active" && (

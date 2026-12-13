@@ -74,8 +74,8 @@ close the screen before copying the key, the tracker asks whether you are sure, 
 the key again.
 
 You can have up to 10 working keys at a time. Your keys are listed on the same card with their access,
-status (Active, Expired or Revoked), when they were last used and when they expire. **Revoke** stops a
-key straight away.
+status (Active, Expired or Revoked), when they were made, when they were last used and when they expire
+(a revoked key also shows when it was revoked). **Revoke** stops a key straight away.
 
 ## Connect your assistant
 

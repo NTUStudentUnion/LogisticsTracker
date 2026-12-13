@@ -3,7 +3,7 @@
 // be tested without a browser. The server is the authority on every rule here; these only give a quicker,
 // friendlier answer and the right words.
 import type { AccessKey, AccessKeyScope, AccessKeyStatus, KeyExpiryDays } from "@/api/types";
-import { formatDateTime } from "./format";
+import { formatDate, formatDateTime } from "./format";
 
 /** Mirrors TOKEN_PREFIX in backend/apps/accounts/tokens.py: every key starts with this. */
 export const KEY_PREFIX = "lt_pat_";
@@ -106,6 +106,30 @@ export function atKeyLimit(
 /** "Never" for a key nothing has used yet, otherwise "3 Nov 2020, 08:30am". */
 export function lastUsedLabel(value: string | null | undefined): string {
   return value ? formatDateTime(value) : "Never";
+}
+
+/** One labelled date in a key's row, such as "Expires" and "3 Nov 2026". */
+export interface KeyFact {
+  label: "Created" | "Last used" | "Expires" | "Revoked";
+  value: string;
+}
+
+/**
+ * The dates shown for a key, in a fixed order with fixed labels: Created, Last used and Expires for every
+ * key, and Revoked as well once it has been. A revoked key keeps its expiry, which is still true and still
+ * tells a person how long they had meant it to last, so a column never changes meaning from row to row.
+ * (The label is "Expires" even after the date has passed: the Expired badge says that it has.)
+ */
+export function keyFacts(
+  key: Pick<AccessKey, "created_at" | "last_used_at" | "expires_at" | "revoked_at">,
+): KeyFact[] {
+  const facts: KeyFact[] = [
+    { label: "Created", value: formatDate(key.created_at) },
+    { label: "Last used", value: lastUsedLabel(key.last_used_at) },
+    { label: "Expires", value: formatDate(key.expires_at) },
+  ];
+  if (key.revoked_at) facts.push({ label: "Revoked", value: formatDate(key.revoked_at) });
+  return facts;
 }
 
 /** The non-secret start of a key, so a person can tell their keys apart: "lt_pat_AbCd1234…". */
