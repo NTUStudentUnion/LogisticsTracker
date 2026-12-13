@@ -116,6 +116,28 @@ export function canMove(ids: number[], id: number, by: -1 | 1): boolean {
   return from !== -1 && from + by >= 0 && from + by < ids.length;
 }
 
+/** The parts of a keyboard event `lightboxStep` reads, so it can be tested without a browser. */
+export interface KeyInfo {
+  key: string;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}
+
+/**
+ * Which way a key press moves the lightbox: -1 (earlier), 1 (later) or 0 (not ours). Only a plain arrow
+ * key counts. With Alt, Ctrl, Meta or Shift held it belongs to the browser or the system (Alt+Left and
+ * Alt+Right are Back and Forward, Ctrl+Left moves by word, Shift+Arrow selects), so it is left alone and
+ * the caller must not `preventDefault` it.
+ */
+export function lightboxStep(event: KeyInfo): -1 | 0 | 1 {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return 0;
+  if (event.key === "ArrowLeft") return -1;
+  if (event.key === "ArrowRight") return 1;
+  return 0;
+}
+
 /** Alt text for a photo of an item. The caption is shown beside the photo, so it is not repeated here. */
 export function photoAlt(itemName: string, index: number, total: number): string {
   return `${itemName}, photo ${index + 1} of ${total}`;

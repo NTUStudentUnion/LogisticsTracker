@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { ItemImage } from "@/api/types";
 import { cn, useRestoreFocus } from "@/components/ui";
-import { photoAlt } from "@/lib/images";
+import { lightboxStep, photoAlt } from "@/lib/images";
 
 const arrowButton =
   "absolute top-1/2 z-10 -translate-y-1/2 rounded-full border border-line-strong bg-surface-raised p-2.5 " +
@@ -13,7 +13,8 @@ const arrowButton =
 const SWIPE_DISTANCE = 50;
 
 /**
- * One photo at a time, as large as the window allows. Arrow keys, the on-screen buttons and a sideways
+ * One photo at a time, as large as the window allows. Plain arrow keys (not with Alt, Ctrl, Meta or Shift,
+ * which the browser keeps), the on-screen buttons and a sideways
  * swipe move between photos (wrapping round at the ends), Escape closes, and focus stays inside until it
  * closes (Radix Dialog). The caption is always visible, and changing photo is announced to screen
  * readers. Mount it only while open. `currentId` names the photo shown; if it is deleted meanwhile the
@@ -59,13 +60,11 @@ export function PhotoLightbox({
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      go(-1);
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      go(1);
-    }
+    // Only a plain arrow key is ours: Alt+Left and Alt+Right (Back and Forward) and the like pass through.
+    const by = lightboxStep(event);
+    if (by === 0) return;
+    event.preventDefault();
+    go(by);
   };
   const onPointerDown = (event: PointerEvent) => {
     touchStart.current = { x: event.clientX, y: event.clientY };

@@ -7,6 +7,7 @@ import {
   canMove,
   createAnnouncer,
   formatFileSize,
+  lightboxStep,
   moveAnnouncement,
   moveId,
   photoAlt,
@@ -154,6 +155,38 @@ describe("photoAlt", () => {
   it("names the item and the place in the set, counting from one", () => {
     expect(photoAlt("Folding table", 0, 3)).toBe("Folding table, photo 1 of 3");
     expect(photoAlt("Folding table", 2, 3)).toBe("Folding table, photo 3 of 3");
+  });
+});
+
+describe("lightboxStep", () => {
+  const press = (
+    key: string,
+    held: Partial<Record<"altKey" | "ctrlKey" | "metaKey" | "shiftKey", boolean>> = {},
+  ) => lightboxStep({ key, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, ...held });
+
+  it("moves earlier on the left arrow and later on the right arrow", () => {
+    expect(press("ArrowLeft")).toBe(-1);
+    expect(press("ArrowRight")).toBe(1);
+  });
+
+  it("leaves every other key alone", () => {
+    for (const key of ["ArrowUp", "ArrowDown", "Home", "End", "Tab", "Enter", " ", "a", "Escape"]) {
+      expect(press(key)).toBe(0);
+    }
+  });
+
+  // Alt+Left and Alt+Right are Back and Forward in the browser, Ctrl+Left moves by word, Shift+Arrow
+  // selects, and Meta+Arrow is Back and Forward on a Mac: none may be swallowed.
+  it.each(["altKey", "ctrlKey", "metaKey", "shiftKey"] as const)(
+    "ignores an arrow key pressed with %s",
+    (modifier) => {
+      expect(press("ArrowLeft", { [modifier]: true })).toBe(0);
+      expect(press("ArrowRight", { [modifier]: true })).toBe(0);
+    },
+  );
+
+  it("ignores any combination of modifiers", () => {
+    expect(press("ArrowRight", { altKey: true, shiftKey: true })).toBe(0);
   });
 });
 
