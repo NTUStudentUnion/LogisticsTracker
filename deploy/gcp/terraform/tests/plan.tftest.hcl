@@ -215,6 +215,10 @@ run "private_service_has_no_public_grant" {
     allow_public_access = false
   }
 
+  # A private service is allowed (an organisation policy may refuse allUsers), but the Deploy workflow as
+  # shipped cannot release to one, so the plan says so.
+  expect_failures = [check.the_pipeline_needs_a_public_service]
+
   assert {
     condition     = length(google_cloud_run_v2_service_iam_member.public) == 0
     error_message = "allow_public_access = false must not grant allUsers."

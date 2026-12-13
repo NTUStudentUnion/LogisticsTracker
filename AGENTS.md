@@ -2432,9 +2432,17 @@ Recorded so they can be revisited; none contradict section 2.
   CI whatever it touches, so a docs-only change is still checked before merge; its merge needs no deploy.
   Terraform and `deploy/gcp/` are deliberately **not** ignored: a Terraform change to the service reaches users
   only at the next deploy.
-- **No private-service support in the pipeline.** `smoke.sh` runs from the runner against the public address. If
-  the service is ever made private (no `allUsers` invoker) the smoke test needs an identity token (`SMOKE_HEADER`
-  can carry one) and the deployer needs `roles/run.invoker`; nothing in the pipeline does that yet.
+- **No private-service support in the pipeline, and a plan says so.** `smoke.sh` runs from the runner against the
+  public address. With `allow_public_access = false` (no `allUsers` invoker) every smoke test would be answered
+  `403`, so no release would ever go live; a `check "the_pipeline_needs_a_public_service"` makes every plan warn
+  about it (a warning, not a validation error: an organisation policy that restricts sharing to one domain
+  refuses `allUsers`, and `false` is then the only way past it, so a refusal would take that route away). It was
+  not built because the parts that decide whether it works could not be tried without a real project: the smoke
+  test would need an identity token and the deployer `roles/run.invoker`, Cloud Run documents that the audience
+  stays the service URL even for a tag and that `X-Serverless-Authorization` carries the token, but the auth
+  action documents its ID tokens as lasting ten minutes (a release can take longer, so `release.sh` would make
+  one per smoke test, and the deploy account would need to be allowed to make tokens for itself), and a private
+  service has no way for people to reach it without something such as Identity-Aware Proxy in front.
 - **The Terraform version is typed in two places** (`ci.yml` and the image in section 6): neither Dependabot nor a
   test links them. Change both together when the version moves.
 - **A stale re-run is not blocked.** Re-running an old workflow run redeploys that run's commit. A guard (refuse

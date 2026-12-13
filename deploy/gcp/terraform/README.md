@@ -426,6 +426,21 @@ microsoft_redirect_uri`) before people use it.
   revision, takes **no traffic** until the Deploy workflow next runs. After changing the service's settings,
   run the Deploy workflow. The pipeline must change nothing else on the service or the jobs (no `--memory`, no
   `--set-env-vars`): Terraform would revert it at its next apply.
+- **A private service (`allow_public_access = false`) cannot be released to by the pipeline as shipped.** The
+  smoke tests call the candidate's and the live address with no identity token, so Cloud Run answers `403` and
+  the candidate never passes (traffic does not move, so nothing breaks). A plan warns about it
+  (`check "the_pipeline_needs_a_public_service"`) and does not refuse it, because an organisation policy that
+  restricts sharing to your own domain refuses the `allUsers` grant and `false` is the only way past it. Closing
+  the gap means giving each smoke test an identity token (`smoke.sh` takes it in `SMOKE_HEADER`, ideally as
+  `X-Serverless-Authorization`, which Cloud Run checks so that `Authorization` stays the application's) and giving
+  the deploy account `roles/run.invoker` on the service. Cloud Run's documentation says the token's audience stays
+  the service's URL even when the request goes to a tagged address. It was not built because the rest could not be
+  tried here: `google-github-actions/auth` documents its ID tokens (`token_format: id_token`) as lasting at most
+  ten minutes, which is shorter than a release can take, so each smoke test would need a token made when it runs,
+  and how to make one from Workload Identity Federation credentials inside `release.sh` (the deploy account would
+  have to be allowed to make tokens for itself) needs a real project to settle. A private service also has no
+  way for people to reach it without Google sign-in unless something such as Identity-Aware Proxy or a load
+  balancer is put in front, which this module does not build (`../README.md`, section 11).
 - **A cold start takes several seconds** at `min_instances = 0`: Django starts and connects to the database
   (startup CPU boost is on). The startup probe allows two minutes.
 - **Reused names.** Cloud SQL instance names cannot be reused for about a week after deletion, and Workload
@@ -474,8 +489,8 @@ None of this has met a real Google Cloud project. In particular:
   not enabled, a quota, an organisation policy) are unknown. An organisation policy that restricts sharing to
   your own domain refuses the `allUsers` grant. `allow_public_access = false` gets past it, but the Deploy
   workflow as shipped then cannot smoke-test the candidate (Cloud Run answers it `403`, so nothing is ever
-  released): it would need a Google identity token in `SMOKE_HEADER`, which no step makes today
-  (`../README.md`, section 11).
+  released; a plan warns about it): it would need a Google identity token in the smoke tests' header, which no
+  step makes today (see "Limits to know", and `../README.md`, section 11).
 - **Cloud Run's real probe requests.** The probes carry no `Host` header because the application answers
   `/api/health` (startup) and `/api/live` (liveness) whatever `Host` it is sent. Cloud Run does not document which
   one its probes send. (Checked locally: both paths answer `200` for `169.254.8.129:8080` and `evil.example`,

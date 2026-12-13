@@ -661,14 +661,20 @@ Set a billing budget with an alert on the project; Terraform does not create one
   app's own files and `/api/health`, the only endpoint that answers without a session is the AI assistant endpoint
   `/api/mcp`, and that answers only to a personal access key. To close
   the service to the internet, set `allow_public_access = false` and give the people who need it `roles/run.invoker`.
-  **The Deploy workflow as shipped does not support that:** its smoke tests call the candidate and live addresses
-  without credentials, so Cloud Run answers `403`, the candidate fails its smoke test and nothing is ever released
-  (traffic does not move, so nothing is broken either). Supporting a private service means changing the workflow so
-  that the release step's environment holds `SMOKE_HEADER="Authorization: Bearer ID_TOKEN"` (`smoke.sh` already
-  accepts it), where the token is a Google identity token for the service's address, made for an account that holds
-  `roles/run.invoker` on it. That has not been built or tried. An organisation policy that limits sharing to your
-  own domain refuses the `allUsers` grant, and the plan then fails; either get the policy relaxed for this project,
-  or accept that the pipeline needs that change.
+  **The Deploy workflow as shipped does not support that, and a plan says so** (a warning, not a refusal): its
+  smoke tests call the candidate and live addresses without credentials, so Cloud Run answers `403`, the candidate
+  fails its smoke test and nothing is ever released (traffic does not move, so nothing is broken either).
+  Supporting a private service means giving each smoke test a Google identity token for the service's address, made
+  for an account that holds `roles/run.invoker` on it (`smoke.sh` takes one extra header in `SMOKE_HEADER`;
+  Cloud Run reads `X-Serverless-Authorization: Bearer TOKEN` and leaves `Authorization` to the application). Cloud
+  Run's documentation says the token's audience stays the service's URL even for a tagged address. What has not
+  been built, or tried, is making the tokens: `google-github-actions/auth` documents its ID tokens as lasting at
+  most ten minutes, shorter than a release can take, so `release.sh` would have to make one when each smoke test
+  runs, and the deploy account would need to be allowed to make tokens for itself. Nobody can reach a private
+  service without a Google identity either, so people would need something in front of it, such as
+  Identity-Aware Proxy or a load balancer, which this module does not build. An organisation policy that limits
+  sharing to your own domain refuses the `allUsers` grant, and the plan then fails with that policy's message;
+  `allow_public_access = false` gets past it, and then the pipeline needs the change above.
 - **No keys anywhere.** GitHub reaches Google through Workload Identity Federation: a short-lived token, accepted
   only for this repository, the `main` branch and the `production` environment (`terraform output
   workload_identity_attribute_condition` prints the exact condition). No service account key exists, and the

@@ -231,6 +231,24 @@ resource "google_cloud_run_v2_service" "app" {
   depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder]
 }
 
+# A private service is a legitimate choice (an organization policy that restricts sharing to your own
+# domain refuses the allUsers grant below, and `false` is then the only way past it), so it is a warning and
+# not a refusal. But the Deploy workflow as shipped cannot release to one, and a plan is the place to say so
+# before the first run does it with a 403. The pipeline would need an identity token for each smoke test
+# (smoke.sh takes one in SMOKE_HEADER) and roles/run.invoker for the deploy account. Cloud Run documents that
+# the token's audience stays the service's URL even for a tagged address, and that an
+# X-Serverless-Authorization header carries it; but google-github-actions/auth documents its ID tokens as
+# lasting at most ten minutes while a release can run for much longer, so each smoke test would need a token
+# made when it runs, and how to make one from Workload Identity Federation credentials (the deploy account
+# would have to be allowed to make tokens for itself) could not be tried without a real project. None of it
+# was built (README.md, "Limits to know"; deploy/gcp/README.md, section 11).
+check "the_pipeline_needs_a_public_service" {
+  assert {
+    condition     = var.allow_public_access
+    error_message = "allow_public_access is false, so only identities you grant roles/run.invoker can call the service, and the Deploy workflow as shipped cannot release to it: its smoke tests call the candidate and live addresses with no identity token, Cloud Run answers 403, the candidate fails its check and no release ever goes live (traffic never moves, so nothing breaks either). This is a warning and not a refusal because an organization policy that restricts sharing to your own domain refuses the allUsers grant, and false is the only way past it; releasing then needs a change to the pipeline (deploy/gcp/README.md, section 11)."
+  }
+}
+
 # Anyone may call the service. The application authenticates people itself (Microsoft sign-in, a
 # session cookie), so this is how a normal public web application is published.
 resource "google_cloud_run_v2_service_iam_member" "public" {
