@@ -9,7 +9,8 @@ Files and rows must not drift apart:
 
 * a row that is deleted takes its files with it, once the deletion commits (`signals.py`);
 * files written for a row that then fails to save (or whose transaction rolls back inside this
-  module) are removed straight away.
+  module) are removed straight away, and so is a file that a storage created but then failed to
+  finish writing (`media.save` removes that one itself).
 """
 
 from collections.abc import Sequence
@@ -68,6 +69,9 @@ def add_image(*, item_id: int, user, data: bytes, caption: str = "") -> ItemImag
             height=processed.height,
             uploaded_by=user if getattr(user, "pk", None) else None,
         )
+        # The files whose `media.save` has returned. A save that fails part-way removes its own file
+        # before it raises (it may have created one, even half of one, that this list never hears
+        # of), so whichever step fails below, every file this attempt created ends up removed.
         written: list[str] = []
         try:
             for key, blob in ((image.full_key, processed.full), (image.thumb_key, processed.thumb)):

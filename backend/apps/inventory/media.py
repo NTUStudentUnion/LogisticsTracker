@@ -26,11 +26,28 @@ def image_key(item_id: int, token: uuid.UUID, size: str) -> str:
 
 
 def save(key: str, data: bytes) -> None:
-    """Write `data` under exactly `key`. The storage may rename a file whose name is taken (the
-    filesystem does); that would leave a file nothing refers to, so it is undone and refused."""
-    saved = storage().save(key, ContentFile(data))
+    """Write `data` under exactly `key`, or leave nothing behind and raise.
+
+    A storage can fail after it has created the file: the filesystem opens the file and then
+    writes it, so a full disk or a failed `chmod` leaves a whole or half-written file at `key`; an
+    object store can keep the object and still lose the reply. Nothing outside this function knows
+    the file exists (the caller only hears about a key once `save` returns), so this removes it
+    itself.
+
+    That is safe only because `key` was free: a key already in use is refused up front, untouched
+    (random keys never collide; the filesystem would otherwise save under another name, and a
+    bucket would silently overwrite the other object). A storage that renames a file whose name is
+    taken despite that (a race) is undone and refused too."""
+    store = storage()
+    if store.exists(key):
+        raise FileExistsError(f"Refusing to store {key!r}: the name was already taken.")
+    try:
+        saved = store.save(key, ContentFile(data))
+    except BaseException:
+        delete([key])
+        raise
     if saved != key:
-        storage().delete(saved)
+        delete([saved])
         raise FileExistsError(f"Refusing to store {key!r}: the name was already taken.")
 
 

@@ -480,8 +480,17 @@ error rather than leave a file that nothing refers to.
 - **No orphaned files.** A deleted row's files are removed after the transaction commits
   (`transaction.on_commit` in the `post_delete` receiver, so deleting an item cascades correctly and a
   rolled-back delete keeps its files). Files written for an upload whose row then fails to save (or
-  whose audit entry fails) are removed immediately, as the upload runs in its own savepoint. Django
-  has no "on rollback" hook, so a failure after `add_image` has returned that rolls the whole request
+  whose audit entry fails) are removed immediately, as the upload runs in its own savepoint. A photo is
+  two files, and `add_image` keeps a list (`written`) of those whose `media.save` has **returned**;
+  a storage can fail *after* it has created its file (the filesystem opens it and then writes it, so a
+  full disk leaves a whole or half-written file; a bucket can keep the object and lose the reply), and
+  that file was never on the list. So **`media.save` removes its own file when it raises** (first
+  checking that the key is free, and refusing, untouched, a key already in use, so it can only ever
+  remove what it created), and `add_image` removes the ones that did return: on any failure at any
+  step, every file the attempt created is gone. `test_media_storage.py` makes a real filesystem
+  storage and the GCS class fail after creating the first and the second file, whole or half
+  written, and checks nothing is left. Django has no "on rollback" hook, so a failure after
+  `add_image` has returned that rolls the whole request
   back (a connection lost at commit, say) cannot clean up. Nor can a worker killed mid-request or a
   storage outage during a delete. That is the job of `prune_item_images`, which only touches files
   named like ours and, by default, only those older than a day. It is not scheduled; run it by hand
@@ -1873,7 +1882,10 @@ alike.
   photos with `_raw_delete`, raw SQL or a database-level cascade: the files would be orphaned.
 - **Storage may rename.** `Storage.save()` can return a different name when one is taken (the
   filesystem does; GCS overwrites by default). Keys are random, so it should never happen, and
-  `media.save` treats a rename as an error and undoes it; call it rather than `save()` directly.
+  `media.save` asks `exists()` first and refuses a taken key before writing (a bucket would otherwise
+  overwrite the other object without a word), and treats a rename that still happens (a race) as an
+  error and undoes it; call it rather than `save()` directly, because it is also what removes a
+  half-written file when the storage fails part-way.
 - **Empty directories stay.** Deleting a photo's files leaves `items/<id>/` behind on the
   filesystem backend. That is harmless and invisible on GCS.
 - **The media volume's owner is set once, by the image.** A volume that already exists, or a bind
