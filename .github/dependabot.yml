@@ -1,0 +1,118 @@
+# Dependabot: one pull request a week per ecosystem, grouped, so updates arrive as a short list to review
+# rather than a stream. CI (ci.yml) runs on every one of them; nothing merges itself.
+#
+# Commit messages follow the repository's Conventional Commits (AGENTS.md section 5), for example
+# "build(deps): bump the python-minor-patch group ...".
+#
+# Things Dependabot cannot do for us (AGENTS.md section 15): the Terraform version in ci.yml and in the
+# image named in AGENTS.md section 6 are typed by hand, and ARG-based tags in a Dockerfile may be skipped.
+version: 2
+
+updates:
+  # The workflows' actions (and, with them, the pinned major tags in ci.yml and deploy.yml).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Asia/Singapore
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Every Dockerfile: the Compose builds (backend, frontend) and the Cloud Run image (deploy/gcp).
+  - package-ecosystem: docker
+    directories:
+      - /backend
+      - /frontend
+      - /deploy/gcp
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Asia/Singapore
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: build(docker)
+    groups:
+      docker-images:
+        patterns: ["*"]
+
+  # The images named in the Compose files (PostgreSQL, Mailpit).
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Asia/Singapore
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: build(docker)
+    groups:
+      compose-images:
+        patterns: ["*"]
+
+  # The Google Cloud module: provider versions and .terraform.lock.hcl. A bump has to keep the lock file's
+  # hashes for all five platforms (`terraform providers lock`, AGENTS.md section 6); CI's `terraform init
+  # -lockfile=readonly` fails the pull request if it does not.
+  - package-ecosystem: terraform
+    directory: /deploy/gcp/terraform
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Asia/Singapore
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: build(deploy)
+    groups:
+      terraform-providers:
+        patterns: ["*"]
+
+  # The SPA. TypeScript stays on ~5.9: the native 7.x compiler breaks openapi-typescript, and a 5.10 or later
+  # minor needs the same check (AGENTS.md section 14), so both major and minor updates are ignored and only
+  # 5.9 patch releases are proposed.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Asia/Singapore
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: build(deps)
+      prefix-development: build(deps-dev)
+    ignore:
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+    groups:
+      npm-minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  # The API. backend/pyproject.toml and uv.lock (Dependabot reads uv.lock and updates both).
+  - package-ecosystem: uv
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Asia/Singapore
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: build(deps)
+    groups:
+      python-minor-and-patch:
+        update-types:
+          - minor
+          - patch

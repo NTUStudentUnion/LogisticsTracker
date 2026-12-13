@@ -103,6 +103,7 @@ deploy/gcp/terraform/  Terraform for the Google Cloud deployment (one file per c
                        frontend/ keep their own for the Compose builds
 .github/workflows/     `ci.yml` (the reusable quality gate) and `deploy.yml` (CI, then deploy to Google Cloud
                        on every push to main)
+.github/dependabot.yml weekly, grouped dependency updates: Actions, Docker, Terraform, npm (frontend), uv (backend)
 docs/mcp.md            the people's guide to AI assistant access (keys, clients, prompts, safety, limits)
 docs/reference/        the original spreadsheet, kept for reference
 ```
@@ -1465,6 +1466,16 @@ are keyed by string) and this table.
     A new script elsewhere is not covered until it is added to that list.
 
   Run the equivalent locally before committing (section 6 lists the commands).
+- Dependabot (`.github/dependabot.yml`, validated against SchemaStore's `dependabot-2.0` schema): six update
+  blocks, each weekly (Monday, 07:00 Singapore time) and grouped into one pull request with a small open-PR
+  limit: `github-actions` (`/`), `docker` (`/backend`, `/frontend`, `/deploy/gcp`: every Dockerfile),
+  `docker-compose` (`/`), `terraform` (`/deploy/gcp/terraform`), `npm` (`/frontend`, minor and patch grouped,
+  TypeScript major **and** minor ignored because of the `~5.9` pin) and `uv` (`/backend`, minor and patch
+  grouped). Commit messages use the repository's Conventional Commits (`ci(deps):`, `build(docker):`,
+  `build(deploy):`, `build(deps):`). CI runs on every Dependabot pull request; nothing merges itself. The
+  schema check only proves the file is well-formed: **Dependabot itself has not been run here**, so whether it
+  reads the `ARG`-based `FROM` lines, the Terraform lock file (with all five platforms' hashes) and `uv.lock`
+  as hoped is unverified; a pull request that breaks CI is how it will show.
 
 ## 13. Deployment
 
@@ -1701,7 +1712,8 @@ never an argument, a result or a key.
   schema from the DB backend, so generate it against PostgreSQL (not SQLite) or the contract
   check shows a false diff.
 - **TypeScript is pinned to ~5.9.** The native 7.x compiler breaks `openapi-typescript`. Do not bump
-  it until that is fixed upstream.
+  it until that is fixed upstream. `.github/dependabot.yml` ignores TypeScript's major **and** minor updates
+  (only 5.9 patch releases are proposed), so lift that `ignore` together with the `~5.9` pin.
 - **Vite and `sed -i`.** An in-place rewrite by `sed -i` can be missed by the dev server's watcher
   and leave a stale module (symptom: a "not defined" error that the file no longer contains). Edit
   files with the editor tools, or `touch` the file.
@@ -2316,3 +2328,11 @@ Recorded so they can be revisited; none contradict section 2.
   a commit that is not newer than what is serving) would need the currently serving commit and an ancestry check,
   and a docs-only commit to main after the run must not make it refuse; it was left out as more machinery than an
   internal tool needs, and the summary prints the right rollback command instead.
+- **Dependabot is weekly and grouped, with majors reviewed by a person.** Six update blocks, one pull request per
+  block a week, so updates arrive as a short list and the open-PR limit (2 or 3) stops a backlog. npm and uv group
+  only minor and patch releases, so a **major** is always its own pull request. TypeScript's major and minor are
+  ignored (the `~5.9` pin, section 14). Python and Node base images are **not** ignored: a new runtime version
+  should arrive as a pull request that CI (including the Cloud Run `image` job) runs against, and a person
+  decides. Labels are left to Dependabot's defaults, because a label that does not exist in the repository makes
+  it skip the pull request's labels with a warning. The schedule is Singapore time, as the application's
+  (`TIME_ZONE`).
