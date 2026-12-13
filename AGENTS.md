@@ -1358,8 +1358,13 @@ are keyed by string) and this table.
   `MEDIA_ROOT` to a throwaway directory for every test, whatever `MEDIA_BACKEND` says, so a test can
   never reach a real bucket or write into the repository. `apps/inventory/tests/conftest.py` has
   `make_image` (build JPEG/PNG/WebP bytes), `post_image` (multipart upload as a user), `add_photos`
-  and `stored_files`. Deletions remove files in `transaction.on_commit`, so wrap the call in
-  `django_capture_on_commit_callbacks(execute=True)`. The concurrency test needs
+  and `stored_files`, and `browser_session(user)`, which returns `(client, csrf_token)` for a real
+  signed-in session **with CSRF enforcement on** (`api_client` uses `force_authenticate`, which skips
+  authentication and the CSRF check with it, and Django's test client skips CSRF by default, so only
+  this fixture proves that a write without the `X-CSRFToken` header is a `403`; `test_image_api.py`
+  does it for the upload, the caption, reorder and delete, and for the oversized declared body, which
+  must be refused before the CSRF check reads it). Deletions remove files in `transaction.on_commit`,
+  so wrap the call in `django_capture_on_commit_callbacks(execute=True)`. The concurrency test needs
   `django_db(transaction=True)`. **Real Google Cloud Storage is not exercised by any test**: the
   settings path (`apps/core/tests/test_media_config.py`), the real `GoogleCloudStorage` class
   against an in-memory bucket, and Django's `InMemoryStorage`
@@ -1849,7 +1854,10 @@ alike.
   which parses a multipart body (spooling a large file to disk) before permissions are checked.
   `ItemImageViewSet.perform_authentication` therefore refuses an oversized declared
   `Content-Length` first. Keep that if the upload view is refactored; a request-body limit at the
-  reverse proxy is the first line of defence, not the only one.
+  reverse proxy is the first line of defence, not the only one. Tested with CSRF enforcement on
+  (`test_a_huge_declared_body_is_refused_before_the_csrf_check_can_read_it`, which fails if the
+  body is read at all); removing the guard fails it, as does removing the CSRF check fail
+  `test_an_upload_without_the_csrf_token_is_refused`.
 - **Caddy's body limits do not nest.** `request_body max_size` wraps the body reader, so a small
   site-wide limit plus a larger one inside a route still caps that route at the small one.
   `deploy/Caddyfile` therefore has two directives with exclusive matchers: 12 MB for the upload path

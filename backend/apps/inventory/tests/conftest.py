@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image
+from rest_framework.test import APIClient
 
 from apps.accounts.models import Role
 from apps.catalog.models import Committee, Location
@@ -70,6 +71,24 @@ def post_image(api_client, make_image):
         )
 
     return _post
+
+
+@pytest.fixture
+def browser_session():
+    """A signed-in browser with CSRF checks ON, as production runs.
+
+    `api_client` uses `force_authenticate`, which skips authentication and with it the CSRF check,
+    and Django's test client turns the check off by default. This one behaves like the SPA: a real
+    session cookie, the `csrftoken` cookie primed by a first request, and the token to send back in
+    `X-CSRFToken`. `browser_session(user)` returns `(client, csrf_token)`."""
+
+    def _session(user):
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(user)
+        client.get("/api/auth/me")  # primes the csrftoken cookie, as the SPA does on load
+        return client, client.cookies["csrftoken"].value
+
+    return _session
 
 
 @pytest.fixture

@@ -182,6 +182,97 @@ def test_a_huge_declared_body_is_refused_before_it_is_read(item, staff, api_clie
     assert response.json()["code"] == "file_too_large"
 
 
+# --- CSRF -----------------------------------------------------------------------------------------
+# The SPA signs in with a session cookie, so every write must carry the CSRF token. Every test above
+# uses `force_authenticate` (which skips authentication, and the CSRF check with it); these run
+# against a real session with the check switched on (`browser_session` in conftest.py).
+def upload_as(client, item, make_image, **extra):
+    photo = SimpleUploadedFile("photo.jpg", make_image(), content_type="image/jpeg")
+    return client.post(base(item), {"file": photo}, format="multipart", **extra)
+
+
+@pytest.mark.django_db
+def test_an_upload_without_the_csrf_token_is_refused(
+    item, staff, browser_session, make_image, stored_files
+):
+    client, _token = browser_session(staff)
+    response = upload_as(client, item, make_image)
+    assert response.status_code == 403
+    assert "CSRF" in response.json()["detail"]
+    assert not ItemImage.objects.exists() and stored_files() == []
+    assert not AuditEntry.objects.filter(action="item.image_added").exists()
+
+
+@pytest.mark.django_db
+def test_an_upload_with_a_wrong_csrf_token_is_refused(
+    item, staff, browser_session, make_image, stored_files
+):
+    client, token = browser_session(staff)
+    wrong = ("a" if token[0] != "a" else "b") + token[1:]
+    response = upload_as(client, item, make_image, HTTP_X_CSRFTOKEN=wrong)
+    assert response.status_code == 403
+    assert not ItemImage.objects.exists() and stored_files() == []
+
+
+@pytest.mark.django_db
+def test_an_upload_with_the_csrf_token_header_is_accepted(
+    item, staff, browser_session, make_image, stored_files
+):
+    client, token = browser_session(staff)
+    response = upload_as(client, item, make_image, HTTP_X_CSRFTOKEN=token)
+    assert response.status_code == 201
+    assert ItemImage.objects.filter(item=item).count() == 1
+    assert len(stored_files()) == 2
+    assert AuditEntry.objects.filter(action="item.image_added", actor=staff).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("write", ["caption", "reorder", "delete"])
+def test_the_other_photo_writes_need_the_csrf_token_too(
+    write, item, staff, browser_session, add_photos, stored_files
+):
+    (photo,) = add_photos(item)
+    before = stored_files()
+    client, token = browser_session(staff)
+    send = {
+        "caption": lambda **extra: client.patch(
+            f"{base(item)}{photo.id}/", {"caption": "Changed"}, format="json", **extra
+        ),
+        "reorder": lambda **extra: client.post(
+            f"{base(item)}reorder/", {"ids": [photo.id]}, format="json", **extra
+        ),
+        "delete": lambda **extra: client.delete(f"{base(item)}{photo.id}/", **extra),
+    }[write]
+
+    assert send().status_code == 403
+    photo.refresh_from_db()
+    assert photo.caption == "#0" and stored_files() == before  # nothing happened
+
+    assert send(HTTP_X_CSRFTOKEN=token).status_code in (200, 204)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("with_token", [True, False], ids=["with_token", "without_token"])
+def test_a_huge_declared_body_is_refused_before_the_csrf_check_can_read_it(
+    with_token, item, staff, browser_session, make_image, monkeypatch
+):
+    # Without the token in a header, Django's CSRF check looks for it in the form, which parses (and
+    # spools to disk) the whole multipart body. A session upload must therefore be refused on its
+    # declared size first. Reading the body at all fails this test.
+    def never(*args, **kwargs):
+        raise AssertionError("the body must not be read")
+
+    monkeypatch.setattr("django.http.request.HttpRequest._load_post_and_files", never)
+    client, token = browser_session(staff)
+    extra = {"HTTP_X_CSRFTOKEN": token} if with_token else {}
+    response = upload_as(
+        client, item, make_image, CONTENT_LENGTH=str(images.MAX_REQUEST_BYTES + 1), **extra
+    )
+    assert response.status_code == 413
+    assert response.json()["code"] == "file_too_large"
+    assert not ItemImage.objects.exists()
+
+
 @pytest.mark.django_db
 def test_the_ninth_photo_is_refused_with_409(item, staff, add_photos, post_image, stored_files):
     add_photos(item, MAX)
