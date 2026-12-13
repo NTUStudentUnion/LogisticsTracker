@@ -1,0 +1,319 @@
+# Plans the module against MOCK providers: no credentials, no network, nothing is created. It proves
+# what can be proved without Google: that the module plans, that the derived settings are what
+# README.md says, and that each plan-time safety check refuses what it exists to refuse. It cannot
+# prove that Google accepts any of it (that needs a real project and `terraform apply`).
+#
+#   docker run --rm -v "$PWD:/w" -w /w hashicorp/terraform:1.17.3 test
+#
+# (after `terraform init -backend=false`).
+
+mock_provider "google" {
+  mock_data "google_project" {
+    defaults = {
+      number = "123456789012"
+    }
+  }
+}
+
+mock_provider "random" {}
+mock_provider "time" {}
+
+# A dedicated-core tier, so that the shared-core warning (the default tier) does not make every run fail;
+# the run that is about the default tier says so.
+variables {
+  project_id        = "demo-project"
+  github_repository = "example-org/example-repo"
+  database_tier     = "db-custom-1-3840"
+}
+
+run "defaults_plan" {
+  command = plan
+
+  assert {
+    condition     = local.public_base_url == "https://logistics-tracker-123456789012.asia-southeast1.run.app"
+    error_message = "PUBLIC_BASE_URL should default to the predictable run.app address."
+  }
+
+  assert {
+    condition = toset(local.allowed_hosts) == toset([
+      "logistics-tracker-123456789012.asia-southeast1.run.app",
+      "candidate---logistics-tracker-123456789012.asia-southeast1.run.app",
+    ])
+    error_message = "ALLOWED_HOSTS should be the run.app address and the candidate tag's address, each once."
+  }
+
+  assert {
+    condition     = local.request_concurrency == 8 && local.connections_needed == 44 && local.database_max_connections == 100
+    error_message = "Defaults: 2 workers x 4 threads = 8 concurrent requests; 4 instances x 8 + 2 + 10 = 44 connections of the 100 a 3.75 GB tier allows."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.app.template[0].max_instance_request_concurrency == 8
+    error_message = "Cloud Run must be told to send an instance exactly as many requests as gunicorn has threads."
+  }
+
+  assert {
+    condition     = local.web_env.DEBUG == "false" && local.web_env.SECURE_COOKIES == "true" && local.web_env.ENABLE_ADMIN == "false" && local.web_env.MEDIA_BACKEND == "gcs" && local.web_env.EMAIL_TRANSPORT == "graph"
+    error_message = "Production settings must be on by default."
+  }
+
+  assert {
+    condition     = local.web_env.DB_HOST == "/cloudsql/demo-project:asia-southeast1:logistics-tracker-db"
+    error_message = "DB_HOST should be the Cloud SQL socket directory."
+  }
+
+  assert {
+    condition     = !contains(keys(local.web_env), "DATABASE_URL") && !contains(keys(local.web_env), "DB_PASSWORD") && !contains(keys(local.web_env), "PORT")
+    error_message = "The password must only ever be a secret reference, DATABASE_URL must not be set beside DB_*, and PORT is Cloud Run's."
+  }
+
+  assert {
+    condition     = !contains(keys(local.web_env), "MS_TENANT_ID") && !contains(keys(local.web_env), "INITIAL_ADMIN_EMAIL")
+    error_message = "A blank setting should be left out so the application's own default applies."
+  }
+
+  assert {
+    condition     = !contains(keys(local.plain_env), "WEB_CONCURRENCY") && local.web_env.WEB_CONCURRENCY == "2" && local.web_env.GUNICORN_THREADS == "4"
+    error_message = "Only the web service gets the gunicorn settings."
+  }
+
+  assert {
+    condition     = google_sql_database_instance.main.deletion_protection && google_sql_database_instance.main.settings[0].deletion_protection_enabled
+    error_message = "Both deletion locks must be on by default."
+  }
+
+  assert {
+    condition     = google_sql_database_instance.main.settings[0].edition == "ENTERPRISE" && google_sql_database_instance.main.settings[0].ip_configuration[0].ipv4_enabled && length(google_sql_database_instance.main.settings[0].ip_configuration[0].authorized_networks) == 0
+    error_message = "Enterprise edition, a public address, and no authorized networks."
+  }
+
+  assert {
+    condition     = google_storage_bucket.photos.public_access_prevention == "enforced" && google_storage_bucket.photos.uniform_bucket_level_access && !google_storage_bucket.photos.force_destroy
+    error_message = "The photo bucket must be private in every way."
+  }
+
+  assert {
+    condition     = local.github_attribute_condition == "assertion.repository == \"example-org/example-repo\" && assertion.ref == \"refs/heads/main\" && assertion.environment == \"production\""
+    error_message = "The attribute condition should require the repository, the main branch and the production environment."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.app.template[0].timeout == "300s" && google_cloud_run_v2_job.worker.template[0].template[0].max_retries == 0
+    error_message = "Request timeout 300 s; the worker job is not retried."
+  }
+}
+
+run "the_default_tier_is_shared_core_and_says_so" {
+  command = plan
+
+  variables {
+    database_tier = "db-g1-small"
+  }
+
+  # The default tier is the cheap one, and a plan says it is not for a site people depend on.
+  expect_failures = [check.database_tier_is_not_shared_core]
+
+  assert {
+    condition     = local.database_max_connections == 50 && local.connections_needed == 44
+    error_message = "A db-g1-small allows 50 connections, and the default 4 instances need 44."
+  }
+}
+
+run "custom_domain_is_the_public_address" {
+  command = plan
+
+  variables {
+    custom_domain = "logistics.example.edu.sg"
+  }
+
+  assert {
+    condition     = local.public_base_url == "https://logistics.example.edu.sg" && local.web_env.CSRF_TRUSTED_ORIGINS == "https://logistics.example.edu.sg"
+    error_message = "A custom domain becomes PUBLIC_BASE_URL and the trusted origin."
+  }
+
+  assert {
+    condition     = contains(local.allowed_hosts, "logistics.example.edu.sg") && contains(local.allowed_hosts, "logistics-tracker-123456789012.asia-southeast1.run.app")
+    error_message = "ALLOWED_HOSTS keeps the run.app address beside a custom domain."
+  }
+
+  assert {
+    condition     = length(google_cloud_run_domain_mapping.app) == 0
+    error_message = "No domain mapping unless create_domain_mapping is set."
+  }
+}
+
+run "explicit_public_base_url_wins" {
+  command = plan
+
+  variables {
+    custom_domain   = "logistics.example.edu.sg"
+    public_base_url = "https://lb.example.edu.sg"
+  }
+
+  assert {
+    condition     = local.public_base_url == "https://lb.example.edu.sg"
+    error_message = "public_base_url overrides the custom domain."
+  }
+}
+
+run "domain_mapping_when_asked" {
+  command = plan
+
+  variables {
+    custom_domain         = "logistics.example.edu.sg"
+    create_domain_mapping = true
+  }
+
+  assert {
+    condition     = length(google_cloud_run_domain_mapping.app) == 1
+    error_message = "create_domain_mapping should create the mapping."
+  }
+}
+
+run "private_service_has_no_public_grant" {
+  command = plan
+
+  variables {
+    allow_public_access = false
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_service_iam_member.public) == 0
+    error_message = "allow_public_access = false must not grant allUsers."
+  }
+}
+
+run "repository_id_and_branch_only" {
+  command = plan
+
+  variables {
+    github_repository_id = "123456789"
+    github_environment   = null
+  }
+
+  assert {
+    condition     = local.github_attribute_condition == "assertion.repository == \"example-org/example-repo\" && assertion.repository_id == \"123456789\" && assertion.ref == \"refs/heads/main\""
+    error_message = "The condition should name the repository, its ID and the branch, and no environment."
+  }
+}
+
+# --- What must be refused ----------------------------------------------------------------------------
+
+run "refuses_too_many_instances_for_the_database" {
+  command = plan
+
+  variables {
+    max_instances = 12 # 12 x 8 + 12 = 108 connections, and the tier allows 100
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+run "a_bigger_database_allows_more_instances" {
+  command = plan
+
+  variables {
+    max_instances = 11 # 11 x 8 + 12 = 100, exactly the 100 the tier allows
+  }
+
+  assert {
+    condition     = local.database_max_connections == 100 && local.connections_needed == 100
+    error_message = "A 3.75 GB tier allows 100 connections; 11 x 8 + 2 + 10 = 100 is exactly the limit."
+  }
+}
+
+run "an_explicit_max_connections_flag_is_what_is_checked" {
+  command = plan
+
+  variables {
+    max_instances  = 20
+    database_flags = { max_connections = "200" }
+  }
+
+  assert {
+    condition     = local.database_max_connections == 200
+    error_message = "A max_connections flag overrides the tier's default in the budget."
+  }
+}
+
+run "refuses_memory_that_cannot_hold_the_workers" {
+  command = plan
+
+  variables {
+    memory = "512Mi"
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+run "refuses_enterprise_plus_on_a_custom_tier" {
+  command = plan
+
+  variables {
+    database_edition = "ENTERPRISE_PLUS"
+  }
+
+  expect_failures = [google_sql_database_instance.main]
+}
+
+run "refuses_high_availability_on_a_shared_core_tier" {
+  command = plan
+
+  variables {
+    database_tier              = "db-g1-small"
+    database_availability_type = "REGIONAL"
+  }
+
+  expect_failures = [google_sql_database_instance.main, check.database_tier_is_not_shared_core]
+}
+
+run "refuses_a_repository_that_is_not_owner_slash_name" {
+  command = plan
+
+  variables {
+    github_repository = "not-a-repository"
+  }
+
+  expect_failures = [var.github_repository]
+}
+
+run "refuses_a_provider_with_no_branch_and_no_environment" {
+  command = plan
+
+  variables {
+    github_branch      = null
+    github_environment = null
+  }
+
+  expect_failures = [var.github_environment]
+}
+
+run "refuses_a_domain_mapping_without_a_domain" {
+  command = plan
+
+  variables {
+    create_domain_mapping = true
+  }
+
+  expect_failures = [var.create_domain_mapping]
+}
+
+run "refuses_a_public_base_url_with_a_path" {
+  command = plan
+
+  variables {
+    public_base_url = "https://example.edu.sg/app"
+  }
+
+  expect_failures = [var.public_base_url]
+}
+
+run "refuses_a_shorter_request_timeout_than_gunicorns" {
+  command = plan
+
+  variables {
+    request_timeout_seconds = 60
+  }
+
+  expect_failures = [var.request_timeout_seconds]
+}
