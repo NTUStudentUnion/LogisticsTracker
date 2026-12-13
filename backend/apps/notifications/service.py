@@ -5,7 +5,7 @@ writes outbox rows (honouring each person's preferences); the worker calls `deli
 """
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -208,14 +208,15 @@ def deliver_one() -> EmailMessage | None:
     return message
 
 
-def deliver_pending(limit: int = 50) -> int:
+def deliver_pending(limit: int = 50, *, should_stop: Callable[[], bool] | None = None) -> int:
     """Deliver up to `limit` due messages. Returns how many were processed.
 
-    If a message hit an unexpected transport error the rest are still tried, and `DeliveryError`
-    is raised at the end.
+    `should_stop` is asked before each message, so a worker told to shut down finishes the message
+    it is on and starts no other. If any message hit an unexpected transport error the rest are
+    still tried, and `DeliveryError` is raised at the end.
     """
     processed = crashes = 0
-    while processed < limit:
+    while processed < limit and not (should_stop is not None and should_stop()):
         try:
             if deliver_one() is None:
                 break

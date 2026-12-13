@@ -62,15 +62,21 @@ class JobsReport:
 Outcome = Literal["ran", "failed", "busy"]
 
 
-def run_due_jobs(now: datetime | None = None) -> JobsReport:
+def run_due_jobs(
+    now: datetime | None = None, *, should_stop: Callable[[], bool] | None = None
+) -> JobsReport:
     """Run every job that is due and not already being run by another pass.
 
     A failing job is logged, rolled back and listed in `failed`; it does not block the others, and
-    like a job that succeeded it is next tried when its interval has passed again.
+    like a job that succeeded it is next tried when its interval has passed again. `should_stop`
+    is asked before each job, so a worker told to shut down finishes the job it is in and starts no
+    other.
     """
     now = now or timezone.now()
     report = JobsReport()
     for definition in list(REGISTRY.values()):
+        if should_stop is not None and should_stop():
+            break
         outcome = _run_if_due(definition, now)
         if outcome is not None:
             getattr(report, outcome).append(definition.name)

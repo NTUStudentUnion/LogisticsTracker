@@ -192,7 +192,7 @@ docker compose exec api ruff check .
 docker compose exec api ruff format --check .       # drop --check to fix
 docker compose exec api python manage.py makemigrations --check --dry-run
 docker compose exec api python manage.py spectacular --file schema.yml --validate --fail-on-warn
-docker compose exec api python manage.py run_worker --once   # one pass of jobs and delivery
+docker compose exec api python manage.py run_worker --once   # one pass of jobs and delivery (exit 1 if one failed)
 docker compose exec api python manage.py prune_item_images --dry-run  # stray photo files (safety net)
 docker compose run --rm --no-deps api uv add <package>       # then rebuild: docker compose build
 ```
@@ -1209,6 +1209,20 @@ Jobs: `loan-reminders`, `storage-reminders`, `ops-digest`. Staff who record a lo
 on a committee's behalf are not emailed as the borrower; the contact and (if a member of the
 committee) the requester are.
 
+**The worker command** (`run_worker`). `python manage.py run_worker` loops forever (what the Compose `worker`
+service runs: a pass every `WORKER_POLL_SECONDS`, 15 by default); `--once` does one pass and exits (what the
+Cloud Run `worker` job runs). A pass runs the due scheduled jobs, then delivers up to 50 due emails, and
+always attempts both: a broken job does not stop the mail. **`--once` exits 1 when anything went wrong**, so a
+Cloud Run job execution shows red: a scheduled job raised (named in the error), the scheduler step raised
+(the database is unreachable, say) or the delivery step raised (a database error, or a transport that
+crashed). It exits 0 for a pass that ran to the end and for one cut short by SIGTERM or SIGINT. A mail
+server refusing a message is **not** a failed pass: it is recorded on the message and retried (see
+Delivery), and a message that has failed for good only shows in the outbox and the ERROR log. The loop mode
+logs a failed pass and carries on with the next. SIGTERM (Cloud Run, Compose and Kubernetes all send it,
+Cloud Run about ten seconds before SIGKILL) sets a flag that is checked before each job and each message:
+the pass finishes the one in hand (each is its own transaction), starts no more and exits. The command
+puts the previous signal handlers back when it returns, so calling it in-process leaves nothing behind.
+
 **Scheduled jobs and overlapping passes** (`apps/notifications/jobs.py`). On Cloud Run the worker is a job
 that Cloud Scheduler starts every minute whether or not the last execution has finished, and Cloud Run
 retries a task that fails, so two `run_worker --once` passes can be running together. Each job's `JobRun`
@@ -1273,7 +1287,12 @@ are keyed by string) and this table.
   encoded (`/%2Fx`); `deploy/gcp/smoke.sh` and the container checks send the real thing. The CSP-equals-Caddyfile
   test is described in section 7 ("Serving the SPA from Django").
 - The worker (`apps/notifications/tests/`): the `registry` fixture (`conftest.py`) swaps in an empty job
-  registry, so a test never runs the real jobs. `test_overlap.py` runs overlapping passes **for real** (threads, one
+  registry, so a test never runs the real jobs. `test_worker.py` covers `run_worker --once`: a job, the
+  scheduler step or the delivery step failing each raise `CommandError` while the other step still runs, a
+  refused message is not a failed pass, a crashing transport does not hold up the mail behind it, SIGTERM
+  stops the pass after the job or message in hand and the signal handlers are restored, and (through a real
+  subprocess, because `call_command` only raises) the process exits with status 1 when the database cannot
+  be reached. `test_overlap.py` runs overlapping passes **for real** (threads, one
   database connection each, PostgreSQL, `django_db(transaction=True)`; `together(n, work)` starts them at the
   same moment, `Background` is one thread whose error and "still stuck after 20 s" fail the test) because the
   property is about row locks, which a mock cannot show. It was checked by mutation: removing the lock from
@@ -1919,3 +1938,16 @@ Recorded so they can be revisited; none contradict section 2.
   extra header (`SMOKE_HEADER`) so the same script can reach a private service with an identity token or a
   plain-HTTP container with `X-Forwarded-Proto: https`. It is shellcheck clean (default severity), and was
   checked to fail against the API alone and against Vite, each at the check that should catch it.
+- **Overlapping worker passes are made safe in the database, not by running only one.** Cloud Scheduler starts a
+  pass every minute whatever the last one is doing and Cloud Run retries failed tasks, so a "never more than one
+  worker" rule would need something outside the application to enforce it. Row locks with `SKIP LOCKED` (the
+  message row; the `JobRun` row) need nothing else, work the same with the Compose worker, and never make a
+  pass wait. An advisory lock per job would also work; the row is already there and already holds the state.
+- **Email delivery is at-least-once**, not at-most-once. A claim that was committed before sending (a `sending`
+  status) would stop a repeat, but a process killed in between would then lose the message unless something
+  swept stale claims. A duplicate loan reminder is the lesser harm, and the window is only a kill between the
+  mail server's answer and the commit.
+- **`--once` is red when a job or the delivery step raised, green when a mail server merely said no.** A refused
+  message has its own bookkeeping (attempts, back-off, `failed`), so it does not fail the Cloud Run execution;
+  a bug or a lost database does. A job that raised counts as having had its turn (it is tried again at its
+  interval), so a retried task does not run it a second time straight away.
