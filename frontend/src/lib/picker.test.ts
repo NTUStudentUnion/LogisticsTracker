@@ -165,6 +165,82 @@ describe("what is on screen", () => {
   });
 });
 
+describe("pinned options (a person's own committees)", () => {
+  const pin = (...ids: string[]) => ALL.map((o) => (ids.includes(o.value) ? { ...o, pinned: true } : o));
+  const mine = pin("1", "4"); // OSC (secretariat) and RPC (policy)
+  const groups = groupsFor(mine, GROUPS);
+
+  it("come first when nothing is typed, the rest keeping their order", () => {
+    expect(values(rankOptions(mine, ""))).toEqual(["1", "4", "2", "3", "5", "6"]);
+  });
+
+  it("come first among equally good matches, and a better match still beats them", () => {
+    // all five committees match "committee" as a later word, so only the pin tells them apart
+    expect(values(rankOptions(mine, "committee"))).toEqual(["1", "4", "2", "3", "5"]);
+    const decoy = option("9", "Oscar's Catering", { group: "finance", pinned: true });
+    expect(values(rankOptions([decoy, OSC], "osc"))).toEqual(["1", "9"]); // the exact abbreviation wins
+  });
+
+  it("make no difference to what the chips count", () => {
+    expect([...countByGroup(mine, "")]).toEqual([...countByGroup(ALL, "")]);
+  });
+
+  it("are a section of their own at the top of the browsing view, and are not listed twice", () => {
+    const view = buildView(mine, groups, "", null);
+    expect(view.grouped).toBe(true);
+    expect(view.marksPinned).toBe(true);
+    expect(view.sections.map((s) => (s.pinned ? "pinned" : s.group?.value))).toEqual([
+      "pinned",
+      "policy",
+      "finance",
+      "secretariat",
+      "",
+    ]);
+    expect(view.sections[0]!.group).toBeUndefined();
+    expect(values(view.sections[0]!.options)).toEqual(["1", "4"]);
+    expect(values(view.shown)).toEqual(["1", "4", "3", "5", "2", "6"]);
+    expect(new Set(view.shown).size).toBe(view.shown.length);
+  });
+
+  it("drop a category's heading once all its committees are the person's own", () => {
+    const view = buildView(pin("5"), groupsFor(pin("5"), GROUPS), "", null);
+    expect(view.sections.map((s) => (s.pinned ? "pinned" : s.group?.value))).toEqual([
+      "pinned",
+      "policy",
+      "secretariat",
+      "",
+    ]);
+  });
+
+  it("lead a flat list, and a flat list says which are the person's own", () => {
+    const typed = buildView(mine, groups, "committee", null);
+    expect(typed.grouped).toBe(false);
+    expect(typed.marksPinned).toBe(true);
+    expect(values(typed.shown)).toEqual(["1", "4", "2", "3", "5"]);
+    expect(values(buildView(mine, groups, "", "policy").shown)).toEqual(["4", "3"]);
+  });
+
+  it("still give a heading to a single category when the person's own are set apart", () => {
+    const two = [{ ...OSC, pinned: true }, ITC];
+    const view = buildView(two, groupsFor(two, GROUPS), "", null);
+    expect(view.grouped).toBe(true);
+    expect(view.sections.map((s) => (s.pinned ? "pinned" : s.group?.value))).toEqual([
+      "pinned",
+      "secretariat",
+    ]);
+    expect(values(view.shown)).toEqual(["1", "2"]);
+  });
+
+  it("mean nothing when every option is pinned, or none is", () => {
+    const every = ALL.map((o) => ({ ...o, pinned: true }));
+    const all = buildView(every, groupsFor(every, GROUPS), "", null);
+    expect(all.marksPinned).toBe(false);
+    expect(all.sections.every((s) => !s.pinned && s.group)).toBe(true);
+    expect(values(all.shown)).toEqual(["3", "4", "5", "1", "2", "6"]);
+    expect(buildView(ALL, groupsFor(ALL, GROUPS), "", null).marksPinned).toBe(false);
+  });
+});
+
 describe("the keyboard", () => {
   const list = [option("a", "A"), option("b", "B", { disabled: true }), option("c", "C"), option("d", "D")];
 

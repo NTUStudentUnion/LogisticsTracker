@@ -39,11 +39,13 @@ export interface CommitteeLike {
 export const committeeLabel = (committee: Pick<CommitteeLike, "name" | "full_name">) =>
   committee.full_name?.trim() || committee.name;
 
-export function committeeOption(committee: CommitteeLike): PickerOption {
+/** `pinned`: the signed-in person belongs to it, so a picker lists it ahead of the others. */
+export function committeeOption(committee: CommitteeLike, pinned = false): PickerOption {
   const label = committeeLabel(committee);
   return {
     value: String(committee.id),
     label,
+    ...(pinned ? { pinned } : {}),
     // The abbreviation is a tag beside the full name, and is searched first ("osc" finds OSC). A
     // committee with no full name already shows its short name as the label, so it has no tag.
     short: label === committee.name ? undefined : committee.name,
@@ -54,10 +56,18 @@ export function committeeOption(committee: CommitteeLike): PickerOption {
   };
 }
 
-/** Committees as picker options, by full name (the picker groups them by division). */
-export function committeeOptions(committees: readonly CommitteeLike[]): PickerOption[] {
+/**
+ * Committees as picker options, by full name (the picker groups them by division). `mine` are the ids of the
+ * committees the signed-in person belongs to: they are pinned, which a picker lists first. Leave it out where
+ * the choice is not about the person themselves (an administrator choosing another person's committees).
+ */
+export function committeeOptions(
+  committees: readonly CommitteeLike[],
+  mine: Iterable<number> = [],
+): PickerOption[] {
+  const own = new Set(mine);
   return committees
-    .map(committeeOption)
+    .map((committee) => committeeOption(committee, own.has(committee.id)))
     .sort((a, b) => a.label.localeCompare(b.label, "en", { sensitivity: "base" }));
 }
 

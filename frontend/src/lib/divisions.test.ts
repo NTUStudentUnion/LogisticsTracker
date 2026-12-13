@@ -62,6 +62,22 @@ describe("committee options", () => {
     ]);
   });
 
+  it("pin the committees the person belongs to, and nothing else", () => {
+    const options = committeeOptions([osc, wic, union, bare], [2, 4]);
+    expect(options.filter((o) => o.pinned).map((o) => o.value)).toEqual(["4", "2"]);
+    expect(committeeOptions([osc, wic]).some((o) => o.pinned)).toBe(false);
+    expect(committeeOption(osc).pinned).toBeUndefined();
+    expect(committeeOption(osc, true).pinned).toBe(true);
+  });
+
+  it("put the person's own first when searched, whatever the division", () => {
+    // both full names have the word "committee", and OSC sorts first, so only the pin can put WIC ahead of it
+    const found = (mine: number[]) =>
+      rankOptions(committeeOptions([osc, wic, union], mine), "committee").map((o) => o.value);
+    expect(found([])).toEqual(["1", "2"]);
+    expect(found([2])).toEqual(["2", "1"]);
+  });
+
   it("are grouped under the divisions that have a committee, in the union's order", () => {
     const groups = committeeGroups(committeeOptions([osc, wic, union]));
     expect(groups.map((g) => g.label)).toEqual(["Policy", "Secretariat", "Whole union"]);

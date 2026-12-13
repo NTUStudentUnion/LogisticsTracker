@@ -178,10 +178,15 @@ export function PickerPanel({
     chipRefs.current.get(next ?? "")?.focus();
   };
 
-  const renderRow = (option: PickerOption) => {
+  const pinnedTitle = `Your ${noun}s`;
+
+  // `inPinnedSection`: the row sits under "Your committees", so it says which division it is in, as a row in a
+  // flat list does. In a flat list a pinned row says it is the person's own, as the list no longer has a heading.
+  const renderRow = (option: PickerOption, inPinnedSection = false) => {
     const isCurrent = option.value === current;
     const isSelected = selected.has(option.value);
-    const groupInfo = naming ? groupOfValue.get(option.group ?? "") : undefined;
+    const groupInfo = naming || inPinnedSection ? groupOfValue.get(option.group ?? "") : undefined;
+    const marked = view.marksPinned && option.pinned && !inPinnedSection;
     const note = option.disabledNote ?? option.detail;
     return (
       <div
@@ -210,7 +215,7 @@ export function PickerPanel({
           <span className={cn("line-clamp-2 break-words", isSelected && "font-semibold")}>
             {option.label}
           </span>
-          {(note || groupInfo) && (
+          {(note || groupInfo || marked) && (
             <span className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-ink-muted">
               {note && <span>{note}</span>}
               {groupInfo && (
@@ -219,6 +224,7 @@ export function PickerPanel({
                   {groupInfo.label}
                 </span>
               )}
+              {marked && <span className="font-medium text-brand">Your {noun}</span>}
             </span>
           )}
         </span>
@@ -375,9 +381,9 @@ export function PickerPanel({
           </div>
         ) : (
           view.sections.map((section, index) =>
-            section.group ? (
+            section.group || section.pinned ? (
               <div
-                key={section.group.value}
+                key={section.pinned ? "pinned" : section.group?.value}
                 role="group"
                 aria-labelledby={`${uid}-g-${index}`}
                 className={cn("bg-inherit", index > 0 && "mt-1")}
@@ -385,17 +391,20 @@ export function PickerPanel({
                 <div
                   id={`${uid}-g-${index}`}
                   data-cover
-                  className="sticky top-0 z-10 flex items-center gap-2 bg-inherit px-3 py-1.5 text-xs font-semibold text-ink-muted"
+                  className={cn(
+                    "sticky top-0 z-10 flex items-center gap-2 bg-inherit px-3 py-1.5 text-xs font-semibold",
+                    section.pinned ? "text-brand" : "text-ink-muted",
+                  )}
                 >
-                  <Dot tone={section.group.tone} />
-                  {section.group.label}
+                  {!section.pinned && <Dot tone={section.group?.tone} />}
+                  {section.pinned ? pinnedTitle : section.group?.label}
                   <span className="font-normal">{section.options.length}</span>
                 </div>
-                {section.options.map(renderRow)}
+                {section.options.map((option) => renderRow(option, section.pinned))}
               </div>
             ) : (
               <div key="flat" role="presentation">
-                {section.options.map(renderRow)}
+                {section.options.map((option) => renderRow(option))}
               </div>
             ),
           )

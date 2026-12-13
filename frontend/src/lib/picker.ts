@@ -30,6 +30,11 @@ export interface PickerOption {
   disabled?: boolean;
   /** Why it cannot be chosen, shown in place of the detail. */
   disabledNote?: string;
+  /**
+   * Listed ahead of the rest: the committees the signed-in person belongs to. Browsing puts them in a section
+   * of their own at the top and a search puts them first among equally good matches (see `buildView`).
+   */
+  pinned?: boolean;
 }
 
 export interface PickerGroup {
@@ -105,15 +110,21 @@ export function matchScore(option: PickerOption, query: string): number {
 }
 
 /**
- * The options that answer a search, best first (ties keep the order they came in). With no search it is
- * the options as given, so a list that is already in a sensible order stays in it.
+ * The options that answer a search, best first. A better match always beats a pinned one; among equally good
+ * matches the pinned come first, then the order they came in. With no search it is the options as given (the
+ * pinned moved to the front, otherwise in the same order), so a list that is already in a sensible order
+ * stays in it.
  */
 export function rankOptions(options: PickerOption[], query: string): PickerOption[] {
-  if (!fold(query)) return options;
+  const pinFirst = (a: PickerOption, b: PickerOption) =>
+    Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+  if (!fold(query)) {
+    return options.some((option) => option.pinned) ? [...options].sort(pinFirst) : options; // a stable sort
+  }
   return options
     .map((option, index) => ({ option, index, score: matchScore(option, query) }))
     .filter((row) => row.score >= 0)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .sort((a, b) => b.score - a.score || pinFirst(a.option, b.option) || a.index - b.index)
     .map((row) => row.option);
 }
 
@@ -128,8 +139,10 @@ export function countByGroup(options: PickerOption[], query: string): Map<string
 
 // --- What is on screen -------------------------------------------------------------------------------
 export interface PickerSection {
-  /** Set when the section has a heading: only in the browsing view, with every category showing. */
+  /** Set when the section has a heading under a category: only in the browsing view, with every category showing. */
   group?: PickerGroup;
+  /** The section of pinned options ("Your committees") at the top of the browsing view; it has no `group`. */
+  pinned?: boolean;
   options: PickerOption[];
 }
 
@@ -137,14 +150,21 @@ export interface PickerView {
   sections: PickerSection[];
   /** Every option on screen in reading order: what the arrow keys walk through. */
   shown: PickerOption[];
-  /** True when the list is under category headings (no search, no category chosen, more than one). */
+  /** True when the list is under headings (no search, no category chosen, and more than one heading to show). */
   grouped: boolean;
+  /** True when some options are pinned and some are not, so a row should say which it is. */
+  marksPinned: boolean;
 }
 
 /**
  * Browsing (nothing typed, no category chosen) shows every option under its category's heading. Typing
  * or choosing a category shows one flat list instead, best match first, because headings would break up
  * a ranking and a single category needs none.
+ *
+ * Pinned options (a person's own committees) come first. Browsing lists them in a section of their own, above
+ * the categories and not repeated beneath them; a flat list puts them first among equal matches. When every
+ * option is pinned, or none is, pinning means nothing and the list is as it would be without it (a member
+ * who belongs to one committee is not shown a heading for it).
  */
 export function buildView(
   options: PickerOption[],
@@ -152,15 +172,20 @@ export function buildView(
   query: string,
   group: string | null,
 ): PickerView {
+  const split = options.some((option) => option.pinned) && options.some((option) => !option.pinned);
   const narrowed = group === null ? options : options.filter((option) => groupOf(option) === group);
   const ranked = rankOptions(narrowed, query);
-  const grouped = group === null && !fold(query) && groups.length > 1;
+  const grouped = group === null && !fold(query) && (groups.length > 1 || split);
   const sections: PickerSection[] = grouped
-    ? groups
-        .map((g) => ({ group: g, options: ranked.filter((option) => groupOf(option) === g.value) }))
-        .filter((section) => section.options.length > 0)
+    ? [
+        ...(split ? [{ pinned: true, options: ranked.filter((option) => option.pinned) }] : []),
+        ...groups.map((g) => ({
+          group: g,
+          options: ranked.filter((option) => groupOf(option) === g.value && !(split && option.pinned)),
+        })),
+      ].filter((section) => section.options.length > 0)
     : [{ options: ranked }];
-  return { sections, shown: sections.flatMap((section) => section.options), grouped };
+  return { sections, shown: sections.flatMap((section) => section.options), grouped, marksPinned: split };
 }
 
 // --- The keyboard ------------------------------------------------------------------------------------

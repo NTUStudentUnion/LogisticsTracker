@@ -1,4 +1,5 @@
 import { useMemo, type ComponentProps } from "react";
+import { useAuth } from "@/auth/AuthContext";
 import { Combobox, MultiPicker } from "@/components/Combobox";
 import { DIVISION_GROUPS, committeeOptions, type CommitteeLike } from "@/lib/divisions";
 import { itemOptions, locationGroups, storedItemOptions, type ItemLike } from "@/lib/itemPicker";
@@ -11,11 +12,24 @@ import { itemOptions, locationGroups, storedItemOptions, type ItemLike } from "@
 type ComboboxProps = ComponentProps<typeof Combobox>;
 type Passed = Omit<ComboboxProps, "options" | "groups" | "noun" | "groupNoun" | "searchPlaceholder">;
 
+/**
+ * One committee. The ones the signed-in person belongs to are listed first (a "Your committees" section when
+ * browsing, ahead of equal matches when searching): most people look for their own.
+ */
 export function CommitteeCombobox({
   committees,
   ...rest
 }: Passed & { committees: readonly CommitteeLike[] | undefined }) {
-  const options = useMemo(() => committeeOptions(committees ?? []), [committees]);
+  const { user } = useAuth();
+  const mine = user?.committees;
+  const options = useMemo(
+    () =>
+      committeeOptions(
+        committees ?? [],
+        (mine ?? []).map((committee) => committee.id),
+      ),
+    [committees, mine],
+  );
   return (
     <Combobox
       {...rest}
@@ -28,6 +42,7 @@ export function CommitteeCombobox({
   );
 }
 
+/** Several committees, for someone else (the Users page): the administrator's own are not put first. */
 export function CommitteeMultiPicker({
   committees,
   ...rest

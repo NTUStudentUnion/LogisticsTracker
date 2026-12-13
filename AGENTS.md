@@ -1143,17 +1143,25 @@ lifetime in days) stay native `Select`s: a picker is for lists where finding the
 
 | Piece | Role |
 |---|---|
-| `lib/picker.ts` | The pure half, no React: `fold` (compare text without capitals, accents, apostrophes or punctuation, so "Students' Union" and "u-shop" are found by "students union" and "ushop"), `matchScore` / `rankOptions` (every word of the search must match; an exact abbreviation ranks first, then a prefix, then a word of the full name, then a part of one, then the words that are never shown), `groupsFor`, `countByGroup` (the chip counts follow the search), `buildView` (browsing is grouped under headings; typing or choosing a chip is one flat list), `moveActive` / `settleActive` / `moveChip` (the keyboard; disabled rows are skipped), `scrollToReveal` and `resultsAnnouncement`. Tested in `picker.test.ts`. |
+| `lib/picker.ts` | The pure half, no React: `fold` (compare text without capitals, accents, apostrophes or punctuation, so "Students' Union" and "u-shop" are found by "students union" and "ushop"), `matchScore` / `rankOptions` (every word of the search must match; an exact abbreviation ranks first, then a prefix, then a word of the full name, then a part of one, then the words that are never shown), `groupsFor`, `countByGroup` (the chip counts follow the search), `buildView` (browsing is grouped under headings; typing or choosing a chip is one flat list; **`pinned` options**, a person's own committees, come first: a section of their own above the divisions when browsing, and first among equally good matches when searching, never above a better match), `moveActive` / `settleActive` / `moveChip` (the keyboard; disabled rows are skipped), `scrollToReveal` and `resultsAnnouncement`. Tested in `picker.test.ts`. |
 | `lib/divisions.ts` | The union's five divisions in the order of ntususg.org/excos (`DIVISIONS`, each with a status tone), `NO_DIVISION` ("Whole union"), `committeeLabel` (the full name, else the short name) and `committeeOptions`. **Keep `DIVISIONS` equal to `Division` in `backend/apps/catalog/models.py`**: `divisions.test.ts` reads that file and fails if they differ (skipped where `backend/` is not mounted). |
 | `lib/itemPicker.ts` | Equipment as options (`itemOptions`: tag "4 available", "Owned by OSC", the cover, and `taken` rows that cannot be chosen twice on one loan) and what a committee has stored (`storedItemOptions`, keyed `room|name` as the ledger is). |
 | `PickerPanel` | The search box, the chips and the list. It holds no choice: it reports `onPick(value)`. Focus **stays in the search box** and the arrow keys move a highlight through the list (`aria-activedescendant`), so a person types, presses Down and Enter. The chips are a `radiogroup` with a roving tab stop (arrow keys move and choose); a mouse click on a chip puts focus back in the search box. Group headings are sticky; a screen reader is told the number of results (a polite live region). |
 | `Combobox` | One choice. A `Radix Popover` (`modal`, see below) holding a `PickerPanel`; the value is a string, as the `Select` it replaces. `allLabel` adds an "All committees" row that chooses `""` (a filter's way back). `required` keeps the browser's own "Please fill out this field" working through a hidden input that hands focus to the button (and is left out while the control is disabled). Typing a letter or pressing an arrow on the closed button opens it. |
 | `MultiPicker` | Several choices (the Users page's committees). The panel is always open rather than a popover that stays open while people tick things; what is chosen shows above it as removable chips (by abbreviation) with "Clear all". |
-| `pickers.tsx` | `CommitteeCombobox`, `CommitteeMultiPicker`, `ItemCombobox` and `StoredItemCombobox`: the configured ones to use in a page. Add a new one here rather than assembling a `Combobox` in a page. |
+| `pickers.tsx` | `CommitteeCombobox` (pins the signed-in person's committees, read from `useAuth()`), `CommitteeMultiPicker` (does not: it is for choosing someone else's committees), `ItemCombobox` and `StoredItemCombobox`: the configured ones to use in a page. Add a new one here rather than assembling a `Combobox` in a page. |
 
 - **Committees** lead with the full name, then the abbreviation as a tag in the division's colour (the abbreviation
   is searched first: "osc" finds the Operations Support Committee), grouped by division, with the divisions as chips.
   Typing a division ("finance") finds its committees. A committee with no full name shows its short name.
+- **A person's own committees come first** (`user.committees` from the session, matched by id). Browsing opens with a
+  "Your committees" section above the divisions; a committee is listed there **and not again** under its division (so
+  the division headings count one fewer, and the chips still count every committee). Inside that section a row says its
+  division, as a row in a flat list does. Searching or choosing a chip gives one flat list, where the person's own come
+  first among matches that are equally good and say "Your committee"; a clearly better match is still first. With no
+  "All committees" row the highlight starts on the first of their own, so Enter picks it. When all the options are the
+  person's own (a member's loan form) or none is (no committees), there is no section and no marker. Not on the Users
+  page's picker, which is about someone else.
 - **Equipment has no category of its own**, so items are grouped by the **room they are kept in** (chips and headings), with
   the owner as the second line. A real item category would be a data-model change (a new field on `Item`) that the
   owner has not asked for.
@@ -2293,8 +2301,10 @@ Recorded so they can be revisited; none contradict section 2.
   contrast check. `@radix-ui/react-popover` is the one new dependency (the app already uses Radix for dialogs and menus, and
   positioning, collision handling and focus return are not worth rewriting). Multi-select is an inline panel and not a popover.
   The pickers do **not** replace short lists, and the tables and emails still show the short name (`OSC`), which is what
-  history and the floor use. Not built: a real category for equipment (a data-model change, see "Pickers for long lists"),
-  highlighting the matched letters in a row, and a pre-filter chip for "my committees".
+  history and the floor use. The person's own committees are put first (the owner asked for them to be prioritised) as a
+  section of their own and not as a category chip: a chip would take them out of their divisions' counts, and a section
+  needs no tap. Not built: a real category for equipment (a data-model change, see "Pickers for long lists") and
+  highlighting the matched letters in a row.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.
 - The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather
