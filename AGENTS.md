@@ -101,6 +101,8 @@ deploy/gcp/terraform/  Terraform for the Google Cloud deployment (one file per c
                        `.terraform.lock.hcl`)
 .dockerignore          the build context of `deploy/gcp/Dockerfile` (the repository root); backend/ and
                        frontend/ keep their own for the Compose builds
+.github/workflows/     `ci.yml` (the reusable quality gate) and `deploy.yml` (CI, then deploy to Google Cloud
+                       on every push to main)
 docs/mcp.md            the people's guide to AI assistant access (keys, clients, prompts, safety, limits)
 docs/reference/        the original spreadsheet, kept for reference
 ```
@@ -1580,6 +1582,43 @@ each fails the suite) and under busybox `ash` and `dash`. The fake is the weak p
 `gcloud ... --help` and the field names in its client library (`status.traffic[].revisionName/tag/url/percent`,
 checked against gcloud 595.0.0); **no real `gcloud run` command has been run against Google Cloud**.
 
+**The Deploy workflow** (`.github/workflows/deploy.yml`) runs on every push to `main` and by hand. Jobs:
+
+1. `ci`: the reusable `ci.yml` (section 12). Nothing deploys unless every job in it is green.
+2. `deploy`, `needs: ci`, **skipped, not failed, while the repository variable `GCP_PROJECT_ID` is unset** (and
+   on any ref but `main`); a sibling job `not-configured` then writes "Not deployed" to the run summary, so a
+   skipped deploy explains itself. Merging the workflow before Terraform has been applied therefore leaves
+   main green. Once the project is set, a missing variable fails the job with the names of those missing.
+   It declares `environment: production` (the Workload Identity provider checks it; GitHub's required
+   reviewers and branch rules attach to it, and a required reviewer holds the job, and the deploy lock, until
+   approved), `permissions: contents: read, id-token: write` (**the only job with `id-token: write`**; the
+   workflow default is `contents: read`) and `concurrency: deploy-production` with `cancel-in-progress: false`:
+   one deploy at a time, a running one is never cancelled half way (a killed migration or traffic move is the
+   dangerous case), and of several waiting runs only the newest starts, which is fine because it contains the
+   others.
+3. Steps: check the variables; checkout; `google-github-actions/auth` (Workload Identity Federation from the
+   repository **variables**, `token_format: access_token`; **no secrets and no key file**); `setup-gcloud`;
+   `docker/login-action` to `REGION-docker.pkg.dev` as `oauth2accesstoken` with that token; Buildx;
+   `docker/build-push-action` (`deploy/gcp/Dockerfile`, context `.`, `provenance: false`, tag
+   `REGION-docker.pkg.dev/PROJECT/REPOSITORY/app:FULL_COMMIT_SHA`, the `cloud-run-image` GitHub Actions cache
+   that the CI `image` job fills); then `sh deploy/gcp/release.sh "$IMAGE"`. The image is the commit's SHA, so
+   the tag names exactly what runs and a rollback is `update-traffic` to an older revision, never a rebuild. The
+   job's environment URL and the run summary (image and digest, the revision, the address, what traffic
+   served before, the rollback command) come from the script.
+4. Every setting reaches the steps as an **environment variable** from `vars.*` (job `env:`), and no
+   `${{ }}` holding user-controlled text is used inside a `run:` (actionlint checks that too), so a branch or
+   commit message cannot inject into a shell. Nothing prints a secret, because there are none: the access
+   token is an input to `docker/login-action` only.
+
+`paths-ignore` for `**.md`, `docs/**` and `.github/dependabot.yml` means a push that touches **only** those
+starts no workflow at all (no CI and no deploy); a push that touches anything else deploys, `deploy/gcp/**` and
+`deploy/gcp/terraform/**` included (a Terraform change to the service only takes effect at the next deploy).
+Third-party actions are limited to `actions/*`, `docker/*`, `google-github-actions/*`, `hashicorp/*` and
+`astral-sh/*`, at a major tag (`@v7`); Dependabot proposes the bumps (section 15 says why tags and not SHAs).
+**Re-running an old run deploys that run's commit**, because the image is built from `github.sha`: to go back,
+use the rollback command from the run summary instead (`gcloud run services update-traffic SERVICE
+--to-revisions=REVISION=100`).
+
 **Backup and restore** cover the database **and** the photo volume in one archive,
 `logistics-YYYYMMDD-HHMMSS.tar.gz`, holding `database.sql` (a `pg_dump`) and `media/`. Both scripts
 read and write the volume through a throwaway `docker compose run --rm --no-deps -T api sh -c ...`
@@ -1812,6 +1851,31 @@ never an argument, a result or a key.
   has no `depends_on` on purpose: the project number feeds every address, `ALLOWED_HOSTS` entry and check, and
   the first plan would otherwise leave them all unknown. `cloudresourcemanager` is switched on by hand in the
   bootstrap step instead.
+- **`--no-traffic` is what keeps the old revision serving, and it has a second effect.** `gcloud run services
+  update --no-traffic` creates the revision without sending it traffic, but where the service's traffic
+  followed "latest" it first pins 100% to the current revision (so the new one is not handed the traffic).
+  `release.sh` compares what serves before and after the update and puts traffic back if they differ, because
+  a deploy that quietly went live is the one failure the smoke test cannot catch. The tagged address (`--tag`)
+  is how the candidate is reached; read it from `status.traffic[].url`, never build it by hand.
+- **A repository variable, not an environment variable, switches the deploy off.** `vars.GCP_PROJECT_ID` in a job
+  `if:` is the repository's (a variable defined on the `production` environment is not visible before the job
+  has chosen its environment), which is why Terraform's output is for repository variables. An unset one reads as
+  an empty string, so the test is `!= ''`.
+- **In a reusable workflow, `github.workflow` is the caller's name.** CI's concurrency group is
+  `ci-${{ github.workflow }}-${{ github.ref }}`, so under Deploy it is `ci-Deploy-refs/heads/main` and for a
+  pull request `ci-CI-refs/pull/N/merge`. A group named only after the ref would be shared with the caller's own
+  group and could cancel it or wait for it. Never give the called workflow the `deploy-production` group.
+- **actionlint checks `with:` keys only for the actions it has bundled.** For `@v3` and `@v7` of the actions used
+  here it did flag an invented input in a trial, but an action or major it has not learnt is passed unchecked.
+  When you add or bump an action, read its `action.yml` (`git ls-remote --tags` for the tag, then the file)
+  rather than trust a green lint; this was done for every action in the two workflows.
+- **A shell function with a prefix assignment is not portable.** `VAR=x func` leaves `VAR` set afterwards in
+  `dash` and not in `bash` (POSIX leaves it unspecified for functions). `release.test.sh` therefore exports its
+  settings explicitly in `run_release`; keep it that way, and run it under `dash` (Debian's and Ubuntu's `sh`,
+  which is what the Actions runner uses) as well as busybox `ash` (Alpine).
+- **The fake `gcloud` is a model, and models drift.** `deploy/gcp/tests/bin/gcloud` can pass while the real tool
+  differs. If a deploy ever behaves unexpectedly, fix the fake to match what really happened and add the case to
+  `release.test.sh`.
 
 ## 15. Decisions made while building (not asked of the owner)
 
@@ -2206,3 +2270,49 @@ Recorded so they can be revisited; none contradict section 2.
 - **The worker schedule is on by default** even though the worker job cannot run the placeholder image: a
   forgotten "paused" flag would silently stop all email, while a few failed executions before the first deploy
   are visible and harmless.
+- **The rollout is one script, not a column of workflow steps.** `deploy/gcp/release.sh` holds the sequence, the
+  checks and the rollback, because that logic (migrate fails: nothing deployed; smoke fails: traffic does not
+  move; the live check fails: traffic goes back) is exactly what has to be proved, and workflow YAML can only be
+  proved by running it for real. As a script it runs against a fake `gcloud` in seconds, is shellchecked, and an
+  operator can run it by hand with the same variables. The workflow keeps what only it can do: authentication,
+  the image build and the summary.
+- **`gcloud run services update`, not `gcloud run deploy`.** `deploy` may offer to set `--allow-unauthenticated`
+  and rewrite the service's IAM policy, a right the deployer deliberately does not have (`run.developer`, not
+  `admin`), and it can build from source. `update` changes the image and the revision and nothing else, which is
+  also the only thing Terraform lets the pipeline own.
+- **The candidate is smoke-tested twice**: at its tagged address before it has any traffic, and at the live
+  address after the move. The first protects users; the second proves the promotion itself and has an automatic
+  rollback (traffic back to what served before). A check of the live address alone would let users meet a bad
+  revision first.
+- **The worker job is updated last.** The worker shares the database with the service, so it must not run newer
+  code until the service has been proved on it; if the update fails, the new revision is already serving and the
+  run is red with the worker one release behind (the next push, or the rollback command, sorts it out). Updating
+  it first would send mail from code the smoke test had not passed.
+- **Image tag = the commit's full SHA, built once per run, with `provenance: false`.** The tag says what is
+  running, a re-run of the same commit pushes the same tag, and Cloud Run takes one plain manifest (an
+  attestation index beside it is useless there and cannot be `load`ed into the CI image job).
+- **Workload Identity Federation with repository variables, no secrets**: nothing to rotate or leak, the
+  short-lived token exists only inside the deploy job (`id-token: write` there and nowhere else), and Google
+  checks the repository, the branch and the environment. The settings are variables because none is secret and
+  Terraform's output prints them in the form GitHub takes.
+- **Actions are pinned to a major tag, not a commit SHA.** A SHA resists a moved tag but cannot be read and is only
+  as good as whoever updates it; with Dependabot proposing every bump and the third-party set limited to
+  `actions/*`, `docker/*`, `google-github-actions/*`, `hashicorp/*` and `astral-sh/*` (publishers with their own
+  release controls), a major tag was judged the right weight for an internal tool. Pinning to SHAs is a later
+  hardening if the policy changes; Dependabot can maintain them.
+- **The deploy job skips when unconfigured, with a notice job to say so**, rather than failing: the workflow can
+  be merged before the Google Cloud side exists, a forgotten variable is then a red run (not a silent skip), and
+  the summary says which of the two it is.
+- **`paths-ignore` on the push trigger only (Markdown, `docs/`, Dependabot's file).** A pull request always runs
+  CI whatever it touches, so a docs-only change is still checked before merge; its merge needs no deploy.
+  Terraform and `deploy/gcp/` are deliberately **not** ignored: a Terraform change to the service reaches users
+  only at the next deploy.
+- **No private-service support in the pipeline.** `smoke.sh` runs from the runner against the public address. If
+  the service is ever made private (no `allUsers` invoker) the smoke test needs an identity token (`SMOKE_HEADER`
+  can carry one) and the deployer needs `roles/run.invoker`; nothing in the pipeline does that yet.
+- **The Terraform version is typed in two places** (`ci.yml` and the image in section 6): neither Dependabot nor a
+  test links them. Change both together when the version moves.
+- **A stale re-run is not blocked.** Re-running an old workflow run redeploys that run's commit. A guard (refuse
+  a commit that is not newer than what is serving) would need the currently serving commit and an ancestry check,
+  and a docs-only commit to main after the run must not make it refuse; it was left out as more machinery than an
+  internal tool needs, and the summary prints the right rollback command instead.

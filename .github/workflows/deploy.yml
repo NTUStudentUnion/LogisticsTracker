@@ -1,0 +1,167 @@
+name: Deploy
+
+# Every push to main is tested (the reusable CI workflow) and, when it passes, deployed to Google Cloud
+# (Cloud Run, with Cloud SQL and Cloud Storage, built by deploy/gcp/terraform). Nothing deploys from a pull
+# request, another branch or a fork.
+#
+# How it authenticates: Workload Identity Federation. GitHub gives the deploy job a short-lived OIDC token,
+# Google checks it against the provider Terraform created (this repository, branch main, environment
+# "production") and lets the job act as the deploy service account for the length of the job. There is no
+# service account key and there are no secrets: the settings are repository VARIABLES, printed by
+# `terraform output -raw github_repository_variables` (deploy/gcp/README.md and
+# deploy/gcp/terraform/README.md say how to set them).
+#
+# Until GCP_PROJECT_ID is set the deploy job is SKIPPED, not failed, so merging this before the Google Cloud
+# side exists keeps main green.
+#
+# A push that only touches the paths below starts nothing at all (no CI either: a pull request that changed
+# them already ran CI). Terraform and everything else, including deploy/gcp/**, do deploy.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - ".github/dependabot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  # Says why nothing was deployed, instead of leaving a skipped job to be puzzled over.
+  not-configured:
+    name: Deployment is not set up
+    needs: ci
+    if: ${{ vars.GCP_PROJECT_ID == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Explain
+        run: |
+          {
+            echo "### Not deployed"
+            echo
+            echo "CI passed, but the repository variable \`GCP_PROJECT_ID\` is not set, so there is nowhere to deploy to."
+            echo "Create the Google Cloud side with Terraform (\`deploy/gcp/terraform/README.md\`) and set the repository"
+            echo "variables from \`terraform output -raw github_repository_variables\`; the next push to main deploys."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to Google Cloud
+    needs: ci
+    # main only: a manual run of this workflow on another branch tests it and stops there (Google would
+    # refuse its token anyway). An unset repository variable reads as an empty string.
+    if: ${{ vars.GCP_PROJECT_ID != '' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The environment is part of what Google checks in the token, and it is where GitHub's own protections
+    # (required reviewers, a deployment-branch rule) are set. The URL is the live address, filled in by the
+    # release step once it has succeeded.
+    environment:
+      name: production
+      url: ${{ steps.release.outputs.url }}
+    # Only this job may ask GitHub for an OIDC token. Everything else in the workflow has contents: read.
+    permissions:
+      contents: read
+      id-token: write
+    # One deploy at a time, and a running one is never cancelled half way (a cancelled migration or traffic
+    # move is the dangerous case). A newer push waits; if several wait, only the newest runs.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      # The repository variables, as environment variables, so that no step interpolates them into a script.
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ vars.GCP_REGION }}
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}
+      GCP_ARTIFACT_REPOSITORY: ${{ vars.GCP_ARTIFACT_REPOSITORY }}
+      GCP_SERVICE: ${{ vars.GCP_SERVICE }}
+      GCP_MIGRATE_JOB: ${{ vars.GCP_MIGRATE_JOB }}
+      GCP_WORKER_JOB: ${{ vars.GCP_WORKER_JOB }}
+      # Optional: the traffic tag of the candidate revision. Terraform puts its address in ALLOWED_HOSTS, so it
+      # must be the value of its candidate_tag. Blank means "candidate", Terraform's default.
+      GCP_CANDIDATE_TAG: ${{ vars.GCP_CANDIDATE_TAG }}
+      # The image: REGION-docker.pkg.dev/PROJECT/REPOSITORY/app:FULL_COMMIT_SHA.
+      IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_ARTIFACT_REPOSITORY }}/app:${{ github.sha }}
+      # gcloud must never wait for an answer.
+      CLOUDSDK_CORE_DISABLE_PROMPTS: "1"
+    steps:
+      - name: Check the repository variables
+        run: |
+          missing=""
+          for name in GCP_PROJECT_ID GCP_REGION GCP_WORKLOAD_IDENTITY_PROVIDER GCP_SERVICE_ACCOUNT \
+            GCP_ARTIFACT_REPOSITORY GCP_SERVICE GCP_MIGRATE_JOB GCP_WORKER_JOB; do
+            eval "value=\${$name:-}"
+            [ -n "$value" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Deploy::These repository variables are not set:$missing. Set them from: terraform output -raw github_repository_variables"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          # For the Artifact Registry login below; gcloud uses the credentials file the action writes.
+          token_format: access_token
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Sign in to Artifact Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ vars.GCP_REGION }}-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build and push the image
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/gcp/Dockerfile
+          push: true
+          tags: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          # One plain image, not an index with an attestation manifest next to it.
+          provenance: false
+          # The same layer cache as the CI image job, so this rebuild reuses the layers CI tested.
+          cache-from: type=gha,scope=cloud-run-image
+          cache-to: type=gha,scope=cloud-run-image,mode=max
+
+      - name: Record the image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### Image"
+            echo
+            echo "\`$IMAGE\`"
+            echo
+            echo "Digest: \`$DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Migrate, stage a candidate revision with no traffic, smoke-test it, then (and only then) move
+      # traffic to it and update the worker job. If any step fails the previous revision keeps serving.
+      # deploy/gcp/release.sh has the full sequence; deploy/gcp/tests/release.test.sh proves it.
+      - name: Release
+        id: release
+        run: sh deploy/gcp/release.sh "$IMAGE"
