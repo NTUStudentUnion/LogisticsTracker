@@ -582,16 +582,21 @@ people must keep working. A session from it also works in the application itself
    "$REGION"`); it is not a guarantee that the password is gone from Google's audit logs, which is why it must be
    one-time.
 
-**A leaked AI assistant access key.** The owner revokes it on their Profile page. If they cannot, an operator
-revokes every active key of a person with a job:
+**A leaked AI assistant access key or connection.** The owner revokes the key, or disconnects the assistant, on
+their Profile page. If they cannot, an operator revokes every active key of a person with a job, and ends their
+connections with a second one (an assistant that signed in holds a refresh token, so revoking only its access
+token would let it renew):
 
 ```sh
 gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait \
-  '--args=^#^manage.py#shell#-c#from apps.accounts import services; from apps.accounts.models import AccessToken; print([services.revoke_token(t, t.user) for t in AccessToken.objects.filter(user__email__iexact="person@your-domain", revoked_at__isnull=True)])'
+  '--args=^#^manage.py#shell#-c#from apps.accounts import services; from apps.accounts.models import AccessToken; print([services.revoke_token(t, t.user) for t in AccessToken.objects.filter(user__email__iexact="person@your-domain", revoked_at__isnull=True, connection__isnull=True)])'
+gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait \
+  '--args=^#^manage.py#shell#-c#from apps.accounts import oauth; from apps.accounts.models import OAuthConnection; print([oauth.disconnect(c, c.user).pk for c in OAuthConnection.objects.filter(user__email__iexact="person@your-domain", revoked_at__isnull=True)])'
 ```
 
-Deactivating the person cuts their keys off too, but reactivating them revives every key that has not expired or
-been revoked. To switch the whole endpoint off, `mcp_enabled = false`, apply, deploy. Section 7 of
+Deactivating the person cuts their keys and connections off too, but reactivating them revives every one that has
+not expired or been revoked. To switch the whole endpoint, sign-in included, off, `mcp_enabled = false`, apply,
+deploy. Section 7 of
 [`../README.md`](../README.md) has the rest of the guidance (what a stolen key can do).
 
 ## 9. Backups and restores
@@ -710,7 +715,9 @@ Set a billing budget with an alert on the project; Terraform does not create one
 - **The service is public.** `allUsers` has `roles/run.invoker`, because the application signs people in itself
   (Microsoft, invite-only) and refuses every API call without a session. Apart from the sign-in endpoints, the web
   app's own files and `/api/health`, the only endpoint that answers without a session is the AI assistant endpoint
-  `/api/mcp`, and that answers only to a personal access key. To close
+  `/api/mcp`, and that answers only to a personal access key or an OAuth access token (plus the sign-in
+protocol's own endpoints under `/api/oauth/` and the two discovery documents, which have to be public: an
+assistant calls them before it has anything). To close
   the service to the internet, set `allow_public_access = false` and give the people who need it `roles/run.invoker`.
   **The Deploy workflow as shipped does not support that, and a plan says so** (a warning, not a refusal): its
   smoke tests call the candidate and live addresses without credentials, so Cloud Run answers `403`, the candidate

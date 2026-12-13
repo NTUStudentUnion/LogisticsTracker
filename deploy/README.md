@@ -289,9 +289,10 @@ digest day, low-stock level) live under *Settings* in the app.
 
 People can let an AI assistant (Claude Code, an editor such as VS Code or Cursor, or any program that
 speaks the Model Context Protocol) look things up and carry out the loan and storage steps **as
-themselves**. Each person makes an *access key* on their own **My profile** page and gives it to the
-assistant, which sends it in an `Authorization: Bearer` header to `${PUBLIC_BASE_URL}/api/mcp`. The user
-guide is [`docs/mcp.md`](../docs/mcp.md); the design is in `AGENTS.md` (section 7, "The MCP endpoint").
+themselves**. Each person either signs a Claude connector in (they paste `${PUBLIC_BASE_URL}/api/mcp` into
+Claude, sign in on the tracker's consent screen and choose *Read only* or *Read and act*) or makes an *access
+key* on their own **My profile** page and gives it to the assistant, which sends it in an `Authorization:
+Bearer` header to the same address. The user guide is [`docs/mcp.md`](../docs/mcp.md); the design is in `AGENTS.md` (section 7, "The MCP endpoint").
 
 **There is nothing to install or register.** It is part of the `api` service, so there is no extra
 container, no Entra app registration and no Caddy route:
@@ -299,12 +300,19 @@ container, no Entra app registration and no Caddy route:
 - Caddy already proxies `/api/*` to the API, passes the `Authorization` header through, and does not
   redirect `/api/mcp` or `/api/mcp/` (a redirect would turn the POST into a GET and drop the key). Caddy's
   1 MB request-body limit applies to it as to any route except the photo upload; the API also enforces 1 MiB.
-- Nothing about it is OAuth. A client is given a key to send as a header, so a hosted connector screen
-  that only offers "sign in" cannot use it. After a `401`, such clients probe `/authorize`, `/token`,
-  `/register` (and any path beneath those three, such as `/token/x`) and `/.well-known/oauth-*`;
-  `deploy/Caddyfile` answers those with a plain `404` instead of the app's `index.html`. Leave that block in
-  place if you edit the Caddyfile (it lists each of the three twice, `/token` and `/token/*`, because Caddy's
-  `path` takes a bare path exactly).
+- **Sign-in (OAuth) needs `PUBLIC_BASE_URL` to be right.** Every address in the discovery documents
+  (`/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`) is built from it,
+  never from the request, so a wrong value, or `http` where people use `https`, makes every connector fail
+  with an error that looks like an address mismatch. The consent screen is the app's own page
+  (`/oauth/authorize`); the protocol endpoints are under `/api/oauth/`, so Caddy needs nothing for them.
+  The two discovery documents are proxied to the API by `deploy/Caddyfile`. After a `401`, an OAuth client
+  may also probe `/authorize`, `/token`, `/register` (and any path beneath those three, such as `/token/x`)
+  and other `/.well-known/oauth-*` paths; the Caddyfile answers those with a plain `404` instead of the
+  app's `index.html`. Leave both blocks in place if you edit the Caddyfile (it lists each of the three
+  twice, `/token` and `/token/*`, because Caddy's `path` takes a bare path exactly). Registration is open
+  by design (that is how a connector sets itself up) and is bounded: 60 a minute for the whole site, 5000
+  clients, unused ones removed after 30 days. `MCP_ENABLED=false` switches the sign-in endpoints off with
+  the rest.
 - The key is checked by the API. Only a hash of it is stored, so a backup or a database dump holds no
   usable key.
 
@@ -341,10 +349,10 @@ error), rather than every assistant call failing. Look for that line if a limit 
 
 | Situation | What to do | Effect |
 |---|---|---|
-| The person still has the key, or can reach the app | They open **My profile** and choose **Revoke** | Immediate; that one key only. |
-| The person is not around, or you want every key of theirs gone | Revoke them from a shell (below) | Immediate; every working key of that person. |
-| Someone should lose all access for now | **Users**, edit the person, untick **Can sign in** | Immediate; all their keys stop working and they cannot sign in. **Reversible**: ticking it again brings back every key that has not expired or been revoked. |
-| Everything must stop | Set `MCP_ENABLED=false`, then `docker compose -f compose.prod.yaml up -d` | `/api/mcp` answers `404` to everyone. Keys stay valid and work again when you set it back. The web app is unaffected. |
+| The person still has the key, or can reach the app | They open **My profile** and choose **Revoke** (a key) or **Disconnect** (an assistant that signed in) | Immediate; that one key or connection only. |
+| The person is not around, or you want every key and connection of theirs gone | Revoke and disconnect them from a shell (below) | Immediate; every working key and connection of that person. |
+| Someone should lose all access for now | **Users**, edit the person, untick **Can sign in** | Immediate; all their keys and connections stop working and they cannot sign in. **Reversible**: ticking it again brings back every one that has not expired or been revoked. |
+| Everything must stop | Set `MCP_ENABLED=false`, then `docker compose -f compose.prod.yaml up -d` | `/api/mcp` **and the OAuth endpoints** answer `404` to everyone. Keys and connections stay valid and work again when you set it back. The web app and the Profile page are unaffected. |
 
 An administrator cannot revoke another person's key from the app: revoking is the owner's act, and
 deactivating the person is the administrator's tool. For a key that has leaked, **revoke first**, because
@@ -352,11 +360,14 @@ a deactivated person's keys work again when they are reactivated:
 
 ```sh
 docker compose -f compose.prod.yaml exec -T api python manage.py shell -c "
-from apps.accounts import services
-from apps.accounts.models import AccessToken
-for token in AccessToken.objects.filter(user__email='person@example.com', revoked_at__isnull=True):
+from apps.accounts import oauth, services
+from apps.accounts.models import AccessToken, OAuthConnection
+for token in AccessToken.objects.filter(user__email='person@example.com', revoked_at__isnull=True, connection__isnull=True):
     services.revoke_token(token, token.user)
-    print('revoked', token.pk, token.name)"
+    print('revoked key', token.pk, token.name)
+for connection in OAuthConnection.objects.filter(user__email='person@example.com', revoked_at__isnull=True):
+    oauth.disconnect(connection, connection.user)
+    print('disconnected', connection.pk, connection.client.name)"
 ```
 
 **A key has leaked and you have only the key** (a secret scanner flagged an `lt_pat_...` string in a
@@ -370,13 +381,15 @@ docker compose -f compose.prod.yaml exec api python manage.py shell
 
 ```python
 from getpass import getpass
-from apps.accounts import services, tokens
+from apps.accounts import oauth, services, tokens
 from apps.accounts.models import AccessToken
 
 raw = getpass("Key: ").strip()                      # paste it; nothing is shown
 token = AccessToken.objects.select_related("user").get(token_hash=tokens.hash_token(raw))
 print(token.user.email, token.name, token.status)   # whose it is, and what it was called
 services.revoke_token(token, token.user)
+if token.connection_id:                             # a token that came from signing in: end the whole
+    oauth.disconnect(token.connection, token.user)  # connection, or the assistant could refresh it
 ```
 
 `get` raises `DoesNotExist` if no stored key matches (a mistyped or already deleted key). Then treat the

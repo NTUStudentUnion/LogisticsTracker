@@ -37,20 +37,22 @@ To start again from an empty database (and no photos): `docker compose down -v`.
 
 ## Use it from an AI assistant
 
-Any signed-in person can make an **access key** under *My profile*, in the *AI assistant access* card,
-and give it to an assistant that speaks the Model Context Protocol (MCP): Claude Code, VS Code, Cursor,
-the MCP Inspector or the official SDKs. The assistant then acts **as that person**, with their role and
-committees and nothing more. A key is *Read only* by default; *Read and act* lets it also request and
-cancel loans and storage and, for OSC staff, approve, reject, hand over and record returns.
+Any signed-in person can let an AI assistant that speaks the Model Context Protocol (MCP) act **as them**,
+with their role and committees and nothing more, from the *AI assistant access* card under *My profile*.
+For Claude it is a connector: paste the tracker's address into Claude's *Add custom connector*, sign in, and
+choose *Read only* (chosen for you) or *Read and act* on the consent screen; the card has a step-by-step
+tutorial. For Claude Code, VS Code, Cursor, the MCP Inspector or the official SDKs, which cannot sign in,
+make an **access key** instead. *Read and act* lets the assistant also request and cancel loans and storage
+and, for OSC staff, approve, reject, hand over and record returns.
 
 ```sh
 claude mcp add --transport http logistics-tracker http://localhost:5173/api/mcp \
   --header "Authorization: Bearer lt_pat_YOUR_KEY"
 ```
 
-The endpoint is `POST /api/mcp`. It takes the key in a header and does **not** support signing in with
-OAuth, so a hosted connector screen that only offers "sign in" cannot use it. Read
-[`docs/mcp.md`](docs/mcp.md) for how to connect each client, example requests, what an assistant can and
+The endpoint is `POST /api/mcp`. It takes a key in a header, or the short-lived token that OAuth sign-in
+hands out (authorisation code with PKCE, refresh tokens and dynamic client registration, so a hosted
+connector can set itself up). Read [`docs/mcp.md`](docs/mcp.md) for how to connect each client, example requests, what an assistant can and
 cannot do, safety advice, limits and troubleshooting. Administrators: switching it off, the rate limit and
 cutting off a leaked key are in [`deploy/README.md`](deploy/README.md), section 7.
 

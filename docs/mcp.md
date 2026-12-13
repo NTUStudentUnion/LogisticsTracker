@@ -2,8 +2,9 @@
 
 LogisticsTracker can be used by an AI assistant on your behalf: Claude Code, an editor such as VS
 Code or Cursor, or any other program that speaks the **Model Context Protocol** (MCP, the standard
-way for an assistant to use outside tools). You make an *access key* in the tracker, give it to the
-assistant, and from then on you can ask it things like "which tables are free for our event?" or,
+way for an assistant to use outside tools). For Claude it takes a minute: you paste the tracker's address
+into Claude, sign in here and choose what Claude may do. Other assistants use an *access key* that you make
+in the tracker. Either way, from then on you can ask it things like "which tables are free for our event?" or,
 if you are on the Operations Support Committee (OSC), "approve the loans waiting for a decision".
 
 This guide is for the people who use it. Administrators should also read
@@ -12,6 +13,7 @@ This guide is for the people who use it. Administrators should also read
 
 - [What it is, and what it is not](#what-it-is-and-what-it-is-not)
 - [Who can use it](#who-can-use-it)
+- [Connect Claude (the easy way)](#connect-claude-the-easy-way)
 - [Make an access key](#make-an-access-key)
 - [Connect your assistant](#connect-your-assistant)
 - [Things to ask](#things-to-ask)
@@ -23,17 +25,18 @@ This guide is for the people who use it. Administrators should also read
 
 ## What it is, and what it is not
 
-- **A key that acts as you.** The assistant does what you could do in the web app, with your role and
-  your committees, and nothing more. It sees only what you can see. Every change it makes is recorded
-  in the audit log under your name, marked "via MCP" with the key's name and its first characters, and
-  the same emails go out as when you do it yourself. What it only looks at is **not** recorded.
+- **A connection or a key that acts as you.** The assistant does what you could do in the web app, with
+  your role and your committees, and nothing more. It sees only what you can see. Every change it makes
+  is recorded in the audit log under your name, marked "via MCP" with the name of the connection or key
+  and its first characters, and the same emails go out as when you do it yourself. What it only looks at
+  is **not** recorded.
 - **Looking things up and doing the loan and storage steps.** That is all. It cannot edit equipment,
-  committees, people, roles or settings, it cannot upload or show photos, and it cannot make, see or
-  revoke access keys (see [the full list](#what-the-assistant-can-and-cannot-do)).
-- **Not a sign-in.** The assistant is connected with the key itself, sent as a header. This server does
-  **not** support signing in with Microsoft (OAuth) from an assistant. Some hosted connector screens,
-  where you only paste an address and click "sign in", can therefore not use it. See
-  [Limits](#limits).
+  committees, people, roles or settings, it cannot upload or show photos, and it cannot make, see,
+  approve or end access keys and connections (see [the full list](#what-the-assistant-can-and-cannot-do)).
+  Only you can, on your profile page.
+- **Two ways to connect.** *Sign in* (Claude's connectors, and any assistant that can open a sign-in page)
+  and *an access key* (Claude Code, editors and scripts, which cannot). Both are chosen and ended by you,
+  and both end up as the same thing: an assistant that acts as you with the access you chose.
 
 ## Who can use it
 
@@ -50,11 +53,42 @@ change to your role applies straight away).
 Roles can be edited by administrators, so yours may differ. The assistant is only shown the tools
 its key may use. Ask it to run `whoami` to see exactly what it may do.
 
+## Connect Claude (the easy way)
+
+You need a Claude plan that can add custom connectors. If your Claude is run by an organisation, an owner
+of it may have to add the connector for you.
+
+1. In Claude, open **Settings**, then **Connectors**, and choose **Add custom connector**.
+2. Paste the tracker's connector address, which is the tracker's own address followed by `/api/mcp`. **My
+   profile** shows it with a **Copy address** button. Give the connector a name such as "Store Room
+   Logistics". Leave the advanced settings empty.
+3. Choose **Connect**. Claude opens the tracker, and asks you to sign in with Microsoft if you are not
+   already. Then you decide what Claude may do:
+   - **Read only** is chosen for you, whatever Claude asked for. Claude can look things up and cannot
+     change anything.
+   - **Read and act** lets it also do what your role allows. The changes are real: requests are sent and
+     people are emailed.
+4. Choose **Allow**. You are taken back to Claude, which now shows the connector as connected.
+
+**My profile** has a step-by-step tutorial with screenshots (**View tutorial** in the *AI assistant
+access* card). The same card lists what is connected, when it was last used and when it ends, with a
+**Disconnect** button for each. Disconnecting stops that assistant at once.
+
+- A connection lasts **90 days**, then Claude asks you to sign in again. Claude is given short-lived
+  access that it renews by itself, so it does not ask you every hour.
+- You can have **10** assistants connected at once. Connecting the same assistant again replaces its
+  earlier connection.
+- If you want more or less access, disconnect and connect again, choosing the other option.
+- The screen shows the name the assistant gave itself and **where you will be sent back to**. Anyone can
+  make an assistant with any name, so only choose **Allow** when you started the connection yourself.
+
 ## Make an access key
+
+For an assistant that cannot sign in (Claude Code, an editor, a script).
 
 1. Sign in to the tracker, open the menu at the bottom of the sidebar (your name) and choose **My
    profile**.
-2. In the **AI assistant access** card, choose **Create key**.
+2. In the **AI assistant access** card, open **Use an access key instead**, then choose **Create key**.
 3. Give it a **Name** that says where it will be used, such as "Laptop assistant". You will see it in
    the key list and in the audit log.
 4. Choose what the assistant may do:
@@ -345,12 +379,14 @@ than is stored or skip a step, and a refused step changes nothing. It tells the 
 
 ## Limits
 
-- **No sign-in with Microsoft (OAuth).** The assistant must be able to send a header. Hosted connector
-  screens that only offer "sign in" or "connect with OAuth" cannot use this server; its address answers
-  with a plain 401, and on the production site (and on the development address) the paths such clients
-  try next (`/authorize`, `/token`, `/register`, anything beneath them, and `/.well-known/oauth-*`) answer 404. A browser page on another website cannot use it
-  either (the request is refused if it carries a foreign `Origin`); desktop assistants, command-line
-  tools and server-side programs are fine.
+- **Signing in works for assistants that can open a sign-in page** (Claude's connectors, and clients that
+  follow the MCP authorization specification). The assistant has to be able to reach the tracker over the
+  internet, so a copy of the tracker that only runs on one computer cannot be connected to Claude's
+  connectors; use an access key for it. A browser page on another website cannot use the endpoint either
+  (the request is refused if it carries a foreign `Origin`); desktop assistants, command-line tools and
+  server-side programs are fine.
+- **Connections:** at most 10 per person; each lasts 90 days; you choose Read only or Read and act when
+  you allow it.
 - **Keys:** at most 10 working keys per person; a life of 30, 90 or 365 days; a name of up to 60
   characters.
 - **Speed:** by default 120 requests a minute for each person (a batch counts one per message), then the
@@ -406,17 +442,27 @@ Other things people meet:
 - **The assistant cannot see a tool you expect** (for example `approve_loan`). Tools your key may not use are
   hidden: ask it to run `whoami`, and check the key's access and your role. Some clients keep the tool
   list for up to a minute.
-- **A client says "authorization" or "OAuth" failed, or reports a 404 for `/.well-known/...`.** It is trying
-  to sign in. This server only takes a key in a header (see [Limits](#limits)); the real problem is that
-  the key was refused or never sent, so check the 401 above.
+- **Claude says it could not connect.** Check that the address is exactly the one on **My profile**,
+  including the `/api/mcp` at the end, and that it begins with `https`. If the tracker is a copy that runs
+  on one computer, Claude cannot reach it.
+- **The sign-in screen says "This request cannot go ahead".** The link Claude sent was incomplete or out of
+  date, and nothing was connected. Close the window and choose **Connect** again in Claude.
+- **Claude was working and now asks to sign in again.** The connection has ended: after 90 days, because
+  you disconnected it, because your account was switched off, or because the tracker noticed the same
+  sign-in being used twice (a sign of a copied secret) and ended it to be safe. Connect again.
+- **A client that is given a key says "authorization" or "OAuth" failed, or reports a 404 for
+  `/.well-known/...`.** It is probing for sign-in. The real problem is that the key was refused or never
+  sent, so check the 401 above.
 
 ## Switching it off (administrators)
 
 Details and commands are in [`deploy/README.md`](../deploy/README.md), section 7. In short:
 
-- **One person's key:** they revoke it on **My profile**.
-- **All of a person's keys, at once:** open **Users**, edit the person and untick **Can sign in**. This also
-  stops them signing in. The keys come back to life if you tick it again, so a key that has leaked needs
-  to be revoked by its owner afterwards (or by an operator with a shell, see the deployment guide).
-- **Everything:** set `MCP_ENABLED=false` and recreate the `api` container. The endpoint then answers 404
-  to everyone. Keys stay valid and work again when it is switched back on. The web app is unaffected.
+- **One person's key or connection:** they revoke the key, or disconnect the assistant, on **My profile**.
+- **All of a person's keys and connections, at once:** open **Users**, edit the person and untick **Can
+  sign in**. This also stops them signing in. They come back to life if you tick it again, so a key or
+  connection that has leaked needs to be revoked by its owner afterwards (or by an operator with a shell,
+  see the deployment guide).
+- **Everything:** set `MCP_ENABLED=false` and recreate the `api` container. The endpoint **and the sign-in
+  addresses** then answer 404 to everyone. Keys and connections stay valid and work again when it is
+  switched back on. The web app is unaffected, and people can still disconnect.

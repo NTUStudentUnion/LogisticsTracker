@@ -22,10 +22,11 @@ Logistics Tracker"). The spreadsheet has four working tabs, which map to app mod
 Beyond the spreadsheet, the system adds: Microsoft sign-in, invite-only users, configurable roles
 with committee scoping, a self-service request and approval workflow, email notifications with
 per-user preferences, equipment photos (up to eight per item), an audit log, and **AI assistant
-access**: a person makes a personal access key and their assistant (Claude Code, an editor, any
-Model Context Protocol client) can look things up and carry out the loan and storage workflow *as
-that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guide is
-`docs/mcp.md`; the design is section 7.
+access**: a person connects their assistant by signing it in (a Claude connector: paste the
+address, sign in, choose what it may do) or by making a personal access key (Claude Code, an editor, a
+script), and the assistant can look things up and carry out the loan and storage workflow *as that
+person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guide is `docs/mcp.md`
+(and the tutorial with screenshots in the app, `/settings/assistant-tutorial`); the design is section 7.
 
 ## 2. Product decisions (already agreed with the owner, do not re-litigate)
 
@@ -54,17 +55,23 @@ that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's
 - **AI assistants (MCP): read and act.** The owner chose "MCP server, full workflow". A person's AI
   assistant may look things up **and** carry out the loan and storage workflow, including, for staff
   whose role allows it, approving, rejecting, handing over and recording returns. It acts **as that
-  person**, with exactly their *current* role permissions and committees, through a personal access
-  key that the person makes themselves on their Profile page (any signed-in person, no permission to
-  hold; *Read only* is the default, *Read and act* is a deliberate choice; 30, 90 or 365 days and never
-  longer; ten working keys at most). A key works **only** at `POST /api/mcp`, never on the REST API,
-  and a session never works there. There is **no OAuth**: assistants are configured with a header,
-  and a hosted connector that only offers "sign in" cannot use it (a stated limit, said plainly in
-  the app and in `docs/mcp.md`). Out of scope: editing inventory, the catalogue, users, roles or
-  settings; photo upload and image bytes; anything about keys (an assistant can never widen its own
-  access); an OAuth server; sessions and streaming. Every **change** done through a key is audited as
-  `via` "MCP: <key name> (<key prefix>)"; what a key only reads is not recorded. Administrators can switch the endpoint off (`MCP_ENABLED`) and cut a
-  person's keys off by deactivating them. See section 7, "The MCP endpoint".
+  person**, with exactly their *current* role permissions and committees, in one of two ways, both
+  chosen by the person on their own pages (any signed-in person, no permission to hold; *Read only* is
+  always the choice that is selected first, *Read and act* a deliberate one). **Signing in (OAuth)**: a
+  Claude connector is given the site's address, sends the person to a consent screen, and the person
+  chooses *Read only* or *Read and act* there; the connection lasts 90 days and ten may be connected at
+  once. **A personal access key** made on the Profile page, for assistants that cannot sign in (30, 90 or
+  365 days and never longer; ten working keys at most). Both work **only** at `POST /api/mcp`, never on
+  the REST API, and a session never works there. **OAuth was added at the owner's request on 14 Dec
+  2026, reversing the first decision that there would be none** (an assistant was to be configured with
+  a header only); it adds no new kind of power, because what it hands out is an access token of the same
+  kind as a key (section 7, "OAuth sign-in"). Out of scope: editing inventory, the catalogue, users,
+  roles or settings; photo upload and image bytes; anything about keys or connections (an assistant can
+  never widen its own access: only a signed-in person approves, lists or ends them); sessions and
+  streaming. Every **change** done through a key or a connection is audited as `via` "MCP: <key or
+  assistant name> (<prefix>)"; what it only reads is not recorded. Administrators can switch the
+  endpoint, OAuth included, off (`MCP_ENABLED`) and cut a person's keys and connections off by
+  deactivating them. See section 7, "OAuth sign-in" and "The MCP endpoint".
 - **Language**: British English in UI copy, code comments and docs.
 
 ## 3. Tech stack
@@ -72,7 +79,7 @@ that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's
 | Layer | Choice |
 |---|---|
 | Backend | Python, Django, Django REST Framework, drf-spectacular (OpenAPI), PostgreSQL |
-| Auth | Server-side Microsoft OAuth (`msal`), Django session cookie, same-origin SPA (no tokens in the browser). Personal access keys (SHA-256 stored) exist for one purpose only: they authenticate the MCP endpoint |
+| Auth | Server-side Microsoft OAuth (`msal`), Django session cookie, same-origin SPA (no tokens in the browser). Personal access keys (SHA-256 stored) exist for one purpose only: they authenticate the MCP endpoint. So does the OAuth 2.1 server (authorisation code with PKCE, refresh tokens, dynamic client registration), which hands out tokens of the same kind |
 | AI assistants | Model Context Protocol over Streamable HTTP (JSON responses only, stateless), JSON-RPC 2.0 written by hand in plain Django (no MCP SDK), tool arguments checked with `jsonschema`, per-person rate limit in Django's cache |
 | Background work | PostgreSQL-backed email outbox plus a single `worker` process (no Redis, no Celery) |
 | Images and media | Pillow (decode, re-encode, strip metadata); Django `STORAGES` with the filesystem (default) or Google Cloud Storage (`django-storages[google]`), chosen by `MEDIA_BACKEND` |
@@ -187,7 +194,7 @@ The dev `api` runs as root, so the volume needs no setup; the production image d
 
 | URL | What |
 |---|---|
-| http://localhost:5173 | The SPA (Vite; proxies `/api`, `/static`, `/django-admin` to the API; answers the OAuth probe paths with a bare `404`, like Caddy and Django, see the "Serving the SPA from Django" table in section 7) |
+| http://localhost:5173 | The SPA (Vite; proxies `/api`, `/static`, `/django-admin` and the two OAuth discovery documents to the API; answers the other OAuth probe paths with a bare `404`, like Caddy and Django, see the "Serving the SPA from Django" table in section 7). Changing `vite.config.ts` needs the `frontend` container restarted |
 | http://localhost:8000 | The API directly; schema at `/api/schema/` |
 | http://localhost:8000/api/mcp | The MCP endpoint for AI assistants (`POST` only, needs an access key; also reachable through Vite at `http://localhost:5173/api/mcp`, which is what the Profile page offers). Not in the schema. See section 7 |
 | http://localhost:8025 | Mailpit, which catches all outgoing email |
@@ -331,7 +338,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 
 | App | Owns |
 |---|---|
-| `accounts` | `User`, `Role`, `AccessToken`, the permission registry, Microsoft sign-in, invitations, users/roles API, personal access tokens |
+| `accounts` | `User`, `Role`, `AccessToken`, the permission registry, Microsoft sign-in, invitations, users/roles API, personal access tokens, and OAuth (`OAuthClient`, `OAuthConnection`, `OAuthCode`: the rules in `oauth.py`, the consent screen's API in `oauth_api.py`) |
 | `catalog` | `Committee`, `Location`, `Condition` (the editable lists) |
 | `inventory` | `Item` (equipment the union owns), `ItemImage` (its photos), image processing and storage |
 | `loans` | `Loan`, `LoanLine`, `LoanReturn`, the request / approval / return workflow, reminders |
@@ -339,7 +346,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 | `notifications` | email outbox, preferences, transports, the worker and its job registry |
 | `dashboard` | the dashboard summary and the weekly OSC digest |
 | `audit` | `AuditEntry`, `audit.record(...)` and `audit.via(...)` (tags entries made on someone's behalf) |
-| `mcp` | The Model Context Protocol endpoint at `/api/mcp`: the HTTP view (kill switch, `Origin`, key, rate limit, body bounds), JSON-RPC and protocol envelope, tool registry, tools. No models |
+| `mcp` | The Model Context Protocol endpoint at `/api/mcp`: the HTTP view (kill switch, `Origin`, key, rate limit, body bounds), JSON-RPC and protocol envelope, tool registry, tools; and the OAuth protocol views an assistant calls (`oauth_views.py`: discovery documents, registration, token, revocation). No models |
 | `core` | `SiteSettings`, base viewsets, exceptions, pagination, `seed_defaults`, `spa.py`, which serves the built SPA when `SPA_DIST_DIR` is set (Cloud Run), and `middleware.py` (the health check answers whatever `Host` a probe sends) |
 
 ### Layering
@@ -414,7 +421,8 @@ start-up.
 | Path (matched case-insensitively) | Answer |
 |---|---|
 | `/api` (including `/api/health` and `/api/live`), `/static`, `/django-admin`, `/healthz`, and anything beneath | Django, untouched. An unknown API path is still Django's own 404 (**HTML, not JSON**: that is how it already was, and it is not index.html), and `/api/v1/loans` still redirects to the slash form |
-| `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` | A bare `404` for every method, as Caddy answers, so an MCP client probing for OAuth is told there is none (`docs/mcp.md` relies on it). **All three places that answer these paths answer the same set**: a path beneath `/token`, `/register` or `/authorize` is a 404 as well (`/token/x`; `/tokens` and `/authorized` are not), capitals do not matter, and a percent-encoded spelling is decoded first. Caddy's `path` matcher takes a bare path exactly, so `deploy/Caddyfile` lists each endpoint twice (`/token` and `/token/*`); it used to list only the bare path, so on the Compose production stack `/token/x` fell through to the shell with a `200` while Django and Vite answered `404`. The Vite dev server (the `noOAuthProbes` plugin in `frontend/vite.config.ts`, matching in `frontend/src/lib/oauthProbes.ts`) behaves the same, so the development address the Profile page offers (`http://localhost:5173/api/mcp`) behaves like production for an assistant that probes. Three tests hold them together: `test_spa.py` (`TestTheOAuthPathsInTheCaddyfile`: the Caddyfile's `@noOAuth` list equals `NO_OAUTH_STARTS` and `NO_OAUTH_PATHS`, and Caddy's matching of sample paths equals `classify`) and `oauthProbes.test.ts` (the same two checks against the Caddyfile, plus Django's lists) |
+| `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` (and anything beneath them) | Django (they are in `BACKEND_PREFIXES`): the OAuth discovery documents of section 7, "OAuth sign-in". The classifier checks them **before** the next row, so they are never answered with a `404` |
+| `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` (all but the two documents above) | A bare `404` for every method, as Caddy answers. These are the paths an OAuth client probes by default; this server's own endpoints live elsewhere (`/oauth/authorize` is an SPA route, the rest are under `/api/oauth/`), so a client that guesses gets a clean answer instead of the shell with a `200` (`docs/mcp.md` relies on it). **All three places that answer these paths answer the same set**: a path beneath `/token`, `/register` or `/authorize` is a 404 as well (`/token/x`; `/tokens` and `/authorized` are not), capitals do not matter, and a percent-encoded spelling is decoded first. Caddy's `path` matcher takes a bare path exactly, so `deploy/Caddyfile` lists each endpoint twice (`/token` and `/token/*`); it used to list only the bare path, so on the Compose production stack `/token/x` fell through to the shell with a `200` while Django and Vite answered `404`. The Vite dev server (the `noOAuthProbes` plugin in `frontend/vite.config.ts`, matching in `frontend/src/lib/oauthProbes.ts`) behaves the same, and forwards the two documents to the API with the exact lower-case spelling (`oauthDocumentPath`), so the development address the Profile page offers (`http://localhost:5173/api/mcp`) behaves like production for an assistant that signs in or probes. Three tests hold them together: `test_spa.py` (`TestTheOAuthPathsInTheCaddyfile`: the Caddyfile's `@backend` list holds the two documents, its `@noOAuth` block (`path ...` and `not path <the documents>`) equals `NO_OAUTH_STARTS` and `NO_OAUTH_PATHS` less the documents, and Caddy's matching of sample paths equals `classify`) and `oauthProbes.test.ts` (the same two checks against the Caddyfile, plus Django's lists) |
 | a malformed path: `..` or `.` segment, `//`, a backslash, a control character or NUL | `404` |
 | any method but `GET` and `HEAD` | `405`, `Allow: GET, HEAD` |
 | a missing file under `/assets/` or `/brand/` | `404`, never the shell |
@@ -629,6 +637,93 @@ and is not part of the REST API.
   `test_log_redaction.py` covers the filter, the configured handler and the Dockerfile format, and was checked
   to fail without either. Found when the api log was grepped for `lt_pat_` after the verification run.
 
+### OAuth sign-in for assistants (`apps/accounts/oauth*.py`, `apps/mcp/oauth_views.py`)
+
+A Claude connector (or any client that speaks the MCP authorization specification) connects without a key:
+the person pastes the connector address into Claude, the assistant discovers how to sign in, the person
+approves it on a consent screen and **chooses** what it may do, and the assistant is handed tokens. It
+was added at the owner's request on 14 Dec 2026 (section 2). **It adds no new kind of power**: what comes
+out of it is an `AccessToken` row (with `connection` set), so the endpoint, the permission rule (the
+owner's *current* role intersected with the scope), the `via` audit label and the rate limit are exactly a
+key's. Only how it is obtained and how long it lasts differ.
+
+| File | Role |
+|---|---|
+| `models.py` | `OAuthClient` (an assistant that registered itself: name, redirect URIs, last used), `OAuthConnection` (one person's consent for one client: `scope`, an eight-character stable `prefix` that names it in the audit log, `refresh_hash` and `previous_refresh_hash`, `expires_at`, `revoked_at`) and `OAuthCode` (a single-use authorisation code, hashed). `AccessToken.connection` is a nullable FK; an OAuth access token is an `AccessToken` row that has one. |
+| `oauth.py` | **All the rules**, so the web page and the protocol views cannot disagree: the discovery documents, redirect rules, `register_client`, `parse_authorization_request`, `approve` / `deny`, `exchange_code`, `refresh`, `disconnect`, `revoke_by_token`, `listed_connections`. Secrets live in memory here only; the functions that hold them carry `@sensitive_variables()`. |
+| `oauth_api.py` | The consent screen's API, session sign-in only: `GET`/`POST /api/v1/oauth/authorization/` and `GET /api/v1/me/connections/`, `DELETE /api/v1/me/connections/{id}/` (section 10). |
+| `apps/mcp/oauth_views.py` | The endpoints an assistant itself calls, plain Django like the MCP view: the two discovery documents, `POST /api/oauth/register`, `POST /api/oauth/token`, `POST /api/oauth/revoke`. They answer `404` when `MCP_ENABLED` is off. |
+| `frontend/src/pages/oauth/ConsentPage.tsx` | The consent screen, a SPA route (`/oauth/authorize`) outside the app shell; section 8. |
+
+**The flow.**
+
+1. An unauthenticated call to `/api/mcp` is a `401` whose `WWW-Authenticate` carries `resource_metadata`
+   (`{PUBLIC_BASE_URL}/.well-known/oauth-protected-resource/api/mcp`); a client that was handed a key never
+   needs it.
+2. The client reads that document (the resource, and the authorization server), then
+   `/.well-known/oauth-authorization-server`: issuer `PUBLIC_BASE_URL`, `authorization_endpoint`
+   `{base}/oauth/authorize` (**the SPA route**), `token_endpoint` `{base}/api/oauth/token`,
+   `registration_endpoint` `{base}/api/oauth/register`, `revocation_endpoint`, `code_challenge_methods_supported`
+   `["S256"]` only, `token_endpoint_auth_methods_supported` `["none"]` (public clients), scopes `mcp:read` and
+   `mcp:act`, `authorization_response_iss_parameter_supported`, and `service_documentation` (the tutorial).
+   Every address is built from `settings.PUBLIC_BASE_URL`, never from the request's `Host`.
+3. **Registration** (RFC 7591) is open, which is what dynamic registration is, so it is bounded: a global
+   limit of 60 registrations a minute (`ratelimit.charge_shared`), at most 5000 clients, a client nobody ever
+   used is pruned after 30 days, at most five redirect URIs of 512 characters each, a body of at most 16 KB
+   (`411` without `Content-Length`, `413` over). A client proves nothing about who it is, and the consent
+   screen says so: it shows the name the client gave and **where the answer goes**.
+4. **Redirect rules** (`clean_redirect_uri`): `https` to any host; `http` only to a loopback address (the
+   port may vary, RFC 8252); an app's own scheme (`cursor://`, `vscode://`) except a denylist (`javascript`,
+   `data`, `file`, ...); no fragment, no user information. An address the client did not register is never
+   redirected to: the problem is shown on the page, and the page offers "go back to the assistant" only when
+   the server sent a `return_url`, which it does only once the client and its address are known to be genuine.
+5. **Authorization** (`parse_authorization_request`): `response_type` `code`, PKCE `S256` required (a missing
+   or malformed challenge is refused), `resource` (if sent) must be `{base}/api/mcp` (a trailing slash is
+   tolerated), and a `scope` it does not know is ignored, not an error. The consent screen's `POST` takes
+   `decision` `allow` or `deny` and, to allow, `scope_choice` `read` or `read_write`: **what the assistant
+   asked for is only shown, the person's choice is what is granted.** It answers `{redirect_url}`: the
+   client's address with the one-off code, the `state` and `iss` (RFC 9207). `deny` answers with
+   `access_denied`. Approving an assistant that is already connected **replaces** that connection; at most ten
+   (`MAX_ACTIVE_CONNECTIONS`) may be connected at once, and the screen says so.
+6. **Token** (`grant_type` `authorization_code`): the code (`lt_cod_...`, two minutes, once) is burned the
+   first time it is presented, whatever happens after; **presenting a code a second time revokes the
+   connection it created** (the real assistant, if it was the first to present it, is cut off along with the
+   thief). The PKCE verifier and the exact `redirect_uri` must match, and so must `resource`. The answer is an
+   access token (`lt_pat_...`, **one hour**, and never past the connection's end) and a refresh token
+   (`lt_rft_...`), `scope` `mcp:read` or `mcp:read mcp:act`, `Cache-Control: no-store`.
+7. **Refresh** (`grant_type` `refresh_token`): the refresh token is **replaced each time it is used**; the
+   previous one is remembered (`previous_refresh_hash`) so that **a refresh token used a second time, which
+   means it was copied, revokes the connection**. The connection itself ends **90 days** after approval
+   (`CONNECTION_LIFETIME`), whatever it is doing: there is no connection that never expires, as there is no
+   such key.
+8. **Ending it.** The person disconnects on their Profile page (`DELETE /api/v1/me/connections/{id}/`); an
+   assistant may call `/api/oauth/revoke` with its own refresh or access token (RFC 7009, always `200`);
+   deactivating the person ends every one (an access token of a deactivated owner authenticates as nothing).
+   Disconnecting revokes the connection **and** every access token that belongs to it, in one transaction.
+
+**Rules that keep it safe (and where they are tested).**
+
+- *No new power.* An OAuth access token is checked by `authenticate_bearer` like a key, and its effective
+  permissions are the owner's **current** role, cut down to the read-only codes for a `read` connection. It is
+  not counted in the ten-key cap and not listed in `/api/v1/me/tokens/` (`connection__isnull=True` on both).
+  A key still works only at `/api/mcp`, and so does this token: `test_token_api.py` walks every REST endpoint
+  with an administrator's key, and `test_oauth_http.py` does the same with an OAuth access token.
+- *Only hashes are stored* (SHA-256: a code, a refresh token and an access token are 256 bits of randomness,
+  so there is nothing to brute-force, as for keys). `OAuthCode.__str__` never shows the hash.
+- *Burn first, then judge.* The services return a failure **inside** their atomic block (rather than raise)
+  so that burning a code or revoking a reused connection commits; the view then answers the error.
+- *The consent POST is CSRF-protected* and session-only, so a page on another site cannot approve a
+  connection for a signed-in person, and neither a key nor an assistant's token can approve, list or end one.
+- *`MCP_ENABLED=false` switches the OAuth endpoints off too* (`404`, as the MCP endpoint); there is no
+  separate setting. The consent API and the Profile page stay (a person can still disconnect).
+- *Audit:* `oauth.connected` and `oauth.disconnected` against the connection (the summary holds the assistant's
+  name and the access, never a secret), and every change an assistant then makes carries `via` `MCP: <name>
+  (<prefix>)`, with the connection's prefix.
+- Tests: `apps/accounts/tests/test_oauth.py` (the rules: redirects, registration bounds, PKCE, code and
+  refresh reuse, expiry, scope, the connection cap, revocation), `test_oauth_api.py` (the consent API and the
+  connections list), `apps/mcp/tests/test_oauth_http.py` (the protocol views as a client meets them, ending in
+  the whole journey: `401` to discovery, registration, consent, token, MCP call, refresh, disconnect).
+
 ### The MCP endpoint (`apps/mcp`)
 
 `POST /api/mcp` lets a person's AI assistant look things up and carry out the loan and storage
@@ -676,9 +771,11 @@ is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_n
    ignored, so a cookie alone is a `401` (and a key in the URL is kept out of the request log, see
    "The secret must not leak"). Every unusable key (unknown, malformed, revoked, expired, owner
    deactivated) gets the **same** `401` body; only "no bearer credential at all" differs, by lacking
-   `error="invalid_token"` in `WWW-Authenticate: Bearer realm="logistics-tracker"` (RFC 6750). There is no
-   OAuth here: no `resource_metadata`, no discovery documents, no client registration. Clients are
-   configured with a header.
+   `error="invalid_token"` in `WWW-Authenticate: Bearer realm="logistics-tracker", resource_metadata="..."`
+   (RFC 6750 and RFC 9728). The `resource_metadata` address is how an OAuth-capable client finds out how to
+   sign in (the subsection above); a client that was configured with a key ignores it. An OAuth access
+   token is a key as far as this step goes: it arrives in the same header and is checked by the same
+   function.
 5. **Rate limit** (`ratelimit.py`). `MCP_RATE_LIMIT_PER_MINUTE` requests **per person** (the owner of the
    key, `token.user_id`; a batch costs one per message, capped at the batch limit), in a fixed 60-second
    window in Django's cache: `429` with `Retry-After`. It is per person and not per key because a key acts
@@ -738,8 +835,15 @@ scratch directory **outside the repository**:
 - the MCP Inspector's command line, which needs only Node: `npx @modelcontextprotocol/inspector --cli
   http://127.0.0.1:8000/api/mcp --transport http --header "Authorization: Bearer $KEY" --method tools/list`
   (or `--method tools/call --tool-name search_inventory --tool-arg q=table`). `npx` prints the command it
-  runs, key included, so use a throwaway key and revoke it. Given a key that is refused it tries OAuth (there
-  is none, see section 15) and stops saying it needs a terminal.
+  runs, key included, so use a throwaway key and revoke it. Given a key that is refused it tries the OAuth
+  flow, which needs a browser (it stops saying it needs a terminal); that flow was not run with the Inspector.
+- the OAuth flow, with the real Python SDK (`mcp` 2.x: `OAuthClientProvider`, a `TokenStorage`, and a
+  `redirect_handler` / `callback_handler` pair). A script can stand in for the browser: the handler signs in
+  with the dev login (`POST /api/auth/dev/login` with the CSRF header), posts the decision to
+  `/api/v1/oauth/authorization/` as the consent page does, and hands the code back. Run it on the host against
+  `http://localhost:5173/api/mcp`, because the issuer in the discovery documents is `PUBLIC_BASE_URL`
+  (`http://localhost:5173` in development), which a container on the Compose network would not reach as
+  that name.
 
 **What has been verified with real clients, and what has not.** On 13 Dec 2026, against the dev stack:
 
@@ -758,11 +862,28 @@ scratch directory **outside the repository**:
   most of the refusals in its troubleshooting table; the kill switch, the rate limit and the `-32020` header
   mismatch were checked in the earlier verification step and not repeated.
 
-**Not verified:** a live Claude Code, VS Code or Cursor session. `claude mcp add` was checked against
+**OAuth, verified on 14 Dec 2026 against the dev stack through Vite** (`http://localhost:5173`): Python SDK
+2.3.0 completed the whole flow by itself (the `401`, both discovery documents, dynamic registration, PKCE,
+the token exchange, `tools/list` and `whoami`) with a scripted consent, once choosing *Read only* (12 tools,
+no write tool, although the client had asked for both scopes) and once *Read and act* (23 tools,
+`can_act` true). The real consent page was driven in a browser (Playwright, the dev login): a signed-out
+visitor is sent to sign in and back with the request intact, an unknown client gets "This request cannot go
+ahead" with no way out to anywhere, *Read only* is selected first even for an assistant that asked to act,
+choosing *Read and act* shows the warning and sends `scope_choice`, and the redirect carried the code, the
+`state` and `iss`; a token from that code worked at `/api/mcp`, showed in the Profile list with "Last used",
+was disconnected from the Profile page (focus lands on the list's heading), and stopped working at once with
+the `401` challenge. Narrow phone width and the dark theme were looked at.
+
+**Not verified:** a real claude.ai connector (it adds connectors from Anthropic's servers, which cannot reach a
+development machine, so the address on the live site is the thing to try first after the first deploy); the
+OAuth flow from Claude Code, VS Code or Cursor; the refresh path against a real client (the SDK's token lasted
+an hour; the path is tested in `test_oauth_http.py`); Claude's own connector settings (the tutorial's step 1
+has no screenshot: Claude in Chrome refuses to open Claude's Settings pages, so it is in words, and the page
+picks up `src/assets/tutorial/claude-add-connector.png` if one is added). Also not verified: a live Claude
+Code, VS Code or Cursor session. `claude mcp add` was checked against
 `claude mcp add --help` (2.1.346) and Claude Code's documentation, VS Code's file against its documentation,
 and Cursor's file not at all (its documentation addresses redirected to another product's site, so the page
-could not be read). Also not verified: the Inspector's web page and releases after 2.13.0; a hosted connector
-(which cannot work, by design); the rate limit across several gunicorn workers or Cloud Run instances; and a
+could not be read). Also not verified: the Inspector's web page and releases after 2.13.0; the rate limit across several gunicorn workers or Cloud Run instances; and a
 production stack beyond the Caddy and gunicorn checks recorded in section 13.
 
 **What `protocol.py` does (so you do not have to rediscover it).**
@@ -1258,15 +1379,26 @@ lifetime in days) stay native `Select`s: a picker is for lists where finding the
   `uploadingAnnouncement`, `uploadedAnnouncement`, `uploadFailedAnnouncement`, `moveAnnouncement`) with
   `createAnnouncer`, which joins the messages of one run. The server remains the authority.
 
-### AI assistant access keys in the UI (`pages/settings/`)
+### AI assistant access in the UI (`pages/settings/`, `pages/oauth/`)
 
 The *AI assistant access* card sits at the bottom of the Profile page (`/settings/profile`). It needs no
-permission: any signed-in person manages their own keys, through the session-only API in section 10. It
-is on the Profile page, not a page of its own, because a key is part of *you* (it acts as you).
+permission: any signed-in person manages their own connections and keys, through the session-only API in
+section 10. It is on the Profile page, not a page of its own, because a connection is part of *you* (it
+acts as you). **The card is deliberately short**: two plain sentences, then the easy way, then the folded-away
+keys, then what is connected. Do not grow the intro again; put detail in the tutorial or `docs/mcp.md`.
 
 | File | Role |
 |---|---|
-| `AccessKeysCard.tsx` | The card: a plain-words explanation, the list of keys (`useAccessKeys`, query key `ACCESS_KEYS_KEY` = `["access-keys"]`), the empty state, *Create key* and *Revoke* (`ConfirmDialog`). |
+| `AssistantAccessCard.tsx` | The card, in four parts: a short intro; **Connect Claude** (three steps in a sentence each, the connector address `{origin}/api/mcp` in a read-only field with a *Copy address* button, a *View tutorial* button, and a link to Claude's connector settings in a new tab; on a development site it says Claude cannot reach it); a `<details>` "Use an access key instead" (for Claude Code, editors and scripts) that holds `AccessKeysSection`; and **Connected assistants** (`useConnections`, query key `CONNECTIONS_KEY`, refetched every minute like the keys; one row per connection: name, access and status badges, Connected, Last used and Ends, and *Disconnect* with a `ConfirmDialog`). The keys sit above the connected list because the owner asked for that order. |
+| `AccessKeysSection.tsx` | The keys, unchanged in behaviour (the card of the same list it was): the plain-words explanation, the list of keys (`useAccessKeys`, query key `ACCESS_KEYS_KEY` = `["access-keys"]`), the empty state, *Create key* and *Revoke* (`ConfirmDialog`). Also exports `useNow`, the badge tone maps and `Fact`, which the connections list reuses. |
+| `focus.ts` | `useFocusRescue(heading, busy)`: after a dialog closes, if focus fell to the page (the row's button is gone) it goes to the section's heading. Both lists use it. |
+| `components/AccessScopeChoice.tsx` | The *What the assistant may do* radio group and its warning, used by the key dialog **and** the consent screen so both say the same things in the same words. *Read only* is the default and says "Recommended"; the warning sits in an always-present `role="status"` wrapper. |
+| `pages/oauth/ConsentPage.tsx` | The consent screen (below). |
+| `AssistantTutorialPage.tsx` | `/settings/assistant-tutorial`: **one step at a time**, not one long page. A row of the four steps (each a button, done ones ticked; names from `sm` up, numbers alone on a phone), then the current step in a card (its instruction as the heading, a few sentences on the left, on the right the thing to look at: a click path, the two copy fields or a screenshot), then a *Back* / *Next* bar that sticks to the bottom of the window while a tall screenshot is on screen, and a folded "Something not working?" list. **The step is in the address** (`?step=3`, the first step has none; `stepIndex` / `stepValue` in `lib/tutorial.ts`), so the browser's Back button moves a step, a reload keeps the place and a step can be shared. Moving with the buttons puts focus on the new heading (not on arrival, not on browser Back); each step fades in over 220 ms (`.step-in` in `index.css`, which the reduced-motion rule removes). The steps are data (`lib/tutorial.ts`), the page is layout only; the address in step 2 is this site's own. A screenshot whose file is missing is left out and the words stand alone. Checked in a real browser at 1180, 700 high and 390 px wide. |
+| `lib/assistantAccess.ts` | The pure helpers, with `assistantAccess.test.ts`: `connectorAddress`, `isLocalOrigin`, `authorizeParams` (the eight fields the consent page copies from its address to the server: keep `AUTHORIZE_FIELDS` equal to `REQUEST_FIELDS` in `apps/accounts/oauth_api.py`), `destinationLabel`, `connectionStatus` (worked out from `expires_at` again), `connectionFacts`, `endsOn`, `CHANGING_PERMISSIONS`, `MAX_CONNECTIONS`, `CLAUDE_CONNECTORS_URL`, `TUTORIAL_PATH` (the server's discovery document names it as its documentation). |
+| `lib/tutorial.ts` | The tutorial's steps (`title`, `short` for the progress row, `body`, and `visuals`: `trail`, `fields` or `screenshot`) and troubleshooting as data, `CONNECTOR_NAME`, `STEP_PARAM`, `stepIndex` / `stepValue`, and `screenshotUrl` (finds a file in `src/assets/tutorial/` by name with `import.meta.glob`; null while it is missing). `tutorial.test.ts` holds the wording to the rules (every step has words and something to look at, steps are short, no address typed into a step, every screenshot described and captioned and used once). |
+| `src/assets/tutorial/*.png` | The tutorial's screenshots: `consent-screen.png`, `connected-assistants.png` and, when someone adds it, `claude-add-connector.png`. **A screenshot is served to every person, so it shows only a development account's placeholder data (`admin@example.com`), never a real person, a real address or anything from Claude's own pages that is personal.** |
+| `AccessKeysCard.tsx` (gone) | Replaced by `AccessKeysSection.tsx` inside the new card. |
 | `CreateKeyDialog.tsx` | One `Modal` with two stages: the form (name, access, lifetime), then the one-time reveal (the key, the address, the four setup snippets). The reveal is a second stage, not a second dialog, because one dialog keeps one "who opened me" for `useRestoreFocus`: closing it returns focus to *Create key* with no race between a closing dialog and an opening one. |
 | `components/CopyButton.tsx` | `CopyButton` and `copyToClipboard`: the button, and a polite live region beside it that says "Key copied."; `onCopied` tells a caller a copy worked. |
 | `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `keyFacts` (the labelled dates of a row), `LAST_USED_RESOLUTION_MS` (keep equal to `LAST_USED_RESOLUTION` in `apps/accounts/services.py`), `KEY_LIST_REFRESH_MS` and `LAST_USED_NOTE` (how often the list is fetched again, and what it tells people about "Last used"), `displayPrefix`, `keyNameProblem`, `warnBeforeClosing` (whether closing the reveal must ask first), and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`) and `powerShellCommand` (with `powerShellQuote`). |
@@ -1303,9 +1435,10 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
   staging site and production alike.
 - **Focus after a dialog.** A dialog hands focus back to the button that opened it (`useRestoreFocus`), but
   after a revoke that row's *Revoke* button is gone, and once ten keys are active *Create key* is disabled
-  (a disabled button cannot hold focus), so focus would fall to the top of the page. `AccessKeysCard`
-  checks after each close and, if nothing useful has focus, puts it on the card's heading
-  (`tabIndex={-1}`); a cancelled dialog is left alone. Checked in a real browser for both cases.
+  (a disabled button cannot hold focus), so focus would fall to the top of the page. `AccessKeysSection`
+  checks after each close (`useFocusRescue`) and, if nothing useful has focus, puts it on the section's
+  heading (`tabIndex={-1}`); a cancelled dialog is left alone. Checked in a real browser for both cases, and
+  for a disconnected assistant.
 - **The list.** One row per key (not a table: a table does not fit the 3xl-wide page or a phone): name,
   access and status as badges, `lt_pat_` plus the first characters, then the dates from `keyFacts`, always
   with the same labels in the same order: *Created*, *Last used* (or "Never") and *Expires*, plus *Revoked*
@@ -1338,9 +1471,24 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
   read before it goes ahead. The warning sits in a `role="status"` wrapper that is always on the page, so a
   screen reader announces it when the choice changes. For a role that holds none of `loans.request`,
   `loans.manage`, `storage.request`, `storage.manage`, it also says the key could not change anything. The
-  card says that changes are recorded and what a key only looks at is not. The
-  page says plainly that assistants connect with the key and cannot use a connector that only offers
-  "sign in" (OAuth); **do not write help text that says otherwise** (see section 7, "The MCP endpoint").
+  card says that changes are recorded and what a key only looks at is not. A key is for an assistant that
+  cannot sign in (Claude Code, an editor, a script); a connector that can sign in does not need one
+  (section 7, "OAuth sign-in"), and the keys are folded away so the easy way is the one people see. **Do
+  not write help text that says a hosted connector cannot be used: it can.**
+- **The consent screen** (`/oauth/authorize`) is outside `AppShell` on purpose (one decision, nothing else to
+  click) and inside `RequireAuth`, so a signed-out visitor goes to sign in and comes back with the request
+  intact. It asks the server what the request is (`GET`, `retry: false`, `gcTime: 0`, never refetched), and
+  shows: the assistant's name, who the person is signed in as, **where they will be sent back to** (the
+  host, and "an app on this computer" for a loopback address), how long it lasts, a note if the assistant is
+  already connected (approving replaces it) or the ten are used up (*Allow* is disabled and it says to
+  disconnect one), a plain sentence if the assistant asked to make changes ("What it may do is your
+  choice"), and the shared scope choice with **Read only selected first, whatever the assistant asked**.
+  The button says what it will do ("Allow read only" / "Allow read and act"). *Allow* and *Cancel* `POST`
+  the decision and then `window.location.assign` the address the server returns; a polite status line says
+  where the person is being taken. A request the server refuses shows "This request cannot go ahead" and
+  the server's reason; a button to tell the assistant appears **only** when the server's body has a
+  `return_url` (`ApiError.body`), and otherwise nothing sends the browser anywhere. Checked in a real
+  browser (section 7's list), including with the keyboard order and a 390 px wide window.
 - **The Audit page** (`pages/admin/AuditPage.tsx`) shows a "via MCP" badge and the key's name under the
   person's name when `via` is set (`parseVia`, in `lib/audit.ts`, splits `"MCP: <key name> (<key prefix>)"`).
   The key's name is text a person typed, so it is rendered as text and wraps; the prefix is the eight
@@ -1354,7 +1502,10 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
 |---|---|
 | `Role` | `name`, `permissions` (list of codes), `grants_all`, `is_system`. System roles cannot be renamed or deleted. |
 | `User` | email (unique, case-insensitive), `role`, `committees`, `microsoft_oid` (null until first sign-in, which is what "invitation pending" means), `is_active`, `theme` (`system` default, `light` or `dark`: the person's colour scheme, saved on the account so it follows them between devices; the user edits it through `/api/v1/me/`, administrators cannot, and it is not audited). No passwords except the break-glass superuser. |
-| `AccessToken` | A person's personal access token for an AI assistant: `user` (cascade), `name` (at most 60), `token_hash` (SHA-256 hex, unique; the token itself is never stored), `prefix` (eight non-secret characters for display), `scope` (`read` or `read_write`), `expires_at` (required, 30/90/365 days out), `created_at`, `last_used_at` (touched at most once a minute), `revoked_at` (soft revoke; rows are kept). Its status is derived: revoked, else expired, else active. Created and revoked only through `apps.accounts.services`. See section 7. |
+| `AccessToken` | A person's personal access token for an AI assistant: `user` (cascade), `name` (at most 60), `token_hash` (SHA-256 hex, unique; the token itself is never stored), `prefix` (eight non-secret characters for display), `scope` (`read` or `read_write`), `expires_at` (required, 30/90/365 days out), `created_at`, `last_used_at` (touched at most once a minute), `revoked_at` (soft revoke; rows are kept). Its status is derived: revoked, else expired, else active. Created and revoked only through `apps.accounts.services`. `connection` (nullable FK to `OAuthConnection`) is set for the short-lived access tokens that OAuth hands out; those are neither counted in the ten-key cap nor listed with the person's keys. See section 7. |
+| `OAuthClient` | An assistant that registered itself (RFC 7591): `client_id` (unique), `name` (a name the client gave: it proves nothing and is shown as text), `redirect_uris` (JSON list, at most five), `created_at`, `last_used_at`. Public clients only (no secret). Unused ones are pruned after 30 days; at most 5000 exist. |
+| `OAuthConnection` | One person's consent for one assistant: `user`, `client`, `scope` (`read` or `read_write`, **the person's choice**), `prefix` (eight non-secret characters that name it in the audit log), `refresh_hash` and `previous_refresh_hash` (SHA-256; the latter is how reuse of a copied refresh token is spotted), `created_at`, `last_used_at`, `expires_at` (90 days after approval), `revoked_at`. Status is derived as for keys. Created and ended only through `apps.accounts.oauth`. |
+| `OAuthCode` | A single-use authorisation code: its hash, the connection it will become, the PKCE challenge, the redirect address it was issued for and `expires_at` (two minutes). Burned the first time it is presented. |
 | `Committee` / `Location` / `Condition` | Named, `is_active`; never deleted (history refers to them). `Condition.stock_effect` is `none`, `damaged` or `lost`. A `Committee`'s `name` is its short name as used on the floor (`OSC`, unique ignoring capitals, and what lists, emails and the audit log show); `full_name` (optional, at most 120 characters, unique ignoring capitals when set) is the name in full (`Operations Support Committee`) and is what a picker leads with, falling back to `name` when blank; `division` is one of the union's five divisions (`policy`, `finance`, `student_activities`, `communications`, `secretariat`, the `Division` choices in `apps/catalog/models.py`) or blank for the union as a whole, and is the category a picker groups by. See section 15, "Committees have a full name and a division". |
 | `Item` | `owner` (committee), `location`, `owned_qty`, `damaged_qty`, `is_active`. Edits that contradict current loans are refused. Has up to 8 `ItemImage`s. |
 | `ItemImage` | One photo of an item: `item` (cascade), `token` (uuid, unique; the stored keys are derived from it), `caption` (at most 120 characters), `position` (0, 1, 2, ... without gaps; unique per item, deferred; position 0 is the cover), `width` and `height` of the full-size image, `uploaded_by`. The bytes are two WebP files in the media storage, not in the database. Created, reordered and deleted only through `apps.inventory.services`. |
@@ -1403,10 +1554,27 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
   active key is a `409` `token_limit`. `DELETE .../{id}/` revokes (`204`, also when already revoked; a
   key that is not yours is a `404`). There is no `GET`, `PATCH` or `PUT` on one key. Creating and
   revoking are audited as `token.created` and `token.revoked`.
+- **Connections and the consent screen** (session sign-in only, any signed-in person): `GET
+  /api/v1/oauth/authorization/?client_id=...&redirect_uri=...` (the eight request fields as query parameters)
+  answers what the assistant is asking for, checked: `client.name`, `redirect_label`, `on_this_computer`,
+  `asked_to_act`, `replaces_existing`, `other_connections`, `max_connections`, `lasts_days`; a request that
+  cannot go ahead is a `400` `{detail, code}` plus `return_url` when the assistant itself can be told.
+  `POST` takes the same fields plus `decision` (`allow` or `deny`) and, to allow, `scope_choice` (`read` or
+  `read_write`), and answers `{redirect_url}`. `GET /api/v1/me/connections/` lists the person's working
+  connections as a plain array (`id`, `name`, `prefix`, `scope`, `status`, `created_at`, `expires_at`,
+  `last_used_at`; never a token); `DELETE .../{id}/` ends one (`204`, also when already ended; someone else's
+  is a `404`). Both viewsets name `SessionAuthentication401` only, so a key or an assistant's token can never
+  approve, list or end a connection. Approving and ending are audited as `oauth.connected` and
+  `oauth.disconnected`.
+- **The OAuth protocol endpoints** (called by assistants, plain Django, **not** in the OpenAPI schema; section
+  7, "OAuth sign-in"): `GET /.well-known/oauth-protected-resource[/api/mcp]`, `GET
+  /.well-known/oauth-authorization-server`, `POST /api/oauth/register` (JSON), `POST /api/oauth/token` and
+  `POST /api/oauth/revoke` (form-encoded, as RFC 6749 says). Their errors are RFC 6749's `{error,
+  error_description}` with `Cache-Control: no-store`, not the API's `{detail, code}`.
 - **The MCP endpoint** is `POST /api/mcp` (and `/api/mcp/`, no redirect), **outside** `/api/v1/` and **not
   in the OpenAPI schema**: it is JSON-RPC 2.0, not REST. It takes only `Authorization: Bearer <key>`, never
   the session cookie or the CSRF token, and its errors are JSON-RPC bodies (see "The MCP endpoint" in
-  section 7 for the statuses). `/api/mcp` is the only place a key works.
+  section 7 for the statuses). `/api/mcp` is the only place a key, or an assistant's OAuth token, works.
 - The OpenAPI schema is the contract: `/api/schema/`. Keep it warning-free (`--fail-on-warn`).
 
 ### Permission codes
@@ -1581,6 +1749,14 @@ are keyed by string) and this table.
   one-time secret, expiry, revoking, an inactive owner, the cap of ten and the live permissions;
   `test_token_api.py` covers `/api/v1/me/tokens/` and, by walking every REST endpoint with a key, that a key
   is useless anywhere but the MCP endpoint; `test_log_redaction.py` covers the request-log redaction.
+- OAuth (`apps/accounts/tests/test_oauth.py`, `test_oauth_api.py`, `apps/mcp/tests/test_oauth_http.py`):
+  the three layers of section 7, "OAuth sign-in". `test_oauth_http.py` ends in the whole journey over HTTP
+  and checks that an OAuth access token is as useless on the REST API as a key. The spa test
+  `TestTheOAuthPathsInTheCaddyfile` parses the Caddyfile's `@backend` and `@noOAuth` blocks and compares
+  them with `classify`; `oauthProbes.test.ts` does the same for Vite; `smoke.sh` check 6 asks a running
+  instance for the authorization-server document and for `/authorize`. Frontend: `assistantAccess.test.ts`,
+  `tutorial.test.ts` and the `call` tests in `client.test.ts` (`ApiError.body`). **No test runs a real OAuth
+  client**; section 7 records what was run by hand (the Python SDK and a browser) and what was not.
 - MCP in tests (`apps/mcp/tests/`), in four parts:
   - **Helpers.** `conftest.py` has `mcp(secret, message, ...)`, which POSTs through Django's test client to
     `/api/mcp` and returns a `Reply` (`status`, `body`, `result`, `error`, `structured`, header access); it adds
@@ -1965,12 +2141,17 @@ refuses it with its own `413 file_too_large`.
 **The MCP endpoint (`/api/mcp`)** is part of the `api` service and needs nothing else (`deploy/README.md`,
 section 7, is the operator's guide). It needs no route of its own in Caddy: it is under the existing `/api/*`
 proxy, Caddy passes `Authorization` through, and Caddy's 1 MB body limit applies to it as to any non-upload
-route (the view enforces its own 1 MiB as well). Caddy does answer the paths an OAuth-minded MCP client probes
-after a `401` (`/.well-known/oauth-*`, `/.well-known/openid-configuration*`, and `/authorize`, `/token` and
-`/register` **with anything beneath them**: `/token/x` too, `/tokens` not) with a plain `404`, because this
-server has no OAuth and the single-page-app fallback would otherwise answer each with `index.html` and a `200`
-(the Vite dev server and Django's SPA middleware do the same, see section 7, so the development address and
-Cloud Run behave like production). All of it was checked through the repository's
+route (the view enforces its own 1 MiB as well). The OAuth discovery documents
+(`/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, with anything beneath
+them) are in the `@backend` matcher and go to Django. Caddy answers every **other** path an OAuth-minded MCP
+client probes by default (`/.well-known/oauth-*`, `/.well-known/openid-configuration*`, and `/authorize`,
+`/token` and `/register` **with anything beneath them**: `/token/x` too, `/tokens` not) with a plain `404`,
+because this server's own endpoints live elsewhere (`/oauth/authorize` is a SPA route and the rest are under
+`/api/oauth/`) and the single-page-app fallback would otherwise answer each probe with `index.html` and a
+`200` (the Vite dev server and Django's SPA middleware do the same, see section 7, so the development address
+and Cloud Run behave like production). `@noOAuth` is a block (`path ...` and `not path <the two documents>`)
+so that no path is ever claimed by both `handle`s, and a test parses it. The OAuth endpoints themselves are
+under `/api/*`, so they need no route of their own. All of it was checked through the repository's
 `Caddyfile` in a throwaway `caddy:2-alpine` container on the Compose network: a signed call, the
 trailing-slash path (no redirect), a `405` for `GET`, Caddy's own `413` for 1.5 MB, a chunked body reaching
 the view as `411`. The OAuth paths were checked the same way, in front of a stand-in upstream, **before and after**
@@ -1985,17 +2166,22 @@ and take effect with the next deploy). They are read when `api` starts, so on Co
 **recreated** (`docker compose -f compose.prod.yaml up -d`); `restart` keeps its old environment. Ways to cut
 access, from narrow to wide:
 
-1. **One key:** its owner revokes it on their Profile page (immediate).
-2. **All of a person's keys:** deactivate the user (immediate, and it also ends their sign-in). This is
-   **reversible**: reactivating them revives every key that has not expired or been revoked. An administrator
+1. **One key or one connection:** its owner revokes the key, or disconnects the assistant, on their Profile
+   page (immediate). A disconnect also revokes the assistant's access tokens at once.
+2. **All of a person's keys and connections:** deactivate the user (immediate, and it also ends their
+   sign-in). This is **reversible**: reactivating them revives every key and connection that has not expired
+   or been revoked. For a connection that has leaked, an operator can run `oauth.disconnect(connection,
+   connection.user)` from a shell on the `api` container (the same call the Profile page makes; the audit entry
+   names the owner as the one who disconnected it). An administrator
    cannot revoke another person's key in the app (revoking is the owner's act, see section 7), so for a key
    that has leaked, revoke first: an operator can run `services.revoke_token(token, token.user)` from a
    shell on the `api` container (`deploy/README.md` has the loop by owner, and a recipe for when only the
    key string is known: it hashes the key typed at a hidden `getpass` prompt with `tokens.hash_token` and
    looks the row up by `token_hash`, in an interactive shell so the key is never on a command line; the
    audit entry names the owner as the revoker).
-3. **Everything:** `MCP_ENABLED=false` (the endpoint answers `404`; keys stay valid and work again when it is
-   switched back; the web app is unaffected).
+3. **Everything:** `MCP_ENABLED=false` (the endpoint **and the OAuth protocol endpoints** answer `404`; keys
+   and connections stay valid and work again when it is switched back; the web app, the consent API and the
+   Profile page are unaffected, so a person can still disconnect).
 
 The rate limit is per gunicorn worker, see "What the HTTP view does". Whether a key is valid is stored in the
 database, so restoring a backup restores the keys as they were then: a key revoked after the backup was taken
@@ -2124,6 +2310,25 @@ alike.
   `claudeCodeCommand`, `jsonConfig`, `curlCommand`), and `docs/mcp.md` and `README.md` show the same ones by
   hand. No test connects them, so change all three together. Do not suggest `--scope project` for Claude Code
   in any of them (it writes the key into a file meant to be committed), and keep the key out of every URL.
+  The *easy way* (paste the address into Claude, sign in) is told in four: the Profile card, the tutorial
+  (`lib/tutorial.ts`), `docs/mcp.md` and `README.md`. Keep the three steps and the words "Add custom
+  connector" the same in all of them.
+- **The authorization endpoint is a SPA route, so the SPA must not claim it and Caddy must not 404 it.**
+  `{base}/oauth/authorize` is the consent page, and it is **not** `/authorize` (which is a probe path that is
+  deliberately a `404`). The discovery documents name it, and everything in them is built from
+  `PUBLIC_BASE_URL`, so a wrong `PUBLIC_BASE_URL` (or `http` behind a proxy that terminates TLS) breaks every
+  connector with an error that looks like an address mismatch. Checked in the browser, not only in tests.
+- **Vite does not reload `vite.config.ts`.** After changing the OAuth proxy entries restart the `frontend`
+  container, or the discovery documents answer a `502` while everything else works.
+- **A killed `runserver` reload can leave the `api` container up and dead.** A syntax error written while
+  editing (a script that rewrote files badly did it) made Django's autoreloader stop with "Unable to configure
+  filter", and the container stayed `running` while refusing connections. `docker compose restart api`
+  fixes it; look at `docker compose logs api` first when Vite shows `ECONNREFUSED`.
+- **Do not reflow code with a script.** A line re-wrapper corrupted four Python files while this was built.
+  Edit with the editor tools, and run `ruff format` for layout.
+- **Screenshots in the tutorial are served to everyone.** Take them from the dev stack with placeholder data,
+  crop to the part that matters, and look at each one before committing it. Claude in Chrome cannot open
+  Claude's own Settings pages, so a screenshot of Claude's connector dialog has to come from a person.
 - **`npx @modelcontextprotocol/inspector` prints the command it runs, key included.** Use a throwaway
   read-only key with it (and revoke it), whether you are testing or following `docs/mcp.md`.
 
@@ -2383,15 +2588,55 @@ Recorded so they can be revisited; none contradict section 2.
   flag: to anyone but the operator the endpoint simply is not there, and nobody inside the application, a
   compromised administrator included, can flip it. All unusable keys get one identical `401`, so nothing
   says whether a key is unknown, expired, revoked or its owner switched off.
-- Authorization is optional in the MCP specification and this server does not implement the OAuth flow it
-  describes (no protected-resource metadata, no authorization server, no client registration, no
-  `403 insufficient_scope`: a read-only key calling a write tool gets an `isError` result that says what to
-  do, which the model can read and a `403` header cannot). This is a stated limit, not an oversight: a
-  hosted connector UI that only speaks OAuth cannot use this endpoint. So that such a client fails cleanly
-  rather than parsing the single-page app as metadata, `deploy/Caddyfile` answers the OAuth discovery paths
-  and the three default endpoints, with anything beneath them, with a `404` (see section 13). Caddy, Django and
-  Vite answer the same set (section 7), because a client that probes `/token/x` should not be told something
-  different by the stack it happens to meet.
+- **OAuth was first left out and then added at the owner's request (14 Dec 2026).** The first version had
+  keys only, as a stated limit: a hosted connector UI that only offers "sign in" could not use the endpoint,
+  and the probe paths were answered with a `404` so such a client failed cleanly. The owner then asked for
+  Claude's connector to be able to connect by itself, so section 7, "OAuth sign-in" exists, and the paths in
+  `deploy/Caddyfile`, Django and Vite changed with it (the two discovery documents are the backend's, the other
+  probes are still a `404`). `403 insufficient_scope` is still not used: a read-only token calling a write tool
+  gets an `isError` result that says what to do, which the model can read and a `403` header cannot.
+- **An OAuth access token is an `AccessToken` row, not a new kind of credential.** The endpoint, the effective
+  permissions, the audit label, the rate limit and the "only at `/api/mcp`" proof already exist for keys, so
+  reusing the row means OAuth could not add a new way to do more than a key can. The price is a nullable
+  `connection` FK and two filters (`connection__isnull=True` for the key cap and the key list).
+- **The person's choice, not the assistant's request, decides the access.** The consent screen offers *Read
+  only* (selected first, always) and *Read and act*; an assistant that asked for both scopes still gets
+  *Read only* unless the person chooses otherwise, and one that asked for *read* can be given *Read and act*.
+  This is what the owner asked for ("a selection between consenting a read-only or an all-action token"), and
+  it keeps the safe default in the person's hands rather than in a client's.
+- **Open dynamic registration, bounded.** Claude's connector registers itself (RFC 7591), so registration has
+  to be open, and an open endpoint that stores rows is a way to fill the database. It is limited globally
+  (60 a minute, 5000 rows, unused ones pruned after 30 days, small bodies) rather than per caller, because
+  behind Cloud Run's front end the caller's address is not one to trust. Only public clients and only PKCE
+  `S256` exist: there is no client secret to leak, and a client that cannot do PKCE is refused. What the
+  screen shows is the **destination of the answer** next to the name, because a name proves nothing.
+- **Reuse is punished.** A code presented twice, or a refresh token used after it was replaced, revokes the
+  connection (RFC 6819, 9700): a copied secret is far more likely than a client that retried on purpose, and
+  the person simply signs in again. The refresh token is replaced on every use, and the previous one is the
+  only one remembered.
+- **Connections last 90 days, access tokens an hour.** There is no connection that never expires, as there is
+  no such key; an hour keeps a stolen access token short-lived without making the assistant sign in again
+  (the refresh token does that quietly), and 90 days is the default a key already has. The Profile page says
+  so under the list.
+- **The consent screen is a SPA page, not a server-rendered one.** It needs the app's session, theme,
+  components and copy, and the discovery documents simply name `{base}/oauth/authorize`. The API behind it is
+  session-only and CSRF-protected, which is what stops another site approving a connection for a signed-in
+  person. The page is outside the shell and sends the browser away with `window.location.assign`, because the
+  answer is an address on another site (or an app's own scheme).
+- **The Profile card was cut down, and keys were folded away.** The owner found it bulky. It is now an
+  intro, the easy way, a collapsed "Use an access key instead" and then the connected list (the owner asked for
+  the keys above the list), with a tutorial page
+  (steps as data, screenshots found by name) for the detail; the long explanation that used to sit in the
+  card is in `docs/mcp.md`. The key dialog and the consent screen share one scope component so the two cannot
+  drift apart.
+- **The tutorial is one step at a time, and its Claude-side screenshot is missing on purpose.** The owner asked
+  for a step-by-step tutorial rather than a long page, so each step has one instruction, a few sentences and one
+  thing to look at, and the step is in the address (a reload, a shared link and the browser's Back button all
+  keep the place). Claude in Chrome refuses to open Claude's own Settings pages, and a screenshot of another
+  product's dialog drawn or composed by hand would not be a screenshot, so step 1 shows the click path as
+  words and step 2 shows the two copy fields; the page shows `claude-add-connector.png` as soon as someone
+  adds one (`lib/tutorial.ts`). The screenshots of this site's own screens come from the dev stack with placeholder
+  data.
 - The `Origin` rule is "absent is fine, present must be ours". The spec only requires the `403`; what is
   ours is `PUBLIC_BASE_URL` plus `CSRF_TRUSTED_ORIGINS` (one list an operator already maintains for the web
   app) plus loopback only under `DEBUG`, so production cannot be opened to localhost by accident. A
