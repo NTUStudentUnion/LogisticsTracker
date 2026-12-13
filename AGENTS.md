@@ -1211,9 +1211,11 @@ committee) the requester are.
 
 **Delivery** (`service.deliver_one` / `deliver_pending`). One message at a time, in its own transaction:
 the oldest due `pending` row is claimed with `FOR UPDATE SKIP LOCKED`, sent while the lock is held, and
-its outcome committed. A transport signals "try again later" with `TransportError` (a refusal, a timeout,
-a missing setting): the attempt is recorded, the next one is delayed (2, 4, 8, 16 then 32 minutes) and
-after the sixth failure the row is left `failed` and logged at ERROR. Any **other** exception out of a
+its outcome committed. Passes that overlap therefore never send the same message twice and never wait
+for one another: the later pass takes the next due message, or finds none (`test_overlap.py` proves it).
+A transport signals "try again later" with `TransportError` (a refusal, a timeout, a missing setting):
+the attempt is recorded, the next one is delayed (2, 4, 8, 16 then 32 minutes) and after the sixth
+failure the row is left `failed` and logged at ERROR. Any **other** exception out of a
 transport is a bug or a broken setup, but it is handled the same way: the attempt is recorded on the row
 (`last_error` starts "Unexpected ValueError: ..."), the rest of the batch is still sent, and
 `deliver_pending` ends by raising `DeliveryError` so the worker's pass shows as failed. (It used to roll the
@@ -1255,6 +1257,12 @@ are keyed by string) and this table.
   as `settings.py` would put it. The test client reads a literal `//x` as a host, so double slashes are sent
   encoded (`/%2Fx`); `deploy/gcp/smoke.sh` and the container checks send the real thing. The CSP-equals-Caddyfile
   test is described in section 7 ("Serving the SPA from Django").
+- The worker (`apps/notifications/tests/`): `test_overlap.py` runs overlapping passes **for real** (threads, one
+  database connection each, PostgreSQL, `django_db(transaction=True)`; `together(n, work)` starts them at the
+  same moment, `Background` is one thread whose error and "still stuck after 20 s" fail the test) because the
+  property is about row locks, which a mock cannot show. It was checked by mutation: removing the lock from
+  `deliver_one` fails all three email tests, and using a blocking `select_for_update()` (no `skip_locked`)
+  fails the two "does not wait" tests only.
 - Access keys (`apps/accounts/tests/`): `test_tokens.py` covers the format, the hash-only storage, the
   one-time secret, expiry, revoking, an inactive owner, the cap of ten and the live permissions;
   `test_token_api.py` covers `/api/v1/me/tokens/` and, by walking every REST endpoint with a key, that a key
