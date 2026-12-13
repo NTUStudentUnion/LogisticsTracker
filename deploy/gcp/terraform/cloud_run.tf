@@ -1,0 +1,412 @@
+# Cloud Run: the web service, and the two jobs. All three run the ONE application image (the web
+# service its default command, the jobs a different one), as the same runtime service account, with the
+# same environment.
+#
+# Who owns what, because two tools write to these resources:
+#
+#   Terraform owns everything about how they run: the size, scaling, environment, secrets, the Cloud SQL
+#   connection, probes and commands.
+#   The deploy pipeline owns which IMAGE runs, and which revision takes traffic. `ignore_changes` below
+#   keeps a later `terraform apply` from putting the placeholder image back or undoing a rollback; see
+#   the comment on each lifecycle block. The pipeline must therefore change nothing else (no
+#   --set-env-vars, no --memory): whatever it changed Terraform would revert on the next apply.
+#
+# A consequence worth knowing: because the pipeline pins traffic to a named revision, a `terraform apply`
+# that changes a setting here creates a revision that takes NO traffic until the pipeline next runs
+# (run the Deploy workflow by hand to roll it out). Nothing a Terraform change does can reach users
+# before the pipeline's migrate job and smoke test have passed it.
+
+locals {
+  # Environment variables of the web service and both jobs that are plain values. A blank value is left
+  # out, so the application's own default applies. Secrets are below.
+  plain_env = {
+    for name, value in {
+      DEBUG                = "false"
+      PUBLIC_BASE_URL      = local.public_base_url
+      ALLOWED_HOSTS        = join(",", local.allowed_hosts)
+      CSRF_TRUSTED_ORIGINS = local.public_base_url
+      SECURE_COOKIES       = "true"
+      ENABLE_ADMIN         = "false"
+      INITIAL_ADMIN_EMAIL  = var.initial_admin_email
+
+      MS_TENANT_ID       = var.microsoft_tenant_id
+      MS_CLIENT_ID       = var.microsoft_client_id
+      EMAIL_TRANSPORT    = "graph"
+      EMAIL_FROM_NAME    = var.email_from_name
+      EMAIL_FROM_ADDRESS = var.email_from_address
+
+      MCP_ENABLED               = tostring(var.mcp_enabled)
+      MCP_RATE_LIMIT_PER_MINUTE = tostring(var.mcp_rate_limit_per_minute)
+
+      MEDIA_BACKEND  = "gcs"
+      GS_BUCKET_NAME = google_storage_bucket.photos.name
+
+      # The database is named by parts, never a URL: Cloud Run cannot splice a secret into another
+      # variable, and DB_PASSWORD must stay a secret. DB_HOST is the unix socket's directory.
+      DB_HOST = local.database_socket_dir
+      DB_NAME = var.database_name
+      DB_USER = var.database_user
+    } : name => value if value != ""
+  }
+
+  # Only the web service runs gunicorn; the jobs ignore these.
+  web_env = merge(local.plain_env, {
+    WEB_CONCURRENCY  = tostring(var.gunicorn_workers)
+    GUNICORN_THREADS = tostring(var.gunicorn_threads)
+  })
+
+  # Everything a revision needs to exist before it is created: its secrets (with a value), the account
+  # that reads them, and the grants that account needs, with time for Google's IAM to propagate.
+  runtime_ready = [
+    time_sleep.runtime_iam_propagation,
+    google_secret_manager_secret_version.secret_key,
+    google_secret_manager_secret_version.database_password,
+    google_secret_manager_secret_version.microsoft_client_secret_placeholder,
+  ]
+}
+
+# IAM changes reach Cloud Run's checks after a short, undocumented delay. A revision created in that
+# gap is refused ("Permission denied on secret"), which fails the very first apply and leaves a
+# half-built service to clean up. A one-time pause after the runtime account's grants is cheaper.
+resource "time_sleep" "runtime_iam_propagation" {
+  create_duration = "60s"
+
+  depends_on = [
+    google_project_iam_member.runtime_cloudsql_client,
+    google_secret_manager_secret_iam_member.runtime_accessor,
+    google_storage_bucket_iam_member.runtime_objects,
+  ]
+}
+
+# --- The web service ----------------------------------------------------------------------------
+
+resource "google_cloud_run_v2_service" "app" {
+  name     = local.service_name
+  location = var.region
+  ingress  = "INGRESS_TRAFFIC_ALL"
+  labels   = local.labels
+
+  # Terraform refuses to destroy it while this is true. (A service holds no data: the lock is there so
+  # that a change that would REPLACE it is stopped and read, not to protect anything stored in it.)
+  deletion_protection = var.deletion_protection
+
+  template {
+    service_account                  = google_service_account.runtime.email
+    execution_environment            = var.execution_environment
+    timeout                          = "${var.request_timeout_seconds}s"
+    max_instance_request_concurrency = local.request_concurrency
+
+    scaling {
+      min_instance_count = var.min_instances
+      max_instance_count = var.max_instances
+    }
+
+    # The Cloud SQL connection: Cloud Run mounts a unix socket at /cloudsql/PROJECT:REGION:NAME and
+    # connects it to the instance through the Cloud SQL connector. The caller must hold
+    # roles/cloudsql.client (the runtime account does).
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [google_sql_database_instance.main.connection_name]
+      }
+    }
+
+    containers {
+      name  = "app"
+      image = var.placeholder_image
+
+      ports {
+        container_port = 8080
+      }
+
+      resources {
+        limits = {
+          cpu    = var.cpu
+          memory = var.memory
+        }
+        cpu_idle          = !var.cpu_always_allocated
+        startup_cpu_boost = var.startup_cpu_boost
+      }
+
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
+      }
+
+      dynamic "env" {
+        for_each = local.web_env
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.secrets
+        content {
+          name = env.key
+          value_source {
+            secret_key_ref {
+              secret  = env.value.secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+
+      # A new instance takes no request until this passes: the health path asks the database as well,
+      # so a revision that cannot reach it never gets traffic. Every 5 s, 24 tries: two minutes, well
+      # inside the 10 Cloud Run allows, for Django to start (several seconds, with the CPU boost).
+      # No Host header is set: the application answers this path whatever Host it is sent
+      # (apps/core/middleware.py), which matters because Cloud Run does not document the one it sends.
+      startup_probe {
+        initial_delay_seconds = 0
+        period_seconds        = 5
+        timeout_seconds       = 4
+        failure_threshold     = 24
+        http_get {
+          path = var.health_check_path
+        }
+      }
+
+      # Restarts an instance that has stopped answering. Deliberately slow to act (four 10-second
+      # misses 30 seconds apart: two minutes), because a healthy instance whose eight threads are all
+      # busy with slow photo uploads answers late, and a restart would cut those uploads off. It asks
+      # for a page that never touches the database, so a database outage does not make Cloud Run
+      # restart every instance.
+      liveness_probe {
+        period_seconds    = 30
+        timeout_seconds   = 10
+        failure_threshold = 4
+        http_get {
+          path = var.liveness_check_path
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      # The pipeline's image, and the bookkeeping `gcloud` writes when it deploys.
+      client,
+      client_version,
+      template[0].containers[0].image,
+      template[0].containers[0].name,
+      template[0].labels,
+      template[0].annotations,
+      # Traffic is the pipeline's too: it pins 100% to a named revision after the smoke test passes, and
+      # a rollback (`gcloud run services update-traffic --to-revisions`) pins it to an older one. If
+      # Terraform managed this it would undo a rollback at its next apply.
+      traffic,
+    ]
+
+    # A revision never starts when its secrets or Cloud SQL connection are refused, and a service
+    # whose size contradicts the rest of the module breaks only under load, so say so at plan time.
+    precondition {
+      condition     = local.database_max_connections != null
+      error_message = "The database tier ${var.database_tier} is not one this module knows the max_connections of. Set database_flags = { max_connections = \"N\" } so the connection budget can be checked."
+    }
+
+    precondition {
+      condition     = local.database_max_connections == null || local.connections_needed <= local.database_max_connections
+      error_message = "max_instances ${var.max_instances} x ${local.request_concurrency} (gunicorn workers x threads) + ${local.jobs_connections} (jobs) + ${local.headroom_connections} (headroom) = ${local.connections_needed} database connections, but the tier ${var.database_tier} allows ${local.database_max_connections == null ? 0 : local.database_max_connections}. Lower max_instances, workers or threads, or use a bigger database_tier."
+    }
+
+    precondition {
+      condition     = local.memory_mb >= local.memory_needed_mb
+      error_message = "${var.gunicorn_workers} gunicorn workers decoding a worst-case photo at once, with ${local.request_concurrency} uploads in memory, need about ${local.memory_needed_mb} MB, and memory is ${var.memory} (${local.memory_mb} MB). Raise memory or lower gunicorn_workers."
+    }
+
+    # A tag's address is only the predictable one while the whole first label stays within 63
+    # characters; past that Cloud Run gives it a different, unpredictable one, and the smoke test
+    # (and ALLOWED_HOSTS) would not find it.
+    precondition {
+      condition     = length("${var.candidate_tag}---${local.service_name}-${local.project_number}") <= 63
+      error_message = "The candidate tag's address would have a first label of ${length("${var.candidate_tag}---${local.service_name}-${local.project_number}")} characters; Cloud Run's predictable form allows 63. Use a shorter name or candidate_tag."
+    }
+  }
+
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder]
+}
+
+# Anyone may call the service. The application authenticates people itself (Microsoft sign-in, a
+# session cookie), so this is how a normal public web application is published.
+resource "google_cloud_run_v2_service_iam_member" "public" {
+  count = var.allow_public_access ? 1 : 0
+
+  project  = google_cloud_run_v2_service.app.project
+  location = google_cloud_run_v2_service.app.location
+  name     = google_cloud_run_v2_service.app.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+# --- The jobs -----------------------------------------------------------------------------------
+# `max_retries = 0`, `parallelism = 1`, `task_count = 1`: one task, run once. The migrate job is not
+# retried because a migration that failed should stop the deploy and be read, not be run again; the
+# worker is not retried because the next minute's pass does the same work (the code makes a pass that
+# overlaps another, or is cut short, safe).
+
+resource "google_cloud_run_v2_job" "migrate" {
+  name     = local.migrate_job_name
+  location = var.region
+  labels   = local.labels
+
+  deletion_protection = var.deletion_protection
+
+  template {
+    parallelism = 1
+    task_count  = 1
+
+    template {
+      service_account = google_service_account.runtime.email
+      max_retries     = 0
+      timeout         = "${var.migrate_job_timeout_seconds}s"
+
+      volumes {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [google_sql_database_instance.main.connection_name]
+        }
+      }
+
+      containers {
+        name  = "migrate"
+        image = var.placeholder_image
+
+        # A shell, for the &&: the second command (default roles and lists, the first administrator)
+        # must not run if the migrations failed.
+        command = ["sh", "-c"]
+        args    = ["python manage.py migrate --noinput && python manage.py seed_defaults"]
+
+        resources {
+          limits = {
+            cpu    = var.jobs_cpu
+            memory = var.jobs_memory
+          }
+        }
+
+        volume_mounts {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+
+        dynamic "env" {
+          for_each = local.plain_env
+          content {
+            name  = env.key
+            value = env.value
+          }
+        }
+
+        dynamic "env" {
+          for_each = local.secrets
+          content {
+            name = env.key
+            value_source {
+              secret_key_ref {
+                secret  = env.value.secret_id
+                version = "latest"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      client,
+      client_version,
+      template[0].template[0].containers[0].image,
+      template[0].template[0].containers[0].name,
+      template[0].labels,
+      template[0].annotations,
+    ]
+  }
+
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder]
+}
+
+resource "google_cloud_run_v2_job" "worker" {
+  name     = local.worker_job_name
+  location = var.region
+  labels   = local.labels
+
+  deletion_protection = var.deletion_protection
+
+  template {
+    parallelism = 1
+    task_count  = 1
+
+    template {
+      service_account = google_service_account.runtime.email
+      max_retries     = 0
+      timeout         = "${var.worker_job_timeout_seconds}s"
+
+      volumes {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [google_sql_database_instance.main.connection_name]
+        }
+      }
+
+      containers {
+        name  = "worker"
+        image = var.placeholder_image
+
+        # One pass: the due scheduled jobs, then the due emails. Exits 1 when a job or the delivery
+        # step failed, so a red execution means something is wrong (AGENTS.md, "The worker command").
+        command = ["python"]
+        args    = ["manage.py", "run_worker", "--once"]
+
+        resources {
+          limits = {
+            cpu    = var.jobs_cpu
+            memory = var.jobs_memory
+          }
+        }
+
+        volume_mounts {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+
+        dynamic "env" {
+          for_each = local.plain_env
+          content {
+            name  = env.key
+            value = env.value
+          }
+        }
+
+        dynamic "env" {
+          for_each = local.secrets
+          content {
+            name = env.key
+            value_source {
+              secret_key_ref {
+                secret  = env.value.secret_id
+                version = "latest"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [
+      client,
+      client_version,
+      template[0].template[0].containers[0].image,
+      template[0].template[0].containers[0].name,
+      template[0].labels,
+      template[0].annotations,
+    ]
+  }
+
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder]
+}

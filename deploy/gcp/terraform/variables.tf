@@ -332,3 +332,336 @@ variable "microsoft_secret_placeholder" {
   type        = bool
   default     = true
 }
+
+# --- Cloud Run: the web service ----------------------------------------------------------------
+
+variable "placeholder_image" {
+  description = <<-EOT
+    The image the service and both jobs are created with. The deploy pipeline, not Terraform, owns
+    the image from then on (the resources ignore changes to it), so this is only what runs until the
+    first pipeline run. The default is Google's public "hello" container: it listens on $PORT and
+    answers 200 on every path, so the startup probe passes with it, which the application image's
+    real /api/health could not before it exists. (The jobs run it too, and their commands fail on it:
+    that is expected until the first deploy, see README.md.)
+  EOT
+  type        = string
+  default     = "us-docker.pkg.dev/cloudrun/container/hello"
+}
+
+variable "allow_public_access" {
+  description = "Let anyone on the internet reach the service (roles/run.invoker for allUsers). The application signs people in itself, with Microsoft, so this is normally true. With false only identities you grant roles/run.invoker can call it, and the pipeline's smoke test must send an identity token (SMOKE_HEADER). An organization policy that restricts sharing to your own domain refuses the allUsers grant: set this to false there, or see README.md."
+  type        = bool
+  default     = true
+}
+
+variable "min_instances" {
+  description = "Instances kept running when there is no traffic. 0 (the default) costs nothing idle and means the first request after a quiet spell waits for a cold start (several seconds: Django starts, then connects to the database). 1 removes that wait for the price of one instance's idle time."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.min_instances >= 0 && floor(var.min_instances) == var.min_instances
+    error_message = "min_instances must be a whole number, 0 or more."
+  }
+}
+
+variable "max_instances" {
+  description = "The most instances Cloud Run will start. Every instance can hold gunicorn_workers x gunicorn_threads database connections, so this is limited by the Cloud SQL tier's max_connections: the plan fails if max_instances x (workers x threads) + 2 (the jobs) + 10 (headroom) exceeds it (README.md, \"Database connections\")."
+  type        = number
+  default     = 4
+
+  validation {
+    condition     = var.max_instances >= 1 && floor(var.max_instances) == var.max_instances && var.max_instances >= var.min_instances
+    error_message = "max_instances must be a whole number, at least 1 and at least min_instances."
+  }
+}
+
+variable "gunicorn_workers" {
+  description = "Worker processes in each instance (WEB_CONCURRENCY). Each can decode one photo at a time, up to about 425 MB at the 40-megapixel limit, so this and memory move together: the plan fails if memory cannot hold them. 2 is what the image was sized and tested for."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.gunicorn_workers >= 1 && var.gunicorn_workers <= 8 && floor(var.gunicorn_workers) == var.gunicorn_workers
+    error_message = "gunicorn_workers must be a whole number from 1 to 8."
+  }
+}
+
+variable "gunicorn_threads" {
+  description = "Threads in each worker (GUNICORN_THREADS). Each thread holds one database connection and one request, so workers x threads is also the request concurrency Cloud Run is told to send an instance (8 by default), which keeps Cloud Run from queueing work the instance cannot start."
+  type        = number
+  default     = 4
+
+  validation {
+    condition     = var.gunicorn_threads >= 1 && var.gunicorn_threads <= 16 && floor(var.gunicorn_threads) == var.gunicorn_threads
+    error_message = "gunicorn_threads must be a whole number from 1 to 16."
+  }
+}
+
+variable "cpu" {
+  description = "vCPUs for each web instance: 1, 2, 4, 6 or 8. One is enough for the default 8 concurrent requests (the work is mostly waiting for the database and Cloud Storage), and Cloud Run only sends more than one request at a time to an instance with at least one."
+  type        = string
+  default     = "1"
+
+  validation {
+    condition     = contains(["1", "2", "4", "6", "8"], var.cpu)
+    error_message = "cpu must be \"1\", \"2\", \"4\", \"6\" or \"8\"."
+  }
+}
+
+variable "memory" {
+  description = "Memory for each web instance, for example \"2Gi\" or \"1536Mi\". 2Gi is recommended and 1Gi (what two workers' worst-case photo decoding just fits) is the least: the plan fails below what gunicorn_workers need. Uploads are held in memory too, as /tmp is an in-memory file system on Cloud Run."
+  type        = string
+  default     = "2Gi"
+
+  validation {
+    condition     = can(regex("^[0-9]+(Mi|Gi)$", var.memory)) && (endswith(var.memory, "Gi") ? tonumber(trimsuffix(var.memory, "Gi")) * 1024 : tonumber(trimsuffix(var.memory, "Mi"))) >= 512
+    error_message = "memory must be a whole number of Mi or Gi, at least 512Mi (for example \"2Gi\")."
+  }
+}
+
+variable "cpu_always_allocated" {
+  description = "Instance-based billing: give each instance CPU for as long as it runs, not only while it handles a request. Cloud SQL's guide recommends it for connection pools, which do work between requests; this application checks a connection before reusing it (CONN_HEALTH_CHECKS), so the default, request-based billing (false), is safe and cheaper when idle."
+  type        = bool
+  default     = false
+}
+
+variable "startup_cpu_boost" {
+  description = "Give a starting instance extra CPU until it is ready, which shortens a cold start. Free of any per-request cost."
+  type        = bool
+  default     = true
+}
+
+variable "request_timeout_seconds" {
+  description = "How long Cloud Run lets one request run (60 to 3600). It must exceed gunicorn's own 120-second timeout so gunicorn, not Cloud Run, ends a stuck request. The slowest legitimate request is a 10 MB photo upload over a slow connection."
+  type        = number
+  default     = 300
+
+  validation {
+    condition     = var.request_timeout_seconds >= 120 && var.request_timeout_seconds <= 3600 && floor(var.request_timeout_seconds) == var.request_timeout_seconds
+    error_message = "request_timeout_seconds must be a whole number from 120 to 3600."
+  }
+}
+
+variable "execution_environment" {
+  description = "EXECUTION_ENVIRONMENT_GEN2 (a full Linux kernel, like the Docker images this was tested in; a slower cold start for some services) or EXECUTION_ENVIRONMENT_GEN1 (a gVisor sandbox, faster to start, with emulated system calls). Only the web service has the choice: Cloud Run jobs always run on the second generation."
+  type        = string
+  default     = "EXECUTION_ENVIRONMENT_GEN2"
+
+  validation {
+    condition     = contains(["EXECUTION_ENVIRONMENT_GEN1", "EXECUTION_ENVIRONMENT_GEN2"], var.execution_environment)
+    error_message = "execution_environment must be EXECUTION_ENVIRONMENT_GEN1 or EXECUTION_ENVIRONMENT_GEN2."
+  }
+}
+
+variable "health_check_path" {
+  description = "The path of the startup probe. /api/health asks the database too, so a revision whose database connection does not work never takes traffic. It is not /healthz: Cloud Run reserves some paths that end in z."
+  type        = string
+  default     = "/api/health"
+
+  validation {
+    condition     = startswith(var.health_check_path, "/") && !endswith(var.health_check_path, "z")
+    error_message = "health_check_path must start with / and must not end in z (Cloud Run reserves some such paths)."
+  }
+}
+
+variable "liveness_check_path" {
+  description = "The path of the liveness probe, which restarts an instance that stops answering. / is the single-page app's HTML, served from memory without touching the database, so a database outage cannot make Cloud Run restart every healthy instance."
+  type        = string
+  default     = "/"
+
+  validation {
+    condition     = startswith(var.liveness_check_path, "/") && !endswith(var.liveness_check_path, "z")
+    error_message = "liveness_check_path must start with / and must not end in z (Cloud Run reserves some such paths)."
+  }
+}
+
+variable "candidate_tag" {
+  description = "The Cloud Run traffic tag the pipeline gives the new revision for its smoke test, which reaches it at https://TAG---NAME-PROJECTNUMBER.REGION.run.app. That host is added to ALLOWED_HOSTS (without it Django answers the smoke test with 400), so the pipeline must use this tag (the output GCP_CANDIDATE_TAG)."
+  type        = string
+  default     = "candidate"
+
+  validation {
+    condition     = can(regex("^[a-z]([a-z0-9-]{0,22}[a-z0-9])?$", var.candidate_tag))
+    error_message = "candidate_tag must be 1 to 24 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
+  }
+}
+
+# --- The public address -------------------------------------------------------------------------
+
+variable "public_base_url" {
+  description = "The address people type, with https:// and no path or trailing slash (PUBLIC_BASE_URL). Null (the default) means the service's own run.app address, which is known before the service exists (https://NAME-PROJECTNUMBER.REGION.run.app). Set it to override, for example for a load balancer's address. ALLOWED_HOSTS and CSRF_TRUSTED_ORIGINS follow it."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.public_base_url == null || can(regex("^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?$", coalesce(var.public_base_url, "x")))
+    error_message = "public_base_url must be an https:// address with a host name only: no port, path or trailing slash."
+  }
+}
+
+variable "custom_domain" {
+  description = "A domain name to serve the site on, for example \"logistics.example.edu.sg\", as the public address (unless public_base_url is set). Null means the run.app address. Setting it only changes the settings the application is given; Cloud Run does not answer for the domain until you map it: create_domain_mapping, or a load balancer (README.md, \"Custom domain\")."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.custom_domain == null || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", coalesce(var.custom_domain, "x")))
+    error_message = "custom_domain must be a lower-case domain name such as logistics.example.edu.sg."
+  }
+}
+
+variable "create_domain_mapping" {
+  description = "Create a Cloud Run domain mapping for custom_domain. Domain mappings are a preview feature of Cloud Run with limits (only some regions, extra latency, no IAP or CDN): read the notes in README.md first. The domain must already be verified for the account that runs Terraform. The DNS records to create come out as the dns_records output."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.create_domain_mapping || var.custom_domain != null
+    error_message = "create_domain_mapping needs custom_domain."
+  }
+}
+
+variable "extra_allowed_hosts" {
+  description = "Host names to add to ALLOWED_HOSTS besides the public address, the run.app address and the candidate tag's address, which are always there. A leading dot allows the name and every subdomain."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for host in var.extra_allowed_hosts : can(regex("^\\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$", host))])
+    error_message = "Every extra_allowed_hosts entry must be a lower-case host name, optionally with a leading dot."
+  }
+}
+
+# --- Application settings (plain environment variables) ----------------------------------------
+
+variable "microsoft_tenant_id" {
+  description = "The Entra directory (tenant) ID (MS_TENANT_ID). Not a secret. Blank until the app registration exists: sign-in and Graph email stay off until the tenant ID, the client ID and the client secret are all set."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]*$", var.microsoft_tenant_id))
+    error_message = "microsoft_tenant_id must be a directory ID or domain, with no spaces."
+  }
+}
+
+variable "microsoft_client_id" {
+  description = "The Entra app registration's application (client) ID (MS_CLIENT_ID). Not a secret. Register the redirect URI from the microsoft_redirect_uri output on the app registration."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]*$", var.microsoft_client_id))
+    error_message = "microsoft_client_id must be an application ID, with no spaces."
+  }
+}
+
+variable "email_from_name" {
+  description = "The display name on the application's emails (EMAIL_FROM_NAME)."
+  type        = string
+  default     = "NTUSU LogisticsTracker"
+}
+
+variable "email_from_address" {
+  description = "The sender address (EMAIL_FROM_ADDRESS): a mailbox in the tenant, which the app registration's Mail.Send application permission may send as. Blank until you have one: email stays off."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.email_from_address == "" || can(regex("^[^@\\s]+@[^@\\s]+$", var.email_from_address))
+    error_message = "email_from_address must be blank or an email address."
+  }
+}
+
+variable "initial_admin_email" {
+  description = "The email address invited as the first administrator when the migrate job finds no administrator (INITIAL_ADMIN_EMAIL). That person signs in with Microsoft and invites everyone else."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.initial_admin_email == "" || can(regex("^[^@\\s]+@[^@\\s]+$", var.initial_admin_email))
+    error_message = "initial_admin_email must be blank or an email address."
+  }
+}
+
+variable "mcp_enabled" {
+  description = "Serve the AI assistant endpoint at /api/mcp (MCP_ENABLED). False answers 404 to everyone; keys stay valid and work again when it is true."
+  type        = bool
+  default     = true
+}
+
+variable "mcp_rate_limit_per_minute" {
+  description = "Requests per access key per minute at /api/mcp (MCP_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. It is counted in each gunicorn worker's own memory, so on Cloud Run the real ceiling is this times workers times instances (README.md, \"Limits\")."
+  type        = number
+  default     = 120
+
+  validation {
+    condition     = var.mcp_rate_limit_per_minute >= 0 && floor(var.mcp_rate_limit_per_minute) == var.mcp_rate_limit_per_minute
+    error_message = "mcp_rate_limit_per_minute must be a whole number, 0 or more."
+  }
+}
+
+# --- Cloud Run jobs and Cloud Scheduler -----------------------------------------------------------
+
+variable "jobs_cpu" {
+  description = "vCPUs for the migrate and worker jobs."
+  type        = string
+  default     = "1"
+
+  validation {
+    condition     = contains(["1", "2", "4", "6", "8"], var.jobs_cpu)
+    error_message = "jobs_cpu must be \"1\", \"2\", \"4\", \"6\" or \"8\"."
+  }
+}
+
+variable "jobs_memory" {
+  description = "Memory for the migrate and worker jobs. Neither decodes photos, so this is Django and its imports; the second generation (all jobs run on it) needs at least 512Mi."
+  type        = string
+  default     = "512Mi"
+
+  validation {
+    condition     = can(regex("^[0-9]+(Mi|Gi)$", var.jobs_memory)) && (endswith(var.jobs_memory, "Gi") ? tonumber(trimsuffix(var.jobs_memory, "Gi")) * 1024 : tonumber(trimsuffix(var.jobs_memory, "Mi"))) >= 512
+    error_message = "jobs_memory must be a whole number of Mi or Gi, at least 512Mi."
+  }
+}
+
+variable "migrate_job_timeout_seconds" {
+  description = "How long the migrate job may run before Cloud Run stops it (60 to 86400). Each migration is one database transaction, so a job that is stopped leaves the schema as it was; but a long data migration needs more than the default 15 minutes."
+  type        = number
+  default     = 900
+
+  validation {
+    condition     = var.migrate_job_timeout_seconds >= 60 && var.migrate_job_timeout_seconds <= 86400 && floor(var.migrate_job_timeout_seconds) == var.migrate_job_timeout_seconds
+    error_message = "migrate_job_timeout_seconds must be a whole number from 60 to 86400."
+  }
+}
+
+variable "worker_job_timeout_seconds" {
+  description = "How long one worker pass may run before Cloud Run stops it (60 to 86400). A pass is the due scheduled jobs and at most 50 emails, normally a few seconds; one that is cut off stops after the item in hand and the next minute's pass does the rest."
+  type        = number
+  default     = 300
+
+  validation {
+    condition     = var.worker_job_timeout_seconds >= 60 && var.worker_job_timeout_seconds <= 86400 && floor(var.worker_job_timeout_seconds) == var.worker_job_timeout_seconds
+    error_message = "worker_job_timeout_seconds must be a whole number from 60 to 86400."
+  }
+}
+
+variable "worker_schedule" {
+  description = "How often Cloud Scheduler starts a worker pass, in cron format. Every minute (the default) is the shortest Scheduler allows, and is what the reminder and email delivery timing assumes. Passes may overlap; the code makes that safe."
+  type        = string
+  default     = "* * * * *"
+}
+
+variable "worker_schedule_enabled" {
+  description = "Whether Cloud Scheduler is running the worker job. True is right once the application image is deployed. Until then the job runs the placeholder image and every execution fails (expected, harmless); set this to false for the first apply to avoid the noise, and true again after the first deploy. Forgetting to turn it back on means no email is ever sent, so the default is true."
+  type        = bool
+  default     = true
+}
+
+variable "scheduler_region" {
+  description = "The region of the Cloud Scheduler job, if Cloud Scheduler is not available in var.region. It need not match the Cloud Run region. Null means var.region."
+  type        = string
+  default     = null
+}
