@@ -8,6 +8,7 @@ import {
   createAnnouncer,
   planUploads,
   uploadFailedAnnouncement,
+  uploadPercent,
   uploadedAnnouncement,
   uploadingAnnouncement,
 } from "@/lib/images";
@@ -20,6 +21,8 @@ export interface UploadEntry {
   name: string;
   size: number;
   status: UploadStatus;
+  /** How much of it has been sent, 0 to 100, while it uploads; undefined until the browser says. */
+  progress?: number;
   /** Why it failed (for `error`). */
   message?: string;
 }
@@ -76,7 +79,17 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
         try {
           const body = new FormData();
           body.append("file", file);
-          await postForm<ItemImage>(`/api/v1/items/${itemId}/images/`, body);
+          // The browser reports progress many times a second; the row only needs to change when the
+          // whole percent does. It is never said aloud: only the start and the end are (see `announce`).
+          let shown: number | undefined;
+          await postForm<ItemImage>(`/api/v1/items/${itemId}/images/`, body, {
+            onProgress: ({ loaded, total }) => {
+              const percent = uploadPercent(loaded, total);
+              if (percent === shown) return;
+              shown = percent;
+              patch(id, { progress: percent });
+            },
+          });
           // Wait for the page's data to catch up, so the new photo is there when this row says "Added"
           // and the number of free places is right for the next batch.
           await Promise.all([

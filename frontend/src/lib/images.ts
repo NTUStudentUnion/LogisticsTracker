@@ -207,6 +207,34 @@ export function batchAnnouncement(
   return parts.join(" ");
 }
 
+/**
+ * How much of an upload has gone, as a whole percent from 0 to 100. It rounds down, so it is 100 only
+ * once every byte has been sent. A size that is not known (zero, not a number) counts as 0.
+ */
+export function uploadPercent(loaded: number, total: number): number {
+  if (!Number.isFinite(loaded) || !Number.isFinite(total) || total <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.floor((loaded / total) * 100)));
+}
+
+/**
+ * The percent a progress bar hands to assistive technology: in steps of `step` (ten by default), so a
+ * screen reader that reads out every change in a progress bar says something about once in ten, not at
+ * every per cent. The bar's width, and the words beside it, use the exact figure.
+ */
+export function coarsePercent(percent: number, step = 10): number {
+  return Math.min(100, Math.floor(Math.max(0, percent) / step) * step);
+}
+
+/**
+ * The words for a file on its way, beside its bar. `percent` is how much has gone (`undefined` before the
+ * browser has said). At 100 every byte has been sent but the server is still reading the photo and
+ * making its two sizes, which can take a moment, so it says so instead of leaving a full bar unexplained.
+ */
+export function uploadProgressText(percent: number | undefined): string {
+  if (percent === undefined) return "Uploading";
+  return percent >= 100 ? "Processing the photo" : `Uploading ${percent}%`;
+}
+
 /** What a screen reader hears when a file starts uploading, finishes, or is refused by the server. */
 export const uploadingAnnouncement = (name: string) => `Uploading ${name}.`;
 export const uploadedAnnouncement = (name: string) => `${name} added.`;

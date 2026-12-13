@@ -1091,10 +1091,21 @@ it checks what ships. Status tones are also held apart from one another by a col
   are sent **one at a time**, in the order chosen, so photos land in that order and the server's item lock
   is never contended, and every file keeps its own status and error in a list (errors stay until
   dismissed; finished uploads tidy themselves away). The queue runs on `postForm` in `api/client.ts`: the
-  typed client only sends JSON, so uploads use `fetch` with a `FormData` body, the same `X-CSRFToken` header
-  and the same 401 handling, and no `Content-Type` (the browser adds the multipart boundary). `fetch` cannot
-  report upload progress, so a file shows "Uploading" with an indeterminate bar, then "Added" or the reason it
-  was refused. Progress is also announced in a polite live region. A live region speaks only the text it
+  typed client only sends JSON, and `fetch` cannot report how much of an upload has gone, so uploads use
+  `XMLHttpRequest` with a `FormData` body (`upload.onprogress` gives the bytes sent), the same `X-CSRFToken`
+  header and the same 401 handling and `ApiError`s as before, and no `Content-Type` (the browser adds the
+  multipart boundary). A file shows a **determinate bar** with its percent ("Uploading 42%"), then
+  "Processing the photo" at 100 (every byte is sent but the server is still decoding it and making its
+  two sizes; the bar pulses), then "Added" or the reason it was refused. Until the browser has reported
+  anything (or if it cannot tell the size) the bar is the old pulsing one with no percent. The bar is a
+  proper `role="progressbar"` (`aria-valuemin`, `aria-valuemax`, `aria-valuenow`, `aria-valuetext`), but
+  `aria-valuenow` moves in **steps of ten** (`coarsePercent`) so a screen reader that reads out changes
+  in a progress bar is not made to say every per cent; the width and the visible words use the exact
+  figure, and the hook re-renders only when the whole percent changes. **Progress is never put in the
+  live region**: only the start and the end of each file are announced, as before (`uploadPercent`,
+  `coarsePercent` and `uploadProgressText` are in `lib/images.ts`, tested). There is no cancel: nothing
+  here ever had one (the queue stops if the page is left and the upload in flight finishes), so none was
+  added. A polite live region announces the start and end of each file. A live region speaks only the text it
   ends up holding, and the hook sets several messages in one synchronous run (the batch summary then the
   first "Uploading ...", or "a.jpg added." then the next file's "Uploading ..."), so every announcement goes
   through `createAnnouncer` (`lib/images.ts`), which joins what is said in one run into a single message.
@@ -1473,7 +1484,9 @@ are keyed by string) and this table.
     the steps on the older protocol revision and a third takes a storage request from request to take-out.
   - **No test runs a real MCP client, and none reads `docs/mcp.md`**; see "Trying it by hand" in section 7
     for what was run by hand and what was not.
-- Frontend: Vitest for pure logic (`src/**/*.test.ts`; the environment is Node, so no DOM). Verify
+- Frontend: Vitest for pure logic (`src/**/*.test.ts`; the environment is Node, so no DOM; a test that
+  needs a browser object stubs it, as `api/client.test.ts` does with a fake `XMLHttpRequest`, `document`
+  and `window` for `postForm`). Verify
   pages in a browser against the dev stack (`docker compose up`). The access key helpers
   (`lib/accessKeys.test.ts`) and the audit `via` parser (`lib/audit.test.ts`) are pure, so they are
   tested; the card and the dialog were checked by hand in a browser (light, dark, phone width, the empty
@@ -1851,10 +1864,13 @@ alike.
 - **Tailwind classes conflict silently.** Use `cn()` so a later `w-56` beats an earlier `w-full`.
 - **Hooks in loops.** `yarn lint` (react-hooks rules) catches these; keep it green.
 - **Uploads are multipart, so the typed JSON client cannot send them.** The typed `api` client is JSON
-  only, so a photo upload goes through `postForm` in `api/client.ts`: a `fetch` with a `FormData` body,
-  the `X-CSRFToken` header and the 401 handling (do not set `Content-Type` yourself, the browser adds
-  the boundary). `fetch` has no upload progress events; if byte-level progress is ever wanted, that
-  needs `XMLHttpRequest` (`upload.onprogress`) in its place.
+  only, so a photo upload goes through `postForm` in `api/client.ts`: an `XMLHttpRequest` with a
+  `FormData` body, the `X-CSRFToken` header and the 401 handling (do not set `Content-Type` yourself, the
+  browser adds the boundary). It is XHR because `fetch` has no upload progress events and the gallery
+  shows a real percent (`onProgress`, from `upload.onprogress`). Leave `withCredentials` alone: for
+  the same origin cookies are sent by default, which is what `credentials: "same-origin"` meant.
+  `api/client.test.ts` drives it with a fake `XMLHttpRequest` (the tests run in Node): headers, no
+  `Content-Type`, progress, every `ApiError` shape and the 401 event.
 - **Do not use `autoFocus` inside a dialog.** `useRestoreFocus` (used by `Modal`) remembers the element
   that had focus when Radix mounts the dialog's focus scope, and React runs `autoFocus` just before
   that, so it would remember the dialog's own field and focus could not return to the button that
@@ -2066,8 +2082,9 @@ Recorded so they can be revisited; none contradict section 2.
 - The photo gallery reorders with explicit *Move earlier* / *Move later* buttons and sends the whole new
   order each time, rather than drag and drop: buttons work by keyboard and on a phone, and the server
   already takes a complete ordered list. Uploads are sent one at a time (in the order chosen, so the
-  photos land in that order and the item lock is never contended) with `fetch`, which gives each file a
-  status and an indeterminate bar rather than a byte count. The lightbox's open photo is local state,
+  photos land in that order and the item lock is never contended) with `XMLHttpRequest`, which gives each
+  file a status and a bar with a real percent (`fetch` could only give an indeterminate one). The
+  lightbox's open photo is local state,
   not part of the URL. Item thumbnails are hidden in the loan picker on a phone, where the name needs
   the room.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so

@@ -2,7 +2,14 @@ import { CircleCheck, Clock, ImagePlus, LoaderCircle, TriangleAlert, X } from "l
 import { useRef, useState, type DragEvent } from "react";
 import type { ItemDetail } from "@/api/types";
 import { Button, cn } from "@/components/ui";
-import { ACCEPT_ATTRIBUTE, MAX_IMAGES_PER_ITEM, MAX_UPLOAD_BYTES, formatFileSize } from "@/lib/images";
+import {
+  ACCEPT_ATTRIBUTE,
+  MAX_IMAGES_PER_ITEM,
+  MAX_UPLOAD_BYTES,
+  coarsePercent,
+  formatFileSize,
+  uploadProgressText,
+} from "@/lib/images";
 import { plural } from "@/lib/format";
 import { usePhotoUploads, type UploadEntry } from "./usePhotoUploads";
 
@@ -13,9 +20,10 @@ function EntryRow({ entry, onDismiss }: { entry: UploadEntry; onDismiss: () => v
     done: <CircleCheck className="size-4 text-tone-teal-ink" aria-hidden />,
     error: <TriangleAlert className="size-4 text-danger" aria-hidden />,
   }[entry.status];
+  const sent = entry.progress; // how much has gone, or undefined until the browser says
   const status = {
     waiting: "Waiting",
-    uploading: "Uploading",
+    uploading: uploadProgressText(sent),
     done: "Added",
     error: entry.message ?? "It could not be added.",
   }[entry.status];
@@ -37,13 +45,25 @@ function EntryRow({ entry, onDismiss }: { entry: UploadEntry; onDismiss: () => v
           {status}
         </p>
         {entry.status === "uploading" && (
+          // A determinate bar once the browser reports progress. A screen reader is told in steps of ten
+          // per cent (`coarsePercent`), not at every one, and the bar is a pulse while the server is
+          // reading the photo (every byte sent) or before the first report.
           <div
             role="progressbar"
             aria-label={`Uploading ${entry.name}`}
-            aria-valuetext="Uploading"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={sent === undefined ? undefined : coarsePercent(sent)}
+            aria-valuetext={sent === undefined ? "Uploading" : uploadProgressText(coarsePercent(sent))}
             className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-hover"
           >
-            <div className="h-full w-full animate-pulse rounded-full bg-brand-solid" />
+            <div
+              style={{ width: `${sent ?? 100}%` }}
+              className={cn(
+                "h-full rounded-full bg-brand-solid transition-[width] duration-200 ease-out",
+                (sent === undefined || sent >= 100) && "animate-pulse",
+              )}
+            />
           </div>
         )}
       </div>

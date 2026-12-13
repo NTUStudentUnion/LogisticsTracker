@@ -95,29 +95,68 @@ export async function call<T>(
   return result.data as T;
 }
 
+/** How much of an upload has gone: bytes sent so far, and the size of the whole request body. */
+export interface UploadProgress {
+  loaded: number;
+  total: number;
+}
+
+export interface PostFormOptions {
+  /** Called as the body is sent, a few times a second at most. Not called if the size is not known. */
+  onProgress?: (progress: UploadProgress) => void;
+}
+
+const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
+
+/** The parsed JSON of a reply, or `undefined` when it is not JSON (a web server's error page, say). */
+function parseJson(text: string): { value: unknown } | undefined {
+  try {
+    return { value: JSON.parse(text) as unknown };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * POST a `FormData` body (a file upload) and return the JSON reply, or throw an `ApiError`. The typed
- * client above sends JSON only, so uploads use `fetch` directly, with the same CSRF header and the same
- * 401 handling. Do not set `Content-Type`: the browser adds it, with the multipart boundary.
+ * client above sends JSON only, and `fetch` cannot report how much of an upload has gone, so uploads use
+ * `XMLHttpRequest`, whose `upload.onprogress` can (`onProgress`). Everything else is as it was with
+ * `fetch`: the same CSRF header, the same 401 handling and the same `ApiError`s (a refusal from the API,
+ * or a web server's `413` page). Do not set `Content-Type`: the browser adds it, with the multipart
+ * boundary. Cookies go with it for the same origin only (the request's default, as `fetch`'s
+ * `credentials: "same-origin"`), so `withCredentials` is left alone.
  */
-export async function postForm<T>(url: string, body: FormData): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method: "POST",
-      body,
-      credentials: "same-origin",
-      headers: { Accept: "application/json", "X-CSRFToken": csrfToken() },
-    });
-  } catch {
-    throw new ApiError(0, "Could not reach the server. Check your connection and try again.");
-  }
-  if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORISED_EVENT));
-  if (!response.ok) {
-    const error: unknown = await response.json().catch(() => undefined);
-    throw describe(error, response.status);
-  }
-  return (await response.json()) as T;
+export function postForm<T>(url: string, body: FormData, options: PostFormOptions = {}): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open("POST", url);
+    request.setRequestHeader("Accept", "application/json");
+    request.setRequestHeader("X-CSRFToken", csrfToken());
+    request.responseType = "text";
+
+    const { onProgress } = options;
+    if (onProgress) {
+      request.upload.onprogress = (event) => {
+        if (event.lengthComputable) onProgress({ loaded: event.loaded, total: event.total });
+      };
+    }
+
+    const unreachable = () => reject(new ApiError(0, UNREACHABLE));
+    request.onerror = unreachable;
+    request.ontimeout = unreachable;
+    request.onabort = unreachable;
+    request.onload = () => {
+      const { status } = request;
+      if (status === 0) return unreachable();
+      if (status === 401) window.dispatchEvent(new Event(UNAUTHORISED_EVENT));
+      const reply = parseJson(request.responseText);
+      if (status < 200 || status > 299) return reject(describe(reply?.value, status));
+      if (!reply) return reject(new ApiError(status, "The reply from the server could not be read."));
+      resolve(reply.value as T);
+    };
+
+    request.send(body);
+  });
 }
 
 export function errorMessage(error: unknown): string {

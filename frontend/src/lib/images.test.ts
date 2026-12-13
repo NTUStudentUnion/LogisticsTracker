@@ -5,6 +5,7 @@ import {
   MAX_UPLOAD_BYTES,
   batchAnnouncement,
   canMove,
+  coarsePercent,
   createAnnouncer,
   formatFileSize,
   lightboxStep,
@@ -14,6 +15,8 @@ import {
   photoProblem,
   planUploads,
   uploadFailedAnnouncement,
+  uploadPercent,
+  uploadProgressText,
   uploadedAnnouncement,
   uploadingAnnouncement,
 } from "./images";
@@ -289,6 +292,72 @@ describe("batchAnnouncement", () => {
         "2 more photos did not fit. Delete a photo to make room for them. " +
         "1 file cannot be added. The Uploads list says why.",
     );
+  });
+});
+
+describe("uploadPercent", () => {
+  it("is the whole percent that has been sent", () => {
+    expect(uploadPercent(0, 1000)).toBe(0);
+    expect(uploadPercent(250, 1000)).toBe(25);
+    expect(uploadPercent(500, 1000)).toBe(50);
+    expect(uploadPercent(1000, 1000)).toBe(100);
+  });
+
+  it("rounds down, so 100 means every byte has gone", () => {
+    expect(uploadPercent(999, 1000)).toBe(99);
+    expect(uploadPercent(9999, 10000)).toBe(99);
+    expect(uploadPercent(1, 1000)).toBe(0);
+  });
+
+  it("stays between 0 and 100 whatever the browser reports", () => {
+    expect(uploadPercent(1200, 1000)).toBe(100);
+    expect(uploadPercent(-5, 1000)).toBe(0);
+  });
+
+  it("counts an unknown size as nothing sent", () => {
+    expect(uploadPercent(10, 0)).toBe(0);
+    expect(uploadPercent(10, Number.NaN)).toBe(0);
+    expect(uploadPercent(Number.NaN, 10)).toBe(0);
+    expect(uploadPercent(10, Number.POSITIVE_INFINITY)).toBe(0);
+  });
+});
+
+describe("coarsePercent", () => {
+  it("moves in steps of ten by default, so a screen reader is not told every per cent", () => {
+    expect(coarsePercent(0)).toBe(0);
+    expect(coarsePercent(9)).toBe(0);
+    expect(coarsePercent(10)).toBe(10);
+    expect(coarsePercent(57)).toBe(50);
+    expect(coarsePercent(99)).toBe(90);
+    expect(coarsePercent(100)).toBe(100);
+  });
+
+  it("changes only once every ten per cent over a whole upload", () => {
+    const seen = new Set<number>();
+    for (let percent = 0; percent <= 100; percent += 1) seen.add(coarsePercent(percent));
+    expect([...seen]).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
+  });
+
+  it("takes another step, and never goes outside 0 to 100", () => {
+    expect(coarsePercent(57, 25)).toBe(50);
+    expect(coarsePercent(150)).toBe(100);
+    expect(coarsePercent(-4)).toBe(0);
+  });
+});
+
+describe("uploadProgressText", () => {
+  it("shows the per cent while the file is being sent", () => {
+    expect(uploadProgressText(0)).toBe("Uploading 0%");
+    expect(uploadProgressText(42)).toBe("Uploading 42%");
+    expect(uploadProgressText(99)).toBe("Uploading 99%");
+  });
+
+  it("says the server is working once every byte has gone", () => {
+    expect(uploadProgressText(100)).toBe("Processing the photo");
+  });
+
+  it("says only that it is uploading until the browser has reported anything", () => {
+    expect(uploadProgressText(undefined)).toBe("Uploading");
   });
 });
 
