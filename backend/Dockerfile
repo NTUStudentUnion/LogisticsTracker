@@ -9,6 +9,11 @@
 
 ARG PYTHON_VERSION=3.13
 
+# uv is a stage of its own, not a `COPY --from=image:tag`: Dependabot's docker ecosystem reads `FROM` lines
+# and does not read the image named in a COPY, so a version written there would never be updated.
+# deploy/gcp/Dockerfile names the same version (a test, apps/core/tests/test_tool_pins.py, keeps them equal).
+FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
+
 FROM python:${PYTHON_VERSION}-slim-bookworm AS base
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -16,7 +21,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     PATH="/opt/venv/bin:${PATH}"
-COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /uvx /bin/
+COPY --from=uv /uv /uvx /bin/
 WORKDIR /app
 
 # ---- dev --------------------------------------------------------------------------------------

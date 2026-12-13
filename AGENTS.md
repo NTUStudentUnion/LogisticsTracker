@@ -304,13 +304,15 @@ version has **one home that it does read**, and everything else derives from tha
 |---|---|---|
 | Terraform CLI, actionlint, ShellCheck | `.github/ci-tools/Dockerfile`: one `FROM <image>:<tag> AS <name>` line each (its own `docker` entry in `dependabot.yml`, its own pull request, commit prefix `ci(deps)`) | `sh .github/ci-tools/image.sh NAME` prints the image (`--tag` prints just the tag). `ci.yml` runs actionlint and ShellCheck with it and hands the tag to `hashicorp/setup-terraform`; the commands in this file and the guides use it too |
 | PostgreSQL that CI tests against | the `db` service of `compose.yaml` (the `docker-compose` entry; `compose.prod.yaml` must name the same image) | the `backend`, `contract` and `image` jobs run `docker compose up --detach --wait db` instead of a `services:` container, so CI tests the version development runs |
+| uv in the images | a `FROM ghcr.io/astral-sh/uv:<version> AS uv` stage in `backend/Dockerfile` and in `deploy/gcp/Dockerfile` | `COPY --from=uv` (the same grouped docker pull request bumps both; the test requires them to agree) |
 | Terraform's lower bound | `required_version` in `deploy/gcp/terraform/versions.tf` (a range, not a pin) | the pinned Terraform must satisfy it; the guides say "Terraform 1.9 or newer", which must be what it says |
 
 `backend/apps/core/tests/test_tool_pins.py` enforces this: the tracked file pins exactly the tools that are used,
 each with a literal tag; no workflow or document types `hashicorp/terraform:...`, `rhysd/actionlint:...` or
 `koalaman/shellcheck:...`; no workflow names an image by hand (a heuristic over `docker run` lines and
 `image:`/`container:` keys); the two Compose files name one PostgreSQL and the CI jobs that need a database
-start it; the pinned Terraform satisfies `required_version` and the guides' "or newer" matches it; and
+start it; the pinned Terraform satisfies `required_version` and the guides' "or newer" matches it; the two
+Dockerfiles that install Python packages name one uv and every `COPY --from=` names a stage; and
 `dependabot.yml` has an entry for every directory that holds a Dockerfile and for the Compose files. **To add a
 tool:** add a `FROM` line to `.github/ci-tools/Dockerfile`, use it through `image.sh`, and add its name to
 `EXPECTED_TOOLS` in that test. Floating major tags in one-off commands in these guides (`alpine:3`,
@@ -1656,7 +1658,8 @@ and `ALLOWED_HOSTS`; production refuses the development `SECRET_KEY`. Cookies ar
 **The Cloud Run image** (`deploy/gcp/Dockerfile`, built from the repository root) is a second way to run
 the same code, not a replacement for the Compose stack: one container with Django (gunicorn, `gunicorn.conf.py`)
 serving the API and the built SPA, so there is no Caddy. Stages: `web` (`yarn build`, then
-`precompress.mjs`), `python-base` (the digest-pinned python 3.13-slim that the next two both start from), `venv`
+`precompress.mjs`), `python-base` (the digest-pinned python 3.13-slim that `venv` and `runtime` both start from),
+`uv` (the version-pinned uv image, a stage so Dependabot can read it), `venv`
 (`uv sync --frozen --no-dev`), `runtime` (uid 10001, `HOME=/tmp`,
 `PORT=8080`, `SPA_DIST_DIR=/app/spa`, `collectstatic` and `compileall` done at build, `/app` owned by root so
 nothing can be written there). It writes **only to `/tmp`** and was run with `--read-only --tmpfs /tmp`. It has
@@ -2639,8 +2642,11 @@ Recorded so they can be revisited; none contradict section 2.
   docker pull request a week for the whole repository), which was judged right for the one image that ships
   without a person looking. `backend/Dockerfile` and `frontend/Dockerfile` keep their `ARG` version tags: they
   are the Compose builds (the self-hosted route and development), which nothing deploys automatically and
-  which this work was told to leave as they were. The `uv` image is pinned by version (`0.13.14`), not by
-  digest.
+  which this work was told to leave as they were. The `uv` image is pinned by version, not by digest, and as a
+  `FROM ghcr.io/astral-sh/uv:<version> AS uv` stage of each of those two Dockerfiles (`COPY --from=uv`), **not** as
+  `COPY --from=ghcr.io/astral-sh/uv:<version>`: Dependabot's docker parser reads `FROM` lines only, so the version
+  written in a `COPY` was frozen. Both Dockerfiles name the same version and `test_tool_pins.py` keeps them
+  equal and fails any `COPY --from=` that names an image instead of a stage.
 - **The deploy job skips when unconfigured, with a notice job to say so**, rather than failing: the workflow can
   be merged before the Google Cloud side exists, a forgotten variable is then a red run (not a silent skip), and
   the summary says which of the two it is.

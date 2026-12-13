@@ -11,8 +11,8 @@
 # The existing backend/Dockerfile and frontend/Dockerfile are unchanged; the Compose stacks still use
 # them. The root .dockerignore belongs to this build.
 #
-# Stages: web (build and precompress the SPA) -> python-base -> venv (Python dependencies) -> runtime (what
-# ships).
+# Stages: web (build and precompress the SPA) -> python-base, uv -> venv (Python dependencies) -> runtime
+# (what ships).
 #
 # Runs as uid 10001 and writes nowhere but /tmp, so it works with a read-only root file system.
 
@@ -24,6 +24,9 @@
 #     Cloud Run image job, runs against. The digests are the multi-platform index's, so amd64 and arm64
 #     both work.
 # To change one by hand: `docker buildx imagetools inspect python:3.13-slim-bookworm` prints the digest.
+# uv is a stage of its own (below) for the same reason: Dependabot reads `FROM` lines, not the image named in
+# a `COPY --from=`. It is pinned by version, not by digest, and backend/Dockerfile names the same version
+# (apps/core/tests/test_tool_pins.py keeps them equal).
 # The Python base is one stage (python-base) so that the virtualenv built in `venv` and the interpreter
 # that runs it in `runtime` can never be different versions.
 
@@ -46,13 +49,16 @@ RUN node /tmp/precompress.mjs dist
 # ---- python-base: the one Python that builds and runs the application --------------------------
 FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS python-base
 
+# ---- uv: the package manager, copied into venv (not into the image that ships) ------------------
+FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
+
 # ---- venv: the production Python environment ----------------------------------------------------
 FROM python-base AS venv
 ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
     UV_PROJECT_ENVIRONMENT=/opt/venv
-COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /uvx /bin/
+COPY --from=uv /uv /uvx /bin/
 WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \

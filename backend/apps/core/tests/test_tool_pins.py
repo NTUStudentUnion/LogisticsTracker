@@ -14,7 +14,8 @@ The rule these tests hold:
   `compose.prod.yaml` names the same image;
 * the pinned Terraform satisfies `required_version` in `deploy/gcp/terraform/versions.tf`, and the
   guides' "Terraform X or newer" says what that constraint says;
-* Dependabot is told to look at every Dockerfile and Compose file in the repository.
+* Dependabot is told to look at every Dockerfile and Compose file in the repository, and the uv that
+  the two Python images copy in is a `FROM` stage it can read (not a `COPY --from=image:tag`).
 
 They read the repository as text, so they need the whole repository: they are skipped where only
 `backend/` is mounted (the dev `api` container) and run in CI, and with the repository mounted
@@ -364,3 +365,40 @@ def test_the_ci_tools_get_a_pull_request_of_their_own_named_ci():
     entry = next(u for u in dependabot_updates() if u.get("directory") == "/.github/ci-tools")
     assert entry["package-ecosystem"] == "docker"
     assert entry["commit-message"]["prefix"] == "ci"
+
+
+# --- uv in the Dockerfiles ----------------------------------------------------------------------
+
+
+def dockerfiles() -> dict[str, str]:
+    return {
+        relative(path): text
+        for path, text in repository_files()
+        if re.search(r"dockerfile", path.name, re.I)
+    }
+
+
+def test_a_dockerfile_copies_from_a_stage_never_from_an_image_by_name():
+    # Dependabot reads `FROM image:tag` lines and does not read the image named in `COPY --from=`
+    # (dependabot-core's docker file parser has no COPY handling), so a version written there is
+    # frozen. A tool copied out of an image is a stage of its own: `FROM image:tag AS uv`.
+    problems = []
+    for name, text in dockerfiles().items():
+        stages = {
+            stage.lower() for stage in re.findall(r"^FROM\s.*\bAS\s+(\S+)\s*$", text, re.M | re.I)
+        }
+        for source in re.findall(r"^\s*COPY\s[^\n]*?--from=(\S+)", text, re.M):
+            if source.lower() not in stages:
+                problems.append(f"{name}: COPY --from={source}")
+    assert not problems, f"name a stage, not an image, so Dependabot can see it: {problems}"
+
+
+def test_the_dockerfiles_that_install_python_packages_name_one_uv():
+    found = {
+        name: re.search(r"^FROM ghcr\.io/astral-sh/uv:(\S+) AS uv\s*$", text, re.M)
+        for name, text in dockerfiles().items()
+        if name in ("backend/Dockerfile", "deploy/gcp/Dockerfile")
+    }
+    assert set(found) == {"backend/Dockerfile", "deploy/gcp/Dockerfile"}
+    assert all(found.values()), f"each needs `FROM ghcr.io/astral-sh/uv:<version> AS uv`: {found}"
+    assert len({match[1] for match in found.values()}) == 1, "the two Dockerfiles name different uv"
