@@ -129,7 +129,7 @@ class TestDiscovery:
         assert response["Content-Type"].startswith("application/json")
         assert response.json() == {
             "resource": "https://tracker.example.org/api/mcp",
-            "resource_name": "NTUSU Store Room Logistics",
+            "resource_name": "NTUSU Logistics Tracker",
             "authorization_servers": ["https://tracker.example.org"],
             "bearer_methods_supported": ["header"],
             "scopes_supported": ["mcp:read", "mcp:act"],

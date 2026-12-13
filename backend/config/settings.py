@@ -207,7 +207,7 @@ REST_FRAMEWORK = {
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "NTUSU LogisticsTracker API",
-    "DESCRIPTION": "Internal store-room logistics tracker for the NTU Students' Union.",
+    "DESCRIPTION": "Internal logistics tracker for the NTU Students' Union.",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,

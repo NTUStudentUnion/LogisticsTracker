@@ -164,7 +164,7 @@ def protected_resource_metadata_url() -> str:
 def protected_resource_metadata() -> dict:
     return {
         "resource": resource_url(),
-        "resource_name": "NTUSU Store Room Logistics",
+        "resource_name": "NTUSU Logistics Tracker",
         "authorization_servers": [issuer()],
         "bearer_methods_supported": ["header"],
         "scopes_supported": list(SCOPES_SUPPORTED),

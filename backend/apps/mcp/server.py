@@ -42,7 +42,7 @@ SERVER_TITLE = "NTUSU LogisticsTracker"
 SERVER_VERSION = "1.0.0"
 
 INSTRUCTIONS = (
-    "This server is the store-room logistics tracker of the NTU Students' Union: the equipment the "
+    "This server is the Logistics Tracker of the NTU Students' Union: the equipment the "
     "union owns, loans of it to committees, and what committees keep in storage. You act as the "
     "person who created this access key, with exactly their permissions; tools you are not "
     "allowed to use are not listed.\n\n"
