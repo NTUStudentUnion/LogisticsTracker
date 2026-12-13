@@ -1549,7 +1549,7 @@ The pipeline as a whole was then checked end to end as far as it can be without 
 in `ALLOWED_HOSTS` (`/api/health`, `/healthz` and `/api/live` `200`, every other path `400`; `/` was the liveness
 probe before this check found that), `/api/live` answering `200` while the database was stopped
 (`/api/health` `503`), the worker job's exact command (exit 0, and exit 1 when the database cannot be reached),
-`release.sh` against the fake `gcloud` (128 of 128 under busybox `ash` and under `dash`), `actionlint`, `shellcheck`
+`release.sh` against the fake `gcloud` (197 of 197 under busybox `ash` and under `dash`), `actionlint`, `shellcheck`
 and `terraform fmt`, `validate` and `test` (21 runs), every `gcloud` flag in the scripts, workflows and
 documents against `gcloud` 595.0.0's `--help`, every `uses:` tag and `with:` input against the action's own
 `action.yml`, every repository path in the documents, and `apps/core/tests/test_deploy_contract.py` (section 12).
@@ -1620,16 +1620,36 @@ did not move (it is put back, and the run fails, if it did); (4) `smoke.sh` agai
 (6) `smoke.sh` against the service's own address, putting traffic back on the previous revision if that fails;
 (7) update the worker job's image. So **the previous revision keeps serving unless the new one passed its smoke
 test at both addresses**, and a failure at (7) leaves the new revision serving with the worker one release behind
-(the exit status is red). It never touches the service's IAM (`services update`, not `run deploy`, which can
+(the exit status is red). **A cancelled run is handled like a failure.** SIGTERM and SIGINT are trapped and
+turned into an `exit` (143 and 130), so the `EXIT` trap, `finish`, runs (dash, `/bin/sh` on Ubuntu, runs an
+`EXIT` trap only for an exit, never for death by a signal it has no trap for). `finish` puts traffic back on
+the previous revision when `unverified` is set and the run did not succeed. `unverified` is set **before** the
+`update-traffic` call of step 5 (a signal that arrives during a foreground call is acted on only after it
+returns, by which time the move may have happened) and cleared when the live smoke test passes, or when traffic
+has been put back (`restore_traffic` clears it first, so nothing retries behind its back) or is known not to have
+moved. So a stop between the move and a passed live check, whether a signal or a failure that has no explicit
+rollback (the service cannot be read, or reports no address), restores traffic, and a stop after it (the worker
+update) does not: undoing a revision that passed both smoke tests because one job update was cut short would be
+worse. The smoke tests run in the background and are waited for (`run_smoke`), because a shell acts on a trap
+while a foreground command runs only when it finishes and a smoke test can wait minutes for a cold start; the
+trap kills the one in hand. `finish` ignores further INT and TERM (the runner follows SIGINT with SIGTERM). What
+no test can show: whether GitHub's runner delivers either signal to the script when a run is cancelled, and a
+SIGKILL (the runner's last resort, or the job's timeout) runs nothing, so the script's header and the guide
+say to read where traffic is after a killed run. It never touches the service's IAM (`services update`, not `run deploy`, which can
 prompt about and set `--allow-unauthenticated`, a right the deployer does not have). It writes a Markdown summary
 to `$GITHUB_STEP_SUMMARY` (or the terminal) whatever happened, with the command to roll back by hand, and
 `revision` and `url` to `$GITHUB_OUTPUT`. `deploy/gcp/tests/release.test.sh` runs it against a fake `gcloud`
 that models the documented behaviour (including `--no-traffic` pinning traffic that followed `latest`) and
 proves each of: migrate fails (nothing deployed), the revision cannot start, the smoke test fails, traffic does
 not move, a promotion that does nothing or half-happens, the live smoke test failing (rolled back, and "could not
-be put back" said plainly), the worker update failing, and bad settings. It was checked by mutation (six
-deliberate breaks such as dropping `--no-traffic`, ignoring a failed smoke test, updating the worker early:
-each fails the suite) and under busybox `ash` and `dash`. The fake is the weak point: it is only as right as
+be put back" said plainly), the worker update failing, a run cancelled at each stage (the fake `gcloud` and fake
+smoke test send the script a real SIGTERM or SIGINT from inside the call it is waiting for, and the tests check
+the exit status, that the smoke test was stopped and not waited for, where traffic ended up and the summary), and
+bad settings. It was checked by mutation (six deliberate breaks such as dropping `--no-traffic`, ignoring a failed
+smoke test, updating the worker early, and for the signals six more: no restore in `finish`, a guard that is never
+cleared, a guard set only after the move, a smoke test run in the foreground, no `TERM` trap, a `finish` that does
+not ignore a second signal: each fails the suite) and under busybox `ash` and `dash`. The host's Git Bash has no
+`jq`, so run the suite in a container (a Debian image with `jq` gives `dash`, Alpine gives `ash`). The fake is the weak point: it is only as right as
 `gcloud ... --help` and the field names in its client library (`status.traffic[].revisionName/tag/url/percent`,
 checked against gcloud 595.0.0); **no real `gcloud run` command has been run against Google Cloud**.
 
@@ -1644,9 +1664,10 @@ checked against gcloud 595.0.0); **no real `gcloud run` command has been run aga
    reviewers and branch rules attach to it, and a required reviewer holds the job, and the deploy lock, until
    approved), `permissions: contents: read, id-token: write` (**the only job with `id-token: write`**; the
    workflow default is `contents: read`) and `concurrency: deploy-production` with `cancel-in-progress: false`:
-   one deploy at a time, a running one is never cancelled half way (a killed migration or traffic move is the
-   dangerous case), and of several waiting runs only the newest starts, which is fine because it contains the
-   others.
+   one deploy at a time, a running one is never cancelled half way by a newer push (a killed migration or
+   traffic move is the dangerous case; a person who cancels one by hand is covered by `release.sh`'s traps,
+   described above, within the limits stated there), and of several waiting runs only the newest starts, which
+   is fine because it contains the others.
 3. Steps: check the variables; checkout; `google-github-actions/auth` (Workload Identity Federation from the
    repository **variables**, `token_format: access_token`; **no secrets and no key file**); `setup-gcloud`;
    `docker/login-action` to `REGION-docker.pkg.dev` as `oauth2accesstoken` with that token; Buildx;
@@ -2411,6 +2432,15 @@ Recorded so they can be revisited; none contradict section 2.
   address after the move. The first protects users; the second proves the promotion itself and has an automatic
   rollback (traffic back to what served before). A check of the live address alone would let users meet a bad
   revision first.
+- **A cancelled release rolls back until the live check has passed, and not after.** Left alone, a cancel (a
+  person pressing Cancel, or the runner shutting down) ends the script where it stands, and between the traffic
+  move and the live check that leaves users on a revision nobody has verified: the very state the two smoke tests
+  exist to prevent. So the signals are trapped and `finish` restores traffic while `unverified` is set. The line
+  is drawn at the live check rather than at the end of the script because the worker update (step 7) is the one
+  step after it, and rolling a verified service back for a half-updated job would trade a small, safe lag for a
+  needless rollback. Not built: handling SIGKILL (impossible in a shell), or a separate watchdog (a Cloud Run job
+  or Scheduler entry that restores traffic if a release never finishes), which would be the next step if a killed
+  run ever matters.
 - **The worker job is updated last.** The worker shares the database with the service, so it must not run newer
   code until the service has been proved on it; if the update fails, the new revision is already serving and the
   run is red with the worker one release behind (the next push, or the rollback command, sorts it out). Updating

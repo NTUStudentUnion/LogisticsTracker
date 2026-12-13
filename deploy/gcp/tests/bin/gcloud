@@ -20,7 +20,14 @@
 # service_update, describe (every describe fails), leak_traffic (service update ignores --no-traffic),
 # no_tag_url, promote (update-traffic exits 1 without changing anything), promote_partial (changes traffic,
 # then exits 1), promote_noop (exits 0 without changing anything), restore (putting traffic back on the
-# original revisions fails), worker_update, same_revision (service update makes no new revision).
+# original revisions fails), worker_update, same_revision (service update makes no new revision),
+# no_live_url (describe reports no status.url), describe_moved (describe fails once traffic is not on the
+# original revisions).
+#
+# FAKE_SIGNAL, a comma-separated list of migrate_execute, promote, restore and worker_update, makes that call
+# do its work and then send release.sh the signal named by FAKE_SIGNAL_NAME (TERM by default, or INT), as a
+# cancelled workflow run would, while release.sh is waiting for the call. ("promote" signals only the call
+# that moves traffic to the candidate, "restore" only the one that puts it back on the original.)
 
 # The $names inside the single-quoted jq programs are jq variables, not shell ones.
 # shellcheck disable=SC2016
@@ -42,6 +49,14 @@ wants() {
 refuse() {
   echo "ERROR: (fake gcloud) $1" >&2
   exit 1
+}
+
+# signal_if NAME: act like a cancelled workflow run when FAKE_SIGNAL lists NAME. The parent of this process
+# is release.sh (these calls are made in the foreground, never inside $(...)).
+signal_if() {
+  case ,${FAKE_SIGNAL:-}, in
+    *,"$1",*) kill -s "${FAKE_SIGNAL_NAME:-TERM}" "$PPID" ;;
+  esac
 }
 
 unexpected() {
@@ -85,6 +100,9 @@ if wants leak_traffic; then leak=true; fi
 case "$area $verb" in
   "services describe")
     if wants describe; then refuse "describe failed"; fi
+    if wants describe_moved && [ "$(jq -r '.moved // false' "$state")" = true ]; then
+      refuse "describe failed after traffic moved"
+    fi
     jq '. as $s | {
       status: {
         latestCreatedRevisionName: $s.latest,
@@ -99,7 +117,8 @@ case "$area $verb" in
                url: "https://\(.key)---\($s.service)-\($s.number).\($s.region).run.app"}]
         )
       }
-    }' "$state" | if wants no_tag_url; then jq 'del(.status.traffic[].url)'; else cat; fi
+    }' "$state" | if wants no_tag_url; then jq 'del(.status.traffic[].url)'; else cat; fi |
+      if wants no_live_url; then jq 'del(.status.url)'; else cat; fi
     ;;
   "services update")
     if wants service_update; then refuse "the revision did not become ready"; fi
@@ -128,11 +147,13 @@ case "$area $verb" in
     fi
     if [ -n "$remove_tags" ]; then save --arg t "$remove_tags" 'del(.tags[$t])'; fi
     if [ -n "$to_revisions" ]; then
-      save --arg split "$to_revisions" '
+      save --arg split "$to_revisions" --arg original "$(jq -r '.original' "$state")" '
         .traffic = ($split | split(",") | map(split("=") | {key: .[0], value: (.[1] | tonumber)}) | from_entries)
+        | .moved = ($split != $original)
         | .latest_flag = false'
     fi
     if wants promote_partial; then refuse "update-traffic failed part way"; fi
+    if [ "$to_revisions" != "$(jq -r '.original' "$state")" ]; then signal_if promote; else signal_if restore; fi
     ;;
   "jobs update")
     case $name in
@@ -141,12 +162,18 @@ case "$area $verb" in
     esac
     [ -n "$image" ] || unexpected "jobs update without --image"
     save --arg job "$name" --arg image "$image" '.jobs[$job] = $image'
+    case $name in
+      *-worker) signal_if worker_update ;;
+    esac
     ;;
   "jobs execute")
     case $name in
       *-migrate) if wants migrate_execute; then refuse "The execution failed."; fi ;;
     esac
     save --arg job "$name" '.executions[$job] = ((.executions[$job] // 0) + 1)'
+    case $name in
+      *-migrate) signal_if migrate_execute ;;
+    esac
     ;;
   *) unexpected "$area $verb $name" ;;
 esac

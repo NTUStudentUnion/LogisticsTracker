@@ -6,7 +6,8 @@
 #   the revision fails   => traffic never moves
 #   smoke fails          => traffic never moves
 #   everything passes    => traffic moves, then the worker job is updated
-#   and every failure after traffic moved puts it back, or says plainly that it could not.
+#   and every failure after traffic moved puts it back, or says plainly that it could not,
+#   and so does a cancelled run (SIGTERM, SIGINT) until the live check has passed, after which it does not.
 #
 #   sh deploy/gcp/tests/release.test.sh
 #
@@ -48,7 +49,7 @@ scenario() { # scenario NAME [follows-latest]: a fresh fake Cloud Run with one r
   mkdir -p "$dir"
   FAKE_GCLOUD_DIR=$dir
   export FAKE_GCLOUD_DIR
-  unset FAKE_FAIL FAKE_SMOKE_FAIL GITHUB_ACTIONS
+  unset FAKE_FAIL FAKE_SMOKE_FAIL FAKE_SIGNAL FAKE_SMOKE_SIGNAL FAKE_SIGNAL_NAME GITHUB_ACTIONS
   GCP_WORKER_JOB=logistics-tracker-worker
   GCP_CANDIDATE_TAG=candidate
   export GCP_WORKER_JOB GCP_CANDIDATE_TAG
@@ -79,7 +80,9 @@ run_release() {
     esac
   done
   rc=0
+  started=$(date +%s)
   sh "$release" "$@" > "$dir/out" 2>&1 || rc=$?
+  elapsed=$(($(date +%s) - started))
 }
 
 pass() {
@@ -137,6 +140,20 @@ summary_has() {
 smoke_runs() { # smoke_runs COUNT
   if [ -f "$dir/smoke.log" ]; then n=$(wc -l < "$dir/smoke.log" | tr -d ' '); else n=0; fi
   equal "number of smoke tests" "$n" "$1"
+}
+
+finished_within() { # finished_within SECONDS: a signal is answered at once, not after the work in hand
+  if [ "$elapsed" -lt "$1" ]; then pass; else bad "release.sh took ${elapsed}s; it should have stopped within ${1}s (the fake smoke test runs for 25s)"; fi
+}
+
+smoke_stopped() { # release.sh told the smoke test it was waiting for to stop, and did not let it finish
+  n=0
+  while [ ! -f "$dir/smoke.terminated" ] && [ "$n" -lt 30 ]; do
+    sleep 0.1
+    n=$((n + 1))
+  done
+  if [ -f "$dir/smoke.terminated" ]; then pass; else bad "release.sh did not stop the smoke test it was waiting for"; fi
+  if [ -f "$dir/smoke.finished" ]; then bad "the smoke test ran to its end: release.sh waited for it"; else pass; fi
 }
 
 traffic_is() { # traffic_is JSON
@@ -332,6 +349,114 @@ traffic_is "{\"$new\":100}"
 job_image "$GCP_WORKER_JOB" hello
 output_has "The new revision is serving"
 summary_has "moved to $new"
+
+# --- A cancelled run ------------------------------------------------------------------------------
+# A cancelled workflow run sends the script SIGINT and then SIGTERM; the fakes send one at the moment
+# the scenario names, from inside the call release.sh is waiting for. The rule: if traffic was moved
+# and the live smoke test has not yet passed, put it back; after that, leave the new revision serving.
+
+scenario "cancelled while the live address is being tested"
+run_release FAKE_SMOKE_SIGNAL=live "$image"
+exit_status 143
+finished_within 15
+smoke_stopped
+traffic_is "{\"$old\":100}"
+not_called "run jobs update $GCP_WORKER_JOB"
+job_image "$GCP_WORKER_JOB" hello
+call_count "run services update-traffic" 2
+called "run services update-traffic $GCP_SERVICE --to-revisions $old=100"
+output_has "interrupted by SIGTERM during: smoke test of the live address"
+output_has "has not passed its live smoke test, so putting traffic back"
+summary_has "interrupted by SIGTERM during: smoke test of the live address"
+summary_has "put back on $old"
+
+scenario "SIGINT is handled like SIGTERM"
+run_release FAKE_SMOKE_SIGNAL=live FAKE_SIGNAL_NAME=INT "$image"
+exit_status 130
+finished_within 15
+smoke_stopped
+traffic_is "{\"$old\":100}"
+output_has "interrupted by SIGINT"
+
+scenario "cancelled while the candidate is being tested: traffic never moved"
+run_release FAKE_SMOKE_SIGNAL=candidate "$image"
+exit_status 143
+finished_within 15
+smoke_stopped
+not_called "update-traffic"
+not_called "run jobs update $GCP_WORKER_JOB"
+traffic_is "{\"$old\":100}"
+equal "the candidate stays tagged" "$(state '.tags')" "{\"candidate\":\"$new\"}"
+smoke_runs 1
+summary_has "| Traffic | unchanged |"
+summary_has "interrupted by SIGTERM during: smoke test of the candidate"
+
+scenario "cancelled while traffic is being moved"
+# The signal arrives while the call that moves traffic is running, so it is acted on after the call has
+# returned; traffic was marked as at risk before the call, so it is put back.
+run_release FAKE_SIGNAL=promote "$image"
+exit_status 143
+traffic_is "{\"$old\":100}"
+call_count "run services update-traffic" 2
+not_called "run jobs update $GCP_WORKER_JOB"
+smoke_runs 1
+summary_has "put back on $old"
+
+scenario "cancelled during the migrations: nothing was deployed"
+run_release FAKE_SIGNAL=migrate_execute "$image"
+exit_status 143
+not_called "run services update"
+not_called "update-traffic"
+traffic_is "{\"$old\":100}"
+output_has "interrupted by SIGTERM during: migrations"
+
+scenario "cancelled after the live check passed: the verified revision keeps serving"
+# Undoing a deploy that passed both smoke tests because the worker job was still being updated would be worse
+# than leaving it.
+run_release FAKE_SIGNAL=worker_update "$image"
+exit_status 143
+traffic_is "{\"$new\":100}"
+call_count "run services update-traffic" 1
+smoke_runs 2
+output_has "interrupted by SIGTERM during: updating the worker job"
+summary_has "moved to $new"
+
+scenario "a second signal while traffic is being put back does not cut the cleanup short"
+# The runner follows SIGINT with SIGTERM: the first stops the run, the second arrives during the cleanup.
+run_release FAKE_SMOKE_SIGNAL=live FAKE_SIGNAL=restore "$image"
+exit_status 143
+traffic_is "{\"$old\":100}"
+call_count "run services update-traffic" 2
+summary_has "put back on $old"
+
+scenario "cancelled, and traffic cannot be put back"
+run_release FAKE_SMOKE_SIGNAL=live FAKE_FAIL=restore "$image"
+exit_status 143
+traffic_is "{\"$new\":100}"
+call_count "run services update-traffic" 2
+summary_has "UNKNOWN"
+
+# --- Other ways to stop with traffic on a revision that has not passed its live check -------------
+
+scenario "the service reports no address once traffic has moved"
+run_release FAKE_FAIL=no_live_url "$image"
+exit_status 1
+traffic_is "{\"$old\":100}"
+smoke_runs 1
+call_count "run services update-traffic" 2
+not_called "run jobs update $GCP_WORKER_JOB"
+output_has "which has not passed a live check, so it will be put back"
+summary_has "put back on $old"
+
+scenario "the service cannot be read to confirm the move"
+run_release FAKE_FAIL=describe_moved "$image"
+exit_status 1
+traffic_is "{\"$old\":100}"
+smoke_runs 1
+call_count "run services update-traffic" 2
+not_called "run jobs update $GCP_WORKER_JOB"
+output_has "cannot be read to confirm it, so it will be put back"
+summary_has "put back on $old"
 
 # --- Bad use --------------------------------------------------------------------------------------
 

@@ -36,7 +36,20 @@
 #      until the next run, which the exit status says.
 #
 # The previous revision therefore keeps serving unless the new one passed its smoke test at both
-# addresses. Exit status: 0 done, 1 a step failed (the message says which), 2 bad usage or settings.
+# addresses. Exit status: 0 done, 1 a step failed (the message says which), 2 bad usage or settings,
+# 143 or 130 the run was cancelled (SIGTERM, SIGINT).
+#
+# Cancelling. A cancelled workflow run sends this script SIGINT and then SIGTERM. The traps below turn both
+# into an ordinary exit, so the cleanup at the end of the script runs, and the cleanup does one thing about
+# traffic: if traffic was moved (step 5) and the live smoke test (step 6) had not yet passed, it puts traffic
+# back on the previous revision, because a revision that has not passed its live check must not be left
+# serving. A cancel after step 6 leaves the verified revision serving: undoing a deploy that passed both
+# tests because the worker job was still being updated (step 7) would be worse. The smoke tests are run in
+# the background and waited for, so a signal is handled at once instead of after the test; a gcloud call is
+# waited for in the foreground, so a signal during one is handled as soon as it returns (they are short, and
+# traffic is marked as at risk before the one that moves it). SIGKILL (the runner's last resort, and the
+# job's timeout) runs nothing, so after a run was killed, read where traffic is:
+#   gcloud run services describe SERVICE --region REGION --format='value(status.traffic)'
 
 set -eu
 
@@ -51,6 +64,13 @@ before=""
 cand_rev=""
 cand_url=""
 live_url=""
+# "yes" from just before traffic is moved until the live smoke test has passed (or traffic is put back, or
+# the script has given up on putting it back): the window in which a stop must undo the move.
+unverified="no"
+# The smoke test running in the background, so that a signal can stop it.
+child=""
+# Why the run stopped early, for the summary.
+note=""
 
 # --- Output ---------------------------------------------------------------------------------------
 
@@ -109,6 +129,9 @@ write_summary() {
   echo "| Live address | ${live_url:-not reached} |"
   echo "| Traffic | $traffic |"
   echo "| Serving before | \`${before:-nothing}\` |"
+  if [ -n "$note" ]; then
+    echo "| Note | $note |"
+  fi
   if [ -n "$before" ]; then
     echo
     echo "To roll back by hand:"
@@ -119,11 +142,20 @@ write_summary() {
   fi
 }
 
-# Runs on the way out, whatever happened: write the summary (the job summary in a GitHub Actions step,
-# else the terminal) and keep the exit status.
+# Runs on the way out, whatever happened: put traffic back if it was moved and the new revision has not yet
+# passed its live check, then write the summary (the job summary in a GitHub Actions step, else the
+# terminal) and keep the exit status. Every explicit failure path that moved traffic has already put it back
+# (restore_traffic clears `unverified`), so this only acts when the script stopped somewhere it did not
+# expect to: a signal, or a failure to read the service after the move.
 finish() {
   status=$?
+  # A second signal (the runner follows SIGINT with SIGTERM, then SIGKILL) must not cut the cleanup short.
+  trap '' INT TERM
   trap - EXIT
+  if [ "$outcome" != succeeded ] && [ "$unverified" = yes ]; then
+    say "stopping with traffic on ${cand_rev:-the new revision}, which has not passed its live smoke test, so putting traffic back"
+    restore_traffic || true
+  fi
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     write_summary >> "$GITHUB_STEP_SUMMARY"
   else
@@ -165,6 +197,20 @@ esac
 command -v gcloud > /dev/null 2>&1 || bad_settings "gcloud is required"
 command -v jq > /dev/null 2>&1 || bad_settings "jq is required"
 
+# SIGTERM and SIGINT become an exit, which runs `finish` above. (In dash, which is /bin/sh on Ubuntu, the EXIT
+# trap does not run when the shell is killed by a signal it has no trap for.) The status is the usual 128
+# plus the signal number.
+interrupted() { # interrupted SIGNAL STATUS
+  trap '' INT TERM
+  if [ -n "$child" ]; then
+    kill "$child" > /dev/null 2>&1 || true
+  fi
+  note="interrupted by $1 during: $stage"
+  say "$note"
+  exit "$2"
+}
+trap 'interrupted SIGTERM 143' TERM
+trap 'interrupted SIGINT 130' INT
 trap finish EXIT
 
 # --- gcloud ---------------------------------------------------------------------------------------
@@ -200,6 +246,8 @@ tagged_url() {
 
 # Put traffic back as it was before this run. Says so, and fails loudly, if it cannot.
 restore_traffic() {
+  # One attempt: whether or not it works, nothing may try again behind its back (`finish` would).
+  unverified="no"
   if [ -z "$before" ]; then
     say "no revision was serving before this run, so there is nothing to put back"
     return 1
@@ -211,6 +259,19 @@ restore_traffic() {
     traffic="UNKNOWN: could not put it back on $before; check the service"
     return 1
   fi
+}
+
+# Run the smoke test against an address and return its status. It runs in the background and is waited for,
+# because a shell does not act on a signal until a foreground command has finished, and a smoke test can run
+# for minutes (it waits for a cold start). `wait` returns at once when a trapped signal arrives, and the trap
+# stops the test (`interrupted`).
+run_smoke() { # run_smoke ADDRESS
+  SMOKE_WAIT_SECONDS=${SMOKE_WAIT_SECONDS:-120} sh "$smoke" "$1" &
+  child=$!
+  smoke_status=0
+  wait "$child" || smoke_status=$?
+  child=""
+  return "$smoke_status"
 }
 
 # --- 1. What is serving now -----------------------------------------------------------------------
@@ -256,7 +317,7 @@ endgroup
 
 stage="smoke test of the candidate"
 group "Smoke test of the candidate at $cand_url"
-SMOKE_WAIT_SECONDS=${SMOKE_WAIT_SECONDS:-120} sh "$smoke" "$cand_url" || {
+run_smoke "$cand_url" || {
   case $cand_url in
     https://"$tag"---*."$GCP_REGION".run.app) ;;
     *) say "note: the candidate's address is not the name-based https://$tag---SERVICE-PROJECTNUMBER.$GCP_REGION.run.app form. The application only accepts the host names in its ALLOWED_HOSTS (Terraform lists that form), so a 400 above means this address is not among them" ;;
@@ -269,16 +330,22 @@ endgroup
 
 stage="moving traffic"
 group "Moving 100% of traffic to $cand_rev"
+# From here until the live smoke test passes, stopping for any reason must undo the move (`finish`). It is set
+# BEFORE the call, because a signal that arrives during the call is only handled once it has returned, and
+# the move may have happened by then.
+unverified="yes"
 if ! gc run services update-traffic "$GCP_SERVICE" --to-revisions "$cand_rev=100" --remove-tags "$tag"; then
   # A failed call should have changed nothing, but check rather than assume.
-  service_json=$(describe_service) || fail "Moving traffic failed and the service cannot be read to see where traffic is. Check by hand: gcloud run services describe $GCP_SERVICE --region $GCP_REGION"
+  service_json=$(describe_service) || fail "Moving traffic failed and the service cannot be read to see where traffic is. It will be put back on $before if it can be; check by hand: gcloud run services describe $GCP_SERVICE --region $GCP_REGION"
   now=$(printf '%s' "$service_json" | serving)
   if [ "$now" != "$before" ]; then
     restore_traffic || fail "Moving traffic failed part way and traffic could not be put back on $before. Put it back by hand: gcloud run services update-traffic $GCP_SERVICE --to-revisions=$before --region $GCP_REGION"
+  else
+    unverified="no"
   fi
   fail "Moving traffic to $cand_rev failed. The previous revision keeps serving."
 fi
-service_json=$(describe_service) || fail "Traffic was moved but the service cannot be read to confirm it. Check by hand: gcloud run services describe $GCP_SERVICE --region $GCP_REGION"
+service_json=$(describe_service) || fail "Traffic was moved but the service cannot be read to confirm it, so it will be put back on $before if it can be. Check by hand: gcloud run services describe $GCP_SERVICE --region $GCP_REGION"
 now=$(printf '%s' "$service_json" | serving)
 if [ "$now" != "$cand_rev=100" ]; then
   say "after the move traffic is '$now', not '$cand_rev=100'"
@@ -292,13 +359,15 @@ endgroup
 # --- 6. Test what people now reach ----------------------------------------------------------------
 
 stage="smoke test of the live address"
-[ -n "$live_url" ] || fail "The service reports no address, so the live revision cannot be tested. Traffic is on $cand_rev."
+[ -n "$live_url" ] || fail "The service reports no address, so the live revision cannot be tested. Traffic is on $cand_rev, which has not passed a live check, so it will be put back on $before if it can be."
 group "Smoke test of the live address $live_url"
-SMOKE_WAIT_SECONDS=${SMOKE_WAIT_SECONDS:-120} sh "$smoke" "$live_url" || {
+run_smoke "$live_url" || {
   say "the live address failed the smoke test that the candidate passed; rolling back"
   restore_traffic || fail "The live address fails the smoke test and traffic could not be put back on $before. Roll back by hand: gcloud run services update-traffic $GCP_SERVICE --to-revisions=$before --region $GCP_REGION"
   fail "The live address failed the smoke test after traffic moved, so traffic was put back on $before."
 }
+# Verified: from here a stop (a cancelled run, a failure to update the worker) leaves the new revision serving.
+unverified="no"
 endgroup
 
 # --- 7. The worker --------------------------------------------------------------------------------

@@ -270,6 +270,15 @@ workflow, and when CI passes it builds the image, tags it with the full commit S
 nothing at all. One deploy runs at a time and a running one is never cancelled (a half-cancelled migration or
 traffic move is the dangerous case); a newer push waits its turn.
 
+**If you cancel a run by hand**, avoid doing it during the migrations or the traffic move. `release.sh` handles a
+cancel (SIGINT then SIGTERM) as an ordinary stop: until the live address has passed its smoke test it puts traffic
+back on the revision that served before, so a revision that was never checked is not left serving, and after that
+check it leaves the new revision serving (the worker job may then still run the previous image: run the workflow
+again). The job summary says which happened. What a cancel cannot do is run anything if the runner kills the process
+outright (SIGKILL, or the job's timeout): after a run that was killed, look at where traffic is
+(`gcloud run services describe "$NAME" --region "$REGION" --format='yaml(status.traffic)'`) before anything else.
+How GitHub's runner delivers a cancel to this script has not been observed ("What has not been verified", at the end).
+
 `release.sh` is the whole release, in order, and each step says what a failure leaves behind:
 
 | Step | If it fails |
@@ -308,8 +317,9 @@ GCP_PROJECT_ID=$PROJECT_ID GCP_REGION=$REGION GCP_SERVICE=$NAME GCP_MIGRATE_JOB=
   GCP_WORKER_JOB=$NAME-worker GCP_CANDIDATE_TAG=candidate sh deploy/gcp/release.sh "$IMAGE"
 ```
 
-(Run it only from a commit that has passed CI. `release.sh` exits 0 when done, 1 when a step failed and 2 for bad
-settings.)
+(Run it only from a commit that has passed CI. `release.sh` exits 0 when done, 1 when a step failed, 2 for bad
+settings and 143 or 130 when it was stopped with SIGTERM or Ctrl+C, which puts traffic back as a cancelled run does:
+see section 2.)
 
 ## 3. Rolling back
 
@@ -799,6 +809,11 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   leaves traffic where it was once it is pinned, that `update-traffic --to-revisions` moves it, and that a Deploy
   run after a Terraform setting change makes (or finds) a revision that carries the new setting, also when it is
   run again on a commit that is already deployed.
+- **A cancelled run.** `release.sh` puts traffic back when it is sent SIGINT or SIGTERM before the live check has
+  passed (tested with a fake `gcloud` that signals the script, under `dash` and busybox `ash`). Whether GitHub's
+  runner sends those signals to this script when a run is cancelled (it signals the step's shell, which may not
+  pass them on), how long it waits before it kills the process, and what happens at the job's timeout, which is a
+  kill that runs nothing, have not been observed.
 - **Which address `gcloud` reports for a tagged revision.** Terraform puts the predictable one
   (`TAG---NAME-PROJECTNUMBER.REGION.run.app`) in `ALLOWED_HOSTS`; Google says the deterministic address is the one it
   shows first, but a longer name that does not fit the 63-character limit has none, and the check is made at
