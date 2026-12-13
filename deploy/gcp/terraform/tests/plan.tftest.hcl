@@ -46,7 +46,7 @@ run "defaults_plan" {
 
   assert {
     condition     = local.request_concurrency == 8 && local.connections_needed == 44 && local.database_max_connections == 100
-    error_message = "Defaults: 2 workers x 4 threads = 8 concurrent requests; 4 instances x 8 + 2 + 10 = 44 connections of the 100 a 3.75 GB tier allows."
+    error_message = "Defaults: 2 workers x 4 threads = 8 concurrent requests; 2 revisions (a release runs two) x 2 instances x 8 + 2 + 10 = 44 connections of the 100 a 3.75 GB tier allows."
   }
 
   assert {
@@ -140,7 +140,7 @@ run "the_default_tier_is_shared_core_and_says_so" {
 
   assert {
     condition     = local.database_max_connections == 50 && local.connections_needed == 44
-    error_message = "A db-g1-small allows 50 connections, and the default 4 instances need 44."
+    error_message = "A db-g1-small allows 50 connections, and the default 2 instances (2 revisions x 2 x 8 + 12) need 44."
   }
 }
 
@@ -273,11 +273,26 @@ run "repository_id_and_branch_only" {
 
 # --- What must be refused ----------------------------------------------------------------------------
 
-run "refuses_too_many_instances_for_the_database" {
+# Cloud Run's maximum is per revision and a release runs two at once, so the budget counts both:
+# 2 revisions x 6 instances x 8 + 12 = 108 connections, and the tier allows 100. One revision's worth
+# (6 x 8 + 12 = 60) would have passed, which is the mistake this guards against.
+run "refuses_a_budget_that_only_fits_one_revision" {
   command = plan
 
   variables {
-    max_instances = 12 # 12 x 8 + 12 = 108 connections, and the tier allows 100
+    max_instances = 6
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+run "refuses_one_step_over_the_limit" {
+  command = plan
+
+  variables {
+    gunicorn_workers = 1
+    gunicorn_threads = 15
+    max_instances    = 3 # 2 x 3 x 15 + 12 = 102, and the tier allows 100
   }
 
   expect_failures = [google_cloud_run_v2_service.app]
@@ -287,12 +302,27 @@ run "a_bigger_database_allows_more_instances" {
   command = plan
 
   variables {
-    max_instances = 11 # 11 x 8 + 12 = 100, exactly the 100 the tier allows
+    max_instances = 5 # 2 x 5 x 8 + 12 = 92 of the 100 a 3.75 GB tier allows
+  }
+
+  assert {
+    condition     = local.database_max_connections == 100 && local.connections_needed == 92
+    error_message = "A 3.75 GB tier allows 100 connections; 2 revisions x 5 instances x 8 + 2 + 10 = 92."
+  }
+}
+
+run "the_limit_itself_is_allowed" {
+  command = plan
+
+  variables {
+    gunicorn_workers = 1
+    gunicorn_threads = 11
+    max_instances    = 4 # 2 x 4 x 11 + 12 = 100, exactly the 100 the tier allows
   }
 
   assert {
     condition     = local.database_max_connections == 100 && local.connections_needed == 100
-    error_message = "A 3.75 GB tier allows 100 connections; 11 x 8 + 2 + 10 = 100 is exactly the limit."
+    error_message = "2 revisions x 4 instances x 11 + 2 + 10 = 100 is exactly the limit, and passes."
   }
 }
 
@@ -300,12 +330,12 @@ run "an_explicit_max_connections_flag_is_what_is_checked" {
   command = plan
 
   variables {
-    max_instances  = 20
-    database_flags = { max_connections = "200" }
+    max_instances  = 20 # 2 x 20 x 8 + 12 = 332
+    database_flags = { max_connections = "400" }
   }
 
   assert {
-    condition     = local.database_max_connections == 200
+    condition     = local.database_max_connections == 400 && local.connections_needed == 332
     error_message = "A max_connections flag overrides the tier's default in the budget."
   }
 }

@@ -211,7 +211,7 @@ resource "google_cloud_run_v2_service" "app" {
 
     precondition {
       condition     = local.database_max_connections == null || local.connections_needed <= local.database_max_connections
-      error_message = "max_instances ${var.max_instances} x ${local.request_concurrency} (gunicorn workers x threads) + ${local.jobs_connections} (jobs) + ${local.headroom_connections} (headroom) = ${local.connections_needed} database connections, but the tier ${var.database_tier} allows ${local.database_max_connections == null ? 0 : local.database_max_connections}. Lower max_instances, workers or threads, or use a bigger database_tier."
+      error_message = "${local.overlapping_revisions} revisions (a release runs the old one and the new one together) x max_instances ${var.max_instances} x ${local.request_concurrency} (gunicorn workers x threads) + ${local.jobs_connections} (jobs) + ${local.headroom_connections} (headroom) = ${local.connections_needed} database connections, but the tier ${var.database_tier} allows ${local.database_max_connections == null ? 0 : local.database_max_connections}. Lower max_instances, workers or threads, or use a bigger database_tier."
     }
 
     precondition {

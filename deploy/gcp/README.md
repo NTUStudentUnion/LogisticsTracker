@@ -466,10 +466,20 @@ service only when its instances are replaced, which a deploy does.
 Raising `max_instances`, `gunicorn_workers` or `gunicorn_threads` raises the number of database connections the
 service may hold, and the plan refuses a combination the tier cannot carry:
 
-    max_instances x (workers x threads) + 2 (the jobs) + 10 (headroom)  must not exceed  max_connections
+    2 (revisions) x max_instances x (workers x threads) + 2 (the jobs) + 10 (headroom)  must not exceed  max_connections
 
-With the defaults (2 workers x 4 threads) that is at most 1 instance on `db-f1-micro`, 4 on the default
-`db-g1-small` and 11 on a 3.75 GB tier; `terraform/README.md`, "Database connections", has the table. Memory is
+**The "2 revisions" is the rollout.** Cloud Run's `max_instances` is a limit *per revision*, and every release runs
+two revisions at once: the pipeline stages the new one beside the one that serves, moves traffic, and the old
+revision's instances stay up, for many minutes, until Cloud Run retires them (a rollback does the same the other
+way round). They keep the connections they opened: Django closes a connection only when a request starts or ends
+on its thread, so an instance that no longer gets requests still holds everything it had. Under steady load both
+revisions can therefore be full at the same moment, and counting one would let the new instances fail with `too
+many connections` (a `500`) during the deploy window. The plan counts both.
+
+With the defaults (2 workers x 4 threads) that is at most 2 instances on the default `db-g1-small` and 5 on a
+3.75 GB tier, and none fits a `db-f1-micro` (use 1 worker x 2 threads there: 3 instances);
+`terraform/README.md`, "Database connections", has the table. Two instances of 8 concurrent requests each is
+plenty for a few dozen people; raise the database tier first if you need more. Memory is
 the same kind of limit: each worker may decode one photo at a time, up to about 425 MB at the 40-megapixel limit,
 so `memory` (default `2Gi`, at least `1Gi`) and `gunicorn_workers` move together and the plan checks that too. A big
 upload on a small instance is the usual cause of a `503` from an instance that ran out of memory. Cloud SQL's

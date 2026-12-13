@@ -19,18 +19,23 @@ guessed at. The numbers are chosen from three limits; work through them again if
    workers would not fit 1 GiB, which is why the default is two, not the three of the Compose image.
 
 2. Database connections. Django keeps one connection per thread, so an instance can hold
-   `workers x threads` of them (8 here), and the Cloud Run service can run `max_instances` instances:
+   `workers x threads` of them (8 here), and the Cloud Run service can run `max_instances` instances
+   of each revision. A release runs two revisions at once (the pipeline stages the new one beside the one
+   that serves; the old one's instances linger, still holding their connections, because Django closes a
+   connection only when a request starts or ends on its thread), so both count:
 
-       connections = max_instances x workers x threads    (the web service)
-                     + 2                                   (the migrate and worker jobs)
-                     + 10                                  (headroom: PostgreSQL keeps 3 for
-                                                            superusers and Cloud SQL's own tools hold
-                                                            a few; not documented exactly)
+       connections = 2 revisions x max_instances x workers x threads    (the web service)
+                     + 2                                                 (the migrate and worker jobs)
+                     + 10                                                (headroom: PostgreSQL keeps 3
+                                                                          for superusers and Cloud SQL's
+                                                                          own tools hold a few; not
+                                                                          documented exactly)
 
    It must stay below Cloud SQL's `max_connections` for the tier: 25 on a shared-core db-f1-micro,
    50 on a db-g1-small, 100 for a 3.75 GB machine (Cloud SQL flags documentation, default by memory).
-   At 8 a piece, `max_instances` can be at most 1 on a db-f1-micro (use `WEB_CONCURRENCY=1` and
-   `GUNICORN_THREADS=2` for 3 instances), 4 on a db-g1-small and 11 on a 3.75 GB machine.
+   At 8 a piece, `max_instances` can be at most 2 on a db-g1-small and 5 on a 3.75 GB machine, and none
+   fits a db-f1-micro (use `WEB_CONCURRENCY=1` and `GUNICORN_THREADS=2` there for 3 instances). Terraform
+   checks this at plan time (`deploy/gcp/terraform/locals.tf`).
 
 3. Cloud Run's request concurrency (the most requests it sends one instance at once) should equal
    `workers x threads`, 8, so it never queues work the instance cannot start, and scales out instead.

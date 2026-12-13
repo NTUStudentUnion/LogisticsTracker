@@ -1939,7 +1939,8 @@ alike.
 - **`terraform test` mocks Google, so it proves the module and not the deployment.** The files in
   `deploy/gcp/terraform/tests/` run `terraform plan` against `mock_provider`s: they check the derived settings and
   that each precondition and validation refuses what it should (the connection budget is tested at its exact
-  limit: 11 instances pass and 12 are refused), and nothing about what Google accepts. A shared-core database
+  limit: 100 of 100 connections passes and 102 is refused, and a budget that fits one revision but not two is
+  refused), and nothing about what Google accepts. A shared-core database
   tier makes every plan fail in a test unless it expects the warning (`check.database_tier_is_not_shared_core`),
   because a failed `check` block counts as a failure there; the tests use a dedicated-core tier except the one
   that is about the default. The same goes for a missing repository ID
@@ -2284,8 +2285,20 @@ Recorded so they can be revisited; none contradict section 2.
   each at a time, 350 MB per decode, 75 MB base). 1 GiB is the floor and 2 GiB the recommendation.
 - **Database connections are budgeted, not left to chance.** An instance holds at most `workers x threads` (8),
   and Cloud SQL's smaller tiers allow 25 (db-f1-micro), 50 (db-g1-small) and 100 (3.75 GB and up), so
-  `max_instances x 8 + 2 (jobs) + 10 (headroom)` must stay under the tier's limit: at most 1 instance on
-  f1-micro, 4 on g1-small, 11 on a 3.75 GB machine. Whatever sets Cloud Run's maximum instances must respect it.
+  `2 (revisions) x max_instances x 8 + 2 (jobs) + 10 (headroom)` must stay under the tier's limit: at most
+  2 instances on g1-small, 5 on a 3.75 GB machine, and none on f1-micro at 8 connections an instance (1 worker
+  x 2 threads fits 3). Whatever sets Cloud Run's maximum instances must respect it.
+- **The connection budget counts two revisions, because a release runs two.** Cloud Run's `max_instance_count` is
+  per revision, and the pipeline deliberately stages the candidate beside the revision that serves, then moves
+  traffic, while the old revision's instances linger until Cloud Run retires them. Django closes a connection
+  only when a request starts or ends on its thread (`CONN_MAX_AGE` is checked then), so an instance that has
+  stopped getting requests still holds all it opened; under steady load both revisions can be full at once
+  and the new instances would fail with `too many connections` (a `500`) in the deploy window, while a budget
+  that counted one revision passed. `local.overlapping_revisions = 2` (`locals.tf`) is in the formula, which cut
+  the default `max_instances` from 4 to 2 (two instances of 8 concurrent requests suit a few dozen people, and
+  a bigger tier is the way to more). The alternative, `DB_CONN_MAX_AGE=0` so an idle instance holds nothing,
+  would have cost a new connection (a PostgreSQL process) on every request all the time to fix a window that
+  lasts minutes. The tests refuse a budget that only fits one revision and pass the exact limit.
 - **`/api/health` beside `/healthz`**, not instead of it, because of Cloud Run's reserved `z` paths (section
   14). It is the same view, so there is nothing to keep in step.
 - **The probe paths are exempt from the `Host` check, in code, rather than the probe being given a `Host`.** The
@@ -2347,7 +2360,8 @@ Recorded so they can be revisited; none contradict section 2.
   later default to Enterprise Plus, which refuses the shared-core and `db-custom-*` tiers.
 - **The default database tier is the cheapest, `db-g1-small`, and says so.** It is shared-core and outside the
   SLA by Google's own description, so a plan prints a warning (a `check` block) rather than pretending; the
-  connection budget (4 instances) is sized for it. The owner can raise it with one variable.
+  connection budget (2 instances per revision, two revisions during a release) is sized for it. The owner can
+  raise it with one variable.
 - **The Microsoft secret is a container plus a placeholder version.** The real value never enters Terraform or
   its state. The container alone would leave the first revision unable to start, so a non-credential
   placeholder is version 1, with a variable to remove it. All secret references use `latest` (Google

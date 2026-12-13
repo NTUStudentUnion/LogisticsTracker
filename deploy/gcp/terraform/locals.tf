@@ -64,8 +64,16 @@ locals {
   # PNG with transparency) = 425 MB, plus every request thread may hold an upload of up to 10 MB in /tmp.
   memory_needed_mb = var.gunicorn_workers * 425 + local.request_concurrency * 10
 
-  # Database connections the service can hold at most: every instance, every thread.
-  web_connections = var.max_instances * local.request_concurrency
+  # Database connections the service can hold at most: every instance, every thread, of every revision
+  # that can be running at once. Cloud Run's max_instance_count is per REVISION, and a release always runs
+  # two: the pipeline stages the candidate beside the revision that serves, moves traffic, and the old
+  # revision's instances stay up until Cloud Run retires them, which can take many minutes (so does a
+  # rollback, the other way round). They keep their connections for that time: Django closes a connection
+  # only when a request starts or ends on its thread (CONN_MAX_AGE is checked then), so an instance that
+  # stopped getting requests still holds everything it opened. Counting one revision would let both fill
+  # up at once under steady load, and the new instances would fail with "too many connections".
+  overlapping_revisions = 2
+  web_connections       = local.overlapping_revisions * var.max_instances * local.request_concurrency
   # ... plus the migrate job and one worker pass, plus headroom (PostgreSQL keeps 3 for superusers,
   # Cloud SQL's own tools hold a few, and passes of the worker may overlap).
   jobs_connections     = 2

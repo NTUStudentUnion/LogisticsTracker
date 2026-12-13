@@ -36,7 +36,7 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # --- Size and cost -------------------------------------------------------------------------------------
 
 # database_tier = "db-g1-small"   # shared-core: cheap, no SLA. db-custom-1-3840 for one you rely on.
-# max_instances = 4               # checked against the tier's max_connections at plan time
+# max_instances = 2               # per revision; a release runs two. Checked against the tier's max_connections
 # min_instances = 0               # 1 removes the cold start for the price of an idle instance
 # memory        = "2Gi"
 

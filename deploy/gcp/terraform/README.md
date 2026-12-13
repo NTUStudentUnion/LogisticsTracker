@@ -183,7 +183,7 @@ full description and a validation that says what is accepted, and this table is 
 | `placeholder_image` | `string` | `"us-docker.pkg.dev/cloudrun/container/hello"` | The image the service and both jobs are created with. |
 | `allow_public_access` | `bool` | `true` | Let anyone on the internet reach the service (roles/run.invoker for allUsers). |
 | `min_instances` | `number` | `0` | Instances kept running when there is no traffic. |
-| `max_instances` | `number` | `4` | The most instances Cloud Run will start. |
+| `max_instances` | `number` | `2` | The most instances Cloud Run will start for each revision (a release runs two revisions at once, and the database budget counts both). |
 | `gunicorn_workers` | `number` | `2` | Worker processes in each instance (WEB_CONCURRENCY). |
 | `gunicorn_threads` | `number` | `4` | Threads in each worker (GUNICORN_THREADS). |
 | `cpu` | `string` | `"1"` | vCPUs for each web instance: 1, 2, 4, 6 or 8. |
@@ -333,16 +333,24 @@ depend on use `db-custom-1-3840` (one dedicated vCPU, 3.75 GB) or larger.
 
 Every request thread holds a database connection, and PostgreSQL's `max_connections` depends on the tier's
 memory: 25 for `db-f1-micro`, 50 for `db-g1-small`, 100 from 3.75 GB, 200 from 6 GB, 400 from 7.5 GB, then more. The
-service can hold at most `max_instances x workers x threads` connections, the jobs 2 and PostgreSQL and
-Cloud SQL's own tools some, so the plan refuses a service where
+service can hold at most `max_instances x workers x threads` connections **for each revision that is running**,
+the jobs 2 and PostgreSQL and Cloud SQL's own tools some, so the plan refuses a service where
 
-    max_instances x (gunicorn_workers x gunicorn_threads) + 2 (jobs) + 10 (headroom) > max_connections
+    2 (revisions) x max_instances x (gunicorn_workers x gunicorn_threads) + 2 (jobs) + 10 (headroom) > max_connections
 
-| Tier | max_connections | Most instances (default 2 x 4 threads) |
-|---|---|---|
-| `db-f1-micro` | 25 | 1 |
-| `db-g1-small` | 50 | 4 |
-| `db-custom-1-3840` | 100 | 11 |
+Cloud Run's `max_instance_count` applies **per revision**, and a release always runs two: the pipeline stages the
+new revision beside the one that serves, moves traffic, and the old revision's instances stay up until Cloud Run
+retires them, which can take many minutes (a rollback does the same the other way round). They keep their
+connections for that time, because Django closes a connection only when a request starts or ends on its thread, so
+an instance that no longer gets requests still holds everything it opened. Under steady load both revisions can
+be full at once; counting only one would let the new instances fail with `too many connections` during the deploy
+window, while the plan passed.
+
+| Tier | max_connections | Most instances (default 2 x 4 threads) | (1 x 2 threads) |
+|---|---|---|---|
+| `db-f1-micro` | 25 | none | 3 |
+| `db-g1-small` | 50 | 2 | 9 |
+| `db-custom-1-3840` | 100 | 5 | 22 |
 
 (Each Cloud Run instance may also hold at most 100 connections to one Cloud SQL instance.) If you set
 `max_connections` in `database_flags`, that value is used instead of the tier's default. A tier whose memory the module

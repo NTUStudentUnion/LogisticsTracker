@@ -113,9 +113,12 @@ variable "database_tier" {
     The Cloud SQL machine type. The tier sets the instance's memory, and the memory sets PostgreSQL's
     max_connections (25 for db-f1-micro, 50 for db-g1-small, 100 from 3.75 GB), which max_instances is
     checked against (see "Database connections" in README.md).
-      db-g1-small      1 vCPU shared, 1.7 GB. The default: cheap, and room for 4 Cloud Run instances.
-      db-f1-micro      1 vCPU shared, 0.6 GB. Cheapest; room for 1 Cloud Run instance.
-      db-custom-1-3840 1 vCPU, 3.75 GB. The smallest dedicated-core tier: use it for anything you rely on.
+      db-g1-small      1 vCPU shared, 1.7 GB. The default: cheap, and room for 2 Cloud Run instances.
+      db-f1-micro      1 vCPU shared, 0.6 GB. Cheapest, but room for none at the default 8 connections an instance: use
+                       gunicorn_workers = 1 and gunicorn_threads = 2 (3 instances).
+      db-custom-1-3840 1 vCPU, 3.75 GB. The smallest dedicated-core tier: use it for anything you rely on
+                       (5 instances).
+    (Instances are counted for two revisions at once, which is what a release runs.)
     Google documents the shared-core types as "designed to provide low-cost test and development
     instances only" and does not cover them by the Cloud SQL SLA (a plan prints a warning).
     ENTERPRISE_PLUS needs a db-perf-optimized-N-* tier.
@@ -366,9 +369,9 @@ variable "min_instances" {
 }
 
 variable "max_instances" {
-  description = "The most instances Cloud Run will start. Every instance can hold gunicorn_workers x gunicorn_threads database connections, so this is limited by the Cloud SQL tier's max_connections: the plan fails if max_instances x (workers x threads) + 2 (the jobs) + 10 (headroom) exceeds it (README.md, \"Database connections\")."
+  description = "The most instances Cloud Run will start, for each revision (the limit is per revision, and a release runs two at once: the one that serves and the new one, whose instances and connections overlap until Cloud Run retires the old ones). Every instance can hold gunicorn_workers x gunicorn_threads database connections, so this is limited by the Cloud SQL tier's max_connections: the plan fails if 2 x max_instances x (workers x threads) + 2 (the jobs) + 10 (headroom) exceeds it (README.md, \"Database connections\"). 2 is what the default tier (db-g1-small, 50 connections) carries."
   type        = number
-  default     = 4
+  default     = 2
 
   validation {
     condition     = var.max_instances >= 1 && floor(var.max_instances) == var.max_instances && var.max_instances >= var.min_instances
