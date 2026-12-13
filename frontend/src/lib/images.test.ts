@@ -85,13 +85,46 @@ describe("planUploads", () => {
     const plan = planUploads(files, MAX_IMAGES_PER_ITEM - 2);
     expect(plan.accepted.map((file) => file.name)).toEqual(["a.jpg", "b.jpg"]);
     expect(plan.rejected.map((entry) => entry.file.name)).toEqual(["c.jpg", "d.jpg"]);
-    expect(plan.rejected[0]?.reason).toBe("There is no room for it. An item can have at most 8 photos.");
+    expect(plan.rejected.map((entry) => entry.cause)).toEqual(["no_room", "no_room"]);
+    expect(plan.free).toBe(2);
+    expect(plan.chosen).toBe(4);
   });
 
-  it("accepts nothing when the item is full", () => {
+  it("tells a file that did not fit how many were chosen, how many places there were and what to do", () => {
+    const files = ["a", "b", "c", "d"].map((name) => photo(`${name}.jpg`));
+    const plan = planUploads(files, MAX_IMAGES_PER_ITEM - 2);
+    expect(plan.rejected[0]?.reason).toBe(
+      "Skipped: you chose 4 files but this item had only 2 free places. " +
+        "Photos are added in the order chosen, so this one did not fit. " +
+        "Delete a photo to make room, then add this one again.",
+    );
+    expect(planUploads(files, MAX_IMAGES_PER_ITEM - 1).rejected[0]?.reason).toMatch(/only 1 free place\. /);
+  });
+
+  it("accepts nothing when the item is full, and says so without counting places", () => {
     const plan = planUploads([photo("a.jpg")], MAX_IMAGES_PER_ITEM);
     expect(plan.accepted).toEqual([]);
     expect(plan.rejected).toHaveLength(1);
+    expect(plan.free).toBe(0);
+    expect(plan.rejected[0]?.reason).toBe(
+      "Skipped: this item has no free places left (an item can have at most 8 photos). " +
+        "Delete a photo to make room, then add this one again.",
+    );
+  });
+
+  it("never reports a negative number of free places", () => {
+    expect(planUploads([photo("a.jpg")], MAX_IMAGES_PER_ITEM + 3).free).toBe(0);
+  });
+
+  it("marks files that are not usable photos apart from files that did not fit", () => {
+    const plan = planUploads(
+      [photo("a.gif", 10, "image/gif"), photo("b.jpg"), photo("c.jpg")],
+      MAX_IMAGES_PER_ITEM - 1,
+    );
+    expect(plan.rejected.map((entry) => [entry.file.name, entry.cause])).toEqual([
+      ["a.gif", "unsuitable"],
+      ["c.jpg", "no_room"],
+    ]);
   });
 
   it("does not spend a slot on a file that is refused anyway", () => {
@@ -201,18 +234,61 @@ describe("ACCEPT_ATTRIBUTE", () => {
 });
 
 describe("batchAnnouncement", () => {
+  const files = (count: number, name = "p") =>
+    Array.from({ length: count }, (_, index) => photo(`${name}${index}.jpg`));
+  const gif = (name: string) => photo(name, 10, "image/gif");
+  const say = (batch: ReturnType<typeof photo>[], used = 0) => batchAnnouncement(planUploads(batch, used));
+
   it("says how many photos are going when nothing was refused", () => {
-    expect(batchAnnouncement(1, 1)).toBe("Adding 1 photo.");
-    expect(batchAnnouncement(3, 3)).toBe("Adding 3 photos.");
+    expect(say(files(1))).toBe("Adding 1 photo.");
+    expect(say(files(3))).toBe("Adding 3 photos.");
   });
 
-  it("says so when some were refused", () => {
-    expect(batchAnnouncement(5, 2)).toBe("2 of 5 photos will be added. 3 could not be.");
+  it("says how many fit, how many did not, and what to do, when the item has too little room", () => {
+    expect(say(files(5), MAX_IMAGES_PER_ITEM - 2)).toBe(
+      "You chose 5 files but this item has only 2 free places. Adding 2 photos, in the order chosen. " +
+        "3 more photos did not fit. Delete a photo to make room for them.",
+    );
+  });
+
+  it("uses the singular for one free place and one photo left over", () => {
+    expect(say(files(2), MAX_IMAGES_PER_ITEM - 1)).toBe(
+      "You chose 2 files but this item has only 1 free place. Adding 1 photo, in the order chosen. " +
+        "1 more photo did not fit. Delete a photo to make room for it.",
+    );
+  });
+
+  it("says so plainly when the item is already full", () => {
+    expect(say(files(3), MAX_IMAGES_PER_ITEM)).toBe(
+      "This item has no free places left. Nothing was added. Delete a photo to make room for them.",
+    );
+    expect(say(files(1), MAX_IMAGES_PER_ITEM)).toBe(
+      "This item has no free places left. Nothing was added. Delete a photo to make room for it.",
+    );
+  });
+
+  it("says how many files are not usable photos, and where to find out why", () => {
+    expect(say([...files(2), gif("a.gif"), gif("b.gif"), gif("c.gif")])).toBe(
+      "Adding 2 photos. 3 files cannot be added. The Uploads list says why.",
+    );
+    expect(say([...files(1), gif("a.gif")])).toBe(
+      "Adding 1 photo. 1 file cannot be added. The Uploads list says why.",
+    );
   });
 
   it("says so when none can be added, in the singular or plural", () => {
-    expect(batchAnnouncement(1, 0)).toBe("The file could not be added.");
-    expect(batchAnnouncement(4, 0)).toBe("None of the 4 files could be added.");
+    expect(say([gif("a.gif")])).toBe("The file could not be added. The Uploads list says why.");
+    expect(say([gif("a.gif"), gif("b.gif"), gif("c.gif"), gif("d.gif")])).toBe(
+      "None of the 4 files could be added. The Uploads list says why.",
+    );
+  });
+
+  it("keeps the two problems apart when a batch has both", () => {
+    expect(say([gif("a.gif"), ...files(3)], MAX_IMAGES_PER_ITEM - 1)).toBe(
+      "You chose 4 files but this item has only 1 free place. Adding 1 photo, in the order chosen. " +
+        "2 more photos did not fit. Delete a photo to make room for them. " +
+        "1 file cannot be added. The Uploads list says why.",
+    );
   });
 });
 
@@ -297,12 +373,15 @@ describe("createAnnouncer", () => {
   // first upload. Before they were joined, only "Uploading a.jpg." was ever heard.
   it("keeps the summary of a partly refused batch when the first upload starts", () => {
     const { announce, endRun, delivered } = manual();
-    const chosen = 5;
-    const accepted = ["a.jpg", "b.jpg", "c.jpg"];
-    announce(batchAnnouncement(chosen, accepted.length));
-    announce(uploadingAnnouncement(accepted[0]!));
+    const files = ["a", "b", "c", "d", "e"].map((name) => photo(`${name}.jpg`));
+    const plan = planUploads(files, MAX_IMAGES_PER_ITEM - 3);
+    announce(batchAnnouncement(plan));
+    announce(uploadingAnnouncement(plan.accepted[0]!.name));
     endRun();
-    expect(delivered).toEqual(["3 of 5 photos will be added. 2 could not be. Uploading a.jpg."]);
+    expect(delivered).toEqual([
+      "You chose 5 files but this item has only 3 free places. Adding 3 photos, in the order chosen. " +
+        "2 more photos did not fit. Delete a photo to make room for them. Uploading a.jpg.",
+    ]);
   });
 
   it("keeps a file's result when the next file starts in the same breath", () => {

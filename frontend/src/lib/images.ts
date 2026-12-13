@@ -2,6 +2,8 @@
 // small pure helpers the gallery uses. The server is the authority (it decodes every upload by its
 // content and refuses anything unsafe); these checks only give a quicker, friendlier answer.
 
+import { plural } from "./format";
+
 /** Mirrors MAX_IMAGES_PER_ITEM in backend/apps/inventory/images.py. */
 export const MAX_IMAGES_PER_ITEM = 8;
 /** Mirrors MAX_UPLOAD_BYTES (10 MB) and CAPTION_MAX_LENGTH in backend/apps/inventory/images.py. */
@@ -66,15 +68,33 @@ export function photoProblem(file: FileInfo): string | null {
   return null;
 }
 
-/** Why a photo is turned away when the item already has (or is about to have) as many as it can hold. */
-export function noRoomReason(max = MAX_IMAGES_PER_ITEM): string {
-  return `There is no room for it. An item can have at most ${max} photos.`;
+/**
+ * Why a photo was skipped for want of room, shown beside that file. `free` is how many places the item
+ * had for this batch (its limit less the photos it has or is about to have), `chosen` how many files
+ * were chosen. It says what happened and what to do about it.
+ */
+export function noRoomReason(free: number, chosen: number, max = MAX_IMAGES_PER_ITEM): string {
+  const remedy = "Delete a photo to make room, then add this one again.";
+  if (free === 0) {
+    return `Skipped: this item has no free places left (an item can have at most ${max} photos). ${remedy}`;
+  }
+  return (
+    `Skipped: you chose ${plural(chosen, "file")} but this item had only ${plural(free, "free place")}. ` +
+    `Photos are added in the order chosen, so this one did not fit. ${remedy}`
+  );
 }
+
+/** Why a file was turned away: it is not a usable photo (`unsuitable`) or the item has no room for it. */
+export type RejectionCause = "unsuitable" | "no_room";
 
 export interface UploadPlan<T extends FileInfo> {
   /** In the order they were chosen. */
   accepted: T[];
-  rejected: { file: T; reason: string }[];
+  rejected: { file: T; reason: string; cause: RejectionCause }[];
+  /** How many files were chosen. */
+  chosen: number;
+  /** How many places the item had free for this batch, before any of it was accepted. */
+  free: number;
 }
 
 /**
@@ -87,12 +107,14 @@ export function planUploads<T extends FileInfo>(
   used: number,
   max = MAX_IMAGES_PER_ITEM,
 ): UploadPlan<T> {
-  const plan: UploadPlan<T> = { accepted: [], rejected: [] };
+  const free = Math.max(0, max - used);
+  const plan: UploadPlan<T> = { accepted: [], rejected: [], chosen: files.length, free };
   for (const file of files) {
     const problem = photoProblem(file);
-    if (problem) plan.rejected.push({ file, reason: problem });
-    else if (used + plan.accepted.length >= max) plan.rejected.push({ file, reason: noRoomReason(max) });
-    else plan.accepted.push(file);
+    if (problem) plan.rejected.push({ file, reason: problem, cause: "unsuitable" });
+    else if (plan.accepted.length >= free) {
+      plan.rejected.push({ file, reason: noRoomReason(free, files.length, max), cause: "no_room" });
+    } else plan.accepted.push(file);
   }
   return plan;
 }
@@ -143,13 +165,46 @@ export function photoAlt(itemName: string, index: number, total: number): string
   return `${itemName}, photo ${index + 1} of ${total}`;
 }
 
-/** What a screen reader hears when a batch of files has been checked: how many will go and how many will not. */
-export function batchAnnouncement(chosen: number, accepted: number): string {
-  const rejected = chosen - accepted;
-  if (rejected === 0) return `Adding ${accepted === 1 ? "1 photo" : `${accepted} photos`}.`;
-  if (accepted === 0)
-    return chosen === 1 ? "The file could not be added." : `None of the ${chosen} files could be added.`;
-  return `${accepted} of ${chosen} photos will be added. ${rejected} could not be.`;
+/**
+ * What a screen reader hears when a batch of files has been checked: how many will go, how many were
+ * skipped because the item is full (and what to do), and how many are not usable photos. It says the same
+ * things as the reasons shown beside each file, in the same words where it can.
+ */
+export function batchAnnouncement(
+  plan: Pick<UploadPlan<FileInfo>, "accepted" | "rejected" | "chosen" | "free">,
+): string {
+  const { chosen, free } = plan;
+  const added = plan.accepted.length;
+  const noRoom = plan.rejected.filter((entry) => entry.cause === "no_room").length;
+  const unsuitable = plan.rejected.length - noRoom;
+  if (plan.rejected.length === 0) return `Adding ${plural(added, "photo")}.`;
+
+  const parts: string[] = [];
+  if (noRoom > 0) {
+    parts.push(
+      free === 0
+        ? "This item has no free places left."
+        : `You chose ${plural(chosen, "file")} but this item has only ${plural(free, "free place")}.`,
+    );
+  }
+  if (added > 0) {
+    parts.push(`Adding ${plural(added, "photo")}${noRoom > 0 ? ", in the order chosen" : ""}.`);
+    if (noRoom > 0) parts.push(`${plural(noRoom, "more photo")} did not fit.`);
+  } else if (noRoom > 0) {
+    parts.push("Nothing was added.");
+  }
+  if (noRoom > 0) parts.push(`Delete a photo to make room for ${noRoom === 1 ? "it" : "them"}.`);
+  if (unsuitable > 0) {
+    if (added === 0 && noRoom === 0) {
+      parts.push(
+        chosen === 1 ? "The file could not be added." : `None of the ${chosen} files could be added.`,
+      );
+    } else {
+      parts.push(`${plural(unsuitable, "file")} cannot be added.`);
+    }
+    parts.push("The Uploads list says why.");
+  }
+  return parts.join(" ");
 }
 
 /** What a screen reader hears when a file starts uploading, finishes, or is refused by the server. */

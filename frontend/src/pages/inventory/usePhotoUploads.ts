@@ -106,7 +106,8 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
   /** Check the chosen files and queue the ones that pass. Those that do not are listed with the reason. */
   const add = (files: File[]) => {
     if (files.length === 0) return;
-    const { accepted, rejected } = planUploads(files, photoCount + entries.filter(isActive).length);
+    const plan = planUploads(files, photoCount + entries.filter(isActive).length);
+    const { accepted, rejected } = plan;
     const make = (file: File, extra: Partial<UploadEntry>): UploadEntry => ({
       id: nextId.current++,
       name: file.name,
@@ -122,7 +123,7 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
     queue.current.push(...acceptedEntries.map((entry, index) => ({ id: entry.id, file: accepted[index]! })));
 
     // `run` starts the first upload (and announces it) before this returns, so the two are joined.
-    announce(batchAnnouncement(files.length, accepted.length));
+    announce(batchAnnouncement(plan));
     void run();
   };
 
