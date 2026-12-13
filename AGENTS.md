@@ -1189,7 +1189,7 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
 | `AccessKeysCard.tsx` | The card: a plain-words explanation, the list of keys (`useAccessKeys`, query key `ACCESS_KEYS_KEY` = `["access-keys"]`), the empty state, *Create key* and *Revoke* (`ConfirmDialog`). |
 | `CreateKeyDialog.tsx` | One `Modal` with two stages: the form (name, access, lifetime), then the one-time reveal (the key, the address, the four setup snippets). The reveal is a second stage, not a second dialog, because one dialog keeps one "who opened me" for `useRestoreFocus`: closing it returns focus to *Create key* with no race between a closing dialog and an opening one. |
 | `components/CopyButton.tsx` | `CopyButton` and `copyToClipboard`: the button, and a polite live region beside it that says "Key copied."; `onCopied` tells a caller a copy worked. |
-| `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `keyFacts` (the labelled dates of a row), `displayPrefix`, `keyNameProblem`, `warnBeforeClosing` (whether closing the reveal must ask first), and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`) and `powerShellCommand` (with `powerShellQuote`). |
+| `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `keyFacts` (the labelled dates of a row), `LAST_USED_RESOLUTION_MS` (keep equal to `LAST_USED_RESOLUTION` in `apps/accounts/services.py`), `KEY_LIST_REFRESH_MS` and `LAST_USED_NOTE` (how often the list is fetched again, and what it tells people about "Last used"), `displayPrefix`, `keyNameProblem`, `warnBeforeClosing` (whether closing the reveal must ask first), and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`) and `powerShellCommand` (with `powerShellQuote`). |
 
 - **The key never enters the React Query cache.** `create` is a `useApiMutation` whose function splits
   `{ token, ...key }` off the response, hands the `token` to the dialog's own `useState`, and returns only
@@ -1235,6 +1235,18 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
   and two columns on a phone). *Revoke* is offered for active keys only. The status is worked out by
   `keyStatus` from `expires_at` and `revoked_at`, refreshed every minute, not read from `status`, so a key
   that runs out while the page is open shows as *Expired* and stops counting towards the limit.
+  **The list is fetched again every minute** (`useAccessKeys` sets `refetchInterval` to
+  `KEY_LIST_REFRESH_MS`, which equals `LAST_USED_RESOLUTION_MS`, the server's `LAST_USED_RESOLUTION`; TanStack
+  Query pauses it in a hidden tab, and the app-wide `refetchOnWindowFocus` fetches again when the window
+  regains focus), because *Last used* changes while someone watches the page: the server notes a use at most
+  once a minute (the very first use at once, since the field is empty), so a list fetched once would say
+  "Never" beside a key in daily use. A note under the list (`LAST_USED_NOTE`) says plainly that "Last used"
+  is recorded at most once a minute and the list checks again about once a minute, so a key just used can
+  take a short while to show; **do not reword it as "live" or "real time"**. Checked in a real browser with a
+  throwaway key: created on the Profile page (row said "Never"), used with `whoami` through Vite (recorded
+  at once), and the row changed to the time by itself within the minute, with one `GET` a minute and no
+  reload; uses less than a minute after the recorded one left it alone, and one after a minute updated it.
+  The pause in a hidden tab is the library's documented behaviour and was not observed separately.
 - **The limit.** *Create key* is disabled at ten active keys, with the reason beside it. A refused create
   (a `409` `token_limit` from another tab, say) shows the server's message in the dialog and refetches the
   list, so the page behind it catches up.

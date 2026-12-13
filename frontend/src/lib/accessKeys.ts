@@ -11,6 +11,17 @@ export const KEY_PREFIX = "lt_pat_";
 export const MAX_ACTIVE_KEYS = 10;
 export const KEY_NAME_MAX_LENGTH = 60;
 
+/**
+ * Mirrors LAST_USED_RESOLUTION in backend/apps/accounts/services.py: the server notes that a key was used
+ * at most once in this long (and the very first use at once). Asking for the list more often than this
+ * would only repeat the answer, so it is also how often the list is fetched again while the page is open.
+ */
+export const LAST_USED_RESOLUTION_MS = 60_000;
+export const KEY_LIST_REFRESH_MS = LAST_USED_RESOLUTION_MS;
+/** Said under the list, so "Never" or an old time beside a key that was just used is not a surprise. */
+export const LAST_USED_NOTE =
+  "“Last used” is recorded at most once a minute, and this list checks again about once a minute, so a key you have just used can take a short while to show here.";
+
 /** The name the assistant's setup gives this server, and where the endpoint lives on the site. */
 export const MCP_SERVER_NAME = "logistics-tracker";
 export const MCP_PATH = "/api/mcp";

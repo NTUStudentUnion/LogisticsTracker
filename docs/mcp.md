@@ -77,6 +77,10 @@ You can have up to 10 working keys at a time. Your keys are listed on the same c
 status (Active, Expired or Revoked), when they were made, when they were last used and when they expire
 (a revoked key also shows when it was revoked). **Revoke** stops a key straight away.
 
+"Last used" is not a live clock: it is recorded at most once a minute, and the list checks again about
+once a minute while the page is open (it also checks when you come back to the tab). A key you have just
+used can show "Never" or an older time for a short while.
+
 ## Connect your assistant
 
 You need two things: the **address** and the **key**.

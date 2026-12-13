@@ -14,6 +14,7 @@ import {
   type Tone,
 } from "@/components/ui";
 import {
+  LAST_USED_NOTE,
   MAX_ACTIVE_KEYS,
   atKeyLimit,
   displayPrefix,
@@ -135,11 +136,14 @@ export function AccessKeysCard() {
           </div>
         )}
         {keys.data && keys.data.length > 0 && (
-          <ul aria-label="Your access keys" className="divide-y divide-line border-t border-line">
-            {keys.data.map((key) => (
-              <KeyRow key={key.id} accessKey={key} now={now} onRevoke={() => setRevoking(key)} />
-            ))}
-          </ul>
+          <>
+            <ul aria-label="Your access keys" className="divide-y divide-line border-t border-line">
+              {keys.data.map((key) => (
+                <KeyRow key={key.id} accessKey={key} now={now} onRevoke={() => setRevoking(key)} />
+              ))}
+            </ul>
+            <p className="border-t border-line px-5 py-3 text-[13px] text-ink-muted">{LAST_USED_NOTE}</p>
+          </>
         )}
       </section>
 

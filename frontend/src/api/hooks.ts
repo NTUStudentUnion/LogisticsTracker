@@ -7,6 +7,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { useToast } from "@/components/ui";
+import { KEY_LIST_REFRESH_MS } from "@/lib/accessKeys";
 import { api, call, errorMessage } from "./client";
 
 /** Everything a loan change can make stale. */
@@ -92,10 +93,17 @@ export function useConditions() {
 /** The signed-in person's AI assistant access keys. Never carries a key itself, only its first characters. */
 export const ACCESS_KEYS_KEY = ["access-keys"] as const;
 
+/**
+ * The signed-in person's keys. Fetched again every minute while the page is open (TanStack Query pauses
+ * that in a hidden tab, and the app-wide default fetches again when the window regains focus), because a
+ * key's "last used" changes while somebody looks at the page: an assistant uses it, and the server notes
+ * that at most once a minute. A list fetched once would say "Never" for ever beside a key in daily use.
+ */
 export function useAccessKeys() {
   return useQuery({
     queryKey: ACCESS_KEYS_KEY,
     queryFn: () => call(api.GET("/api/v1/me/tokens/")),
+    refetchInterval: KEY_LIST_REFRESH_MS,
   });
 }
 

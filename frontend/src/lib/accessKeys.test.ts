@@ -3,8 +3,11 @@ import {
   DEFAULT_EXPIRY_DAYS,
   DEFAULT_SCOPE,
   EXPIRY_CHOICES,
+  KEY_LIST_REFRESH_MS,
   KEY_NAME_MAX_LENGTH,
   KEY_PREFIX,
+  LAST_USED_NOTE,
+  LAST_USED_RESOLUTION_MS,
   MAX_ACTIVE_KEYS,
   SCOPE_CHOICES,
   activeKeyCount,
@@ -120,6 +123,19 @@ describe("the limit on keys", () => {
     const keys = Array.from({ length: 10 }, () => ({ expires_at: "2026-12-12T13:00:00Z", revoked_at: null }));
     expect(atKeyLimit(keys, new Date("2026-12-12T12:59:59Z"))).toBe(true);
     expect(atKeyLimit(keys, new Date("2026-12-12T13:00:01Z"))).toBe(false);
+  });
+});
+
+describe("how often the list is refreshed", () => {
+  it("asks again as often as the server can have something new, and no oftener", () => {
+    expect(LAST_USED_RESOLUTION_MS).toBe(60_000); // backend/apps/accounts/services.py: LAST_USED_RESOLUTION
+    expect(KEY_LIST_REFRESH_MS).toBe(LAST_USED_RESOLUTION_MS);
+  });
+
+  it("tells people the truth about it, in the same terms", () => {
+    expect(LAST_USED_NOTE).toMatch(/at most once a minute/);
+    expect(LAST_USED_NOTE).toMatch(/checks again about once a minute/);
+    expect(LAST_USED_NOTE).not.toMatch(/live|instant|real.?time/i);
   });
 });
 
