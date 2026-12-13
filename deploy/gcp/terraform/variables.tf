@@ -349,7 +349,7 @@ variable "placeholder_image" {
 }
 
 variable "allow_public_access" {
-  description = "Let anyone on the internet reach the service (roles/run.invoker for allUsers). The application signs people in itself, with Microsoft, so this is normally true. With false only identities you grant roles/run.invoker can call it, and the pipeline's smoke test must send an identity token (SMOKE_HEADER). An organization policy that restricts sharing to your own domain refuses the allUsers grant: set this to false there, or see README.md."
+  description = "Let anyone on the internet reach the service (roles/run.invoker for allUsers). The application signs people in itself, with Microsoft, so this is normally true. With false only identities you grant roles/run.invoker can call it, and the Deploy workflow as shipped cannot release (its smoke tests send no identity token, so Cloud Run answers them 403): see README.md before choosing it. An organization policy that restricts sharing to your own domain refuses the allUsers grant."
   type        = bool
   default     = true
 }

@@ -465,8 +465,10 @@ None of this has met a real Google Cloud project. In particular:
 
 - **No `terraform plan` or `apply`** against Google, so provider-side errors (a field Google rejects, an API
   not enabled, a quota, an organisation policy) are unknown. An organisation policy that restricts sharing to
-  your own domain refuses the `allUsers` grant: set `allow_public_access = false` and see the pipeline's
-  `SMOKE_HEADER` for an identity token.
+  your own domain refuses the `allUsers` grant. `allow_public_access = false` gets past it, but the Deploy
+  workflow as shipped then cannot smoke-test the candidate (Cloud Run answers it `403`, so nothing is ever
+  released): it would need a Google identity token in `SMOKE_HEADER`, which no step makes today
+  (`../README.md`, section 11).
 - **Cloud Run's real probe requests.** The probes carry no `Host` header because the application answers
   `/api/health` (startup) and `/api/live` (liveness) whatever `Host` it is sent. Cloud Run does not document which
   one its probes send. (Checked locally: both paths answer `200` for `169.254.8.129:8080` and `evil.example`,

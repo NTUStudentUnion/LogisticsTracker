@@ -652,9 +652,15 @@ Set a billing budget with an alert on the project; Terraform does not create one
   (Microsoft, invite-only) and refuses every API call without a session. Apart from the sign-in endpoints, the web
   app's own files and `/api/health`, the only endpoint that answers without a session is the AI assistant endpoint
   `/api/mcp`, and that answers only to a personal access key. To close
-  the service to the internet, set `allow_public_access = false` and give the people who need it `roles/run.invoker`
-  (the smoke test then needs an identity token in `SMOKE_HEADER`). An organisation policy that limits sharing to
-  your own domain refuses `allUsers`; `allow_public_access = false` is the way through.
+  the service to the internet, set `allow_public_access = false` and give the people who need it `roles/run.invoker`.
+  **The Deploy workflow as shipped does not support that:** its smoke tests call the candidate and live addresses
+  without credentials, so Cloud Run answers `403`, the candidate fails its smoke test and nothing is ever released
+  (traffic does not move, so nothing is broken either). Supporting a private service means changing the workflow so
+  that the release step's environment holds `SMOKE_HEADER="Authorization: Bearer ID_TOKEN"` (`smoke.sh` already
+  accepts it), where the token is a Google identity token for the service's address, made for an account that holds
+  `roles/run.invoker` on it. That has not been built or tried. An organisation policy that limits sharing to your
+  own domain refuses the `allUsers` grant, and the plan then fails; either get the policy relaxed for this project,
+  or accept that the pipeline needs that change.
 - **No keys anywhere.** GitHub reaches Google through Workload Identity Federation: a short-lived token, accepted
   only for this repository, the `main` branch and the `production` environment (`terraform output
   workload_identity_attribute_condition` prints the exact condition). No service account key exists, and the
@@ -693,6 +699,7 @@ All of these are what the code and Google's documentation predict; none was obse
 | The *Authenticate to Google Cloud* step is refused. | The token does not meet the provider's attribute condition: another repository, a branch other than `main`, or a job without `environment: production`. | `terraform output workload_identity_attribute_condition`; check `github_repository`, `github_branch`, `github_environment`. |
 | The release stops at the migrate job. | A migration failed. | Read `gcloud run jobs logs read "$NAME-migrate" --region "$REGION"`. The previous revision still serves. Fix forward, push again. |
 | The candidate's smoke test fails with `400`. | The candidate's host name is not in `ALLOWED_HOSTS`: `GCP_CANDIDATE_TAG` differs from Terraform's `candidate_tag`, the service `name` is too long for the address, or `gcloud` reports a different form of the tag address. | Compare `terraform output allowed_hosts` with the address in the log. |
+| The release stops at the migrate job with `permission denied for schema public`. | PostgreSQL 15 and later let only the database's owner create tables in the `public` schema. Cloud SQL makes every built-in user a member of `cloudsqlsuperuser`, which should cover the application's user; that has not been seen on a real instance. | Google's documented fix is `GRANT ALL ON SCHEMA public TO cloudsqlsuperuser;`. Run it as the `postgres` user: give that user a password (`gcloud sql users set-password postgres --instance "$NAME-db" --prompt-for-password`), connect as in section 5 with `user=postgres`, and then run the Deploy workflow again. |
 | The candidate's smoke test fails with `503`, `504` or times out. | The new revision cannot start: it cannot reach the database, `DB_PASSWORD` does not match, or a secret has no usable version or the runtime account cannot read it. | `gcloud run services logs read "$NAME" --region "$REGION" --limit 100`; section 6 on secrets. |
 | The service shows Google's "hello" page. | No real deploy has finished yet. | Run the Deploy workflow. |
 | Every worker execution fails. | Before the first deploy, expected. After it, the job failed: read its log. | `gcloud run jobs executions list --job "$NAME-worker" --region "$REGION"`, then the logs. |
@@ -746,7 +753,9 @@ guide from what you see.
 **What was checked.** The image built (`docker build -f deploy/gcp/Dockerfile .`) and run as Cloud Run runs it
 (read-only file system, `/tmp` in memory, uid 10001) against a throwaway PostgreSQL (the unix-socket form that
 Cloud SQL uses was checked earlier: `../../AGENTS.md`, section 13), `smoke.sh` against it (10 checks with
-`SMOKE_ALSO_HEALTHZ`), the migrate and worker jobs' exact commands,
+`SMOKE_ALSO_HEALTHZ`), the three probe paths with a `Host` that is not in `ALLOWED_HOSTS` (`/api/health`,
+`/healthz` and `/api/live` answer `200`; every other path `400`) and `/api/live` still answering `200` while
+the database was stopped (`/api/health` `503`), the migrate and worker jobs' exact commands,
 `createsuperuser --noinput` and the `shell -c` statements in section 8, the break-glass toggle (the admin answers
 `200` with `ENABLE_ADMIN=true` and `404` without), the release script's control flow against a fake `gcloud`
 (`deploy/gcp/tests/release.test.sh`), the workflows with `actionlint`, the shell scripts with `shellcheck`, and the
@@ -758,7 +767,9 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
 - **Terraform against Google.** No `plan` or `apply` has run, so a field Google rejects, an API not yet enabled, a
   quota or an organisation policy is unknown. The first apply will find them; `terraform/README.md` lists the
   specific doubts (the Cloud Run probes' `Host`, `connector_enforcement = REQUIRED`, `final_backup_config` and
-  point-in-time recovery on a shared-core tier, IAM propagation inside the 60-second pause).
+  point-in-time recovery on a shared-core tier, IAM propagation inside the 60-second pause), and whether the
+  application's database user can create tables in the `public` schema of a PostgreSQL 17 database that the API
+  created (section 12 has the fix if it cannot).
 - **The pipeline against Google**: Workload Identity Federation with GitHub end to end, whether `roles/run.developer`
   is enough for every command the release runs, and the traffic mechanics: that `--no-traffic` with a tag really
   leaves traffic where it was once it is pinned, that `update-traffic --to-revisions` moves it, and that a Deploy

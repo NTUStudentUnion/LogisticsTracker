@@ -1542,6 +1542,19 @@ brand logos, no console errors apart from the expected 401 and 404, the pre-pain
 CSP **by hash** (with the bundle blocked, a dark device still got the `dark` class) and an injected inline
 script being refused.
 
+The pipeline as a whole was then checked end to end as far as it can be without a project, from a clean
+`docker build --no-cache` of the image (the numbers above held): the three probe paths against a `Host` that is not
+in `ALLOWED_HOSTS` (`/api/health`, `/healthz` and `/api/live` `200`, every other path `400`; `/` was the liveness
+probe before this check found that), `/api/live` answering `200` while the database was stopped
+(`/api/health` `503`), the worker job's exact command (exit 0, and exit 1 when the database cannot be reached),
+`release.sh` against the fake `gcloud` (128 of 128 under busybox `ash` and under `dash`), `actionlint`, `shellcheck`
+and `terraform fmt`, `validate` and `test` (21 runs), every `gcloud` flag in the scripts, workflows and
+documents against `gcloud` 595.0.0's `--help`, every `uses:` tag and `with:` input against the action's own
+`action.yml`, every repository path in the documents, and `apps/core/tests/test_deploy_contract.py` (section 12).
+What none of that can show (a real `terraform apply`, Workload Identity Federation, Cloud Scheduler calling the
+Cloud Run Admin API, Cloud SQL's `public` schema rights, the `Host` Cloud Run's probes really send) is listed in
+`deploy/gcp/README.md`, "What has not been verified".
+
 **Migrations run while the previous revision is still serving.** The pipeline executes the `migrate` job
 (`migrate --noinput && seed_defaults`) before it moves any traffic, and a rollback puts the old code on the
 newer schema, so a migration has to work under the code that is live when it is applied: expand first, contract
