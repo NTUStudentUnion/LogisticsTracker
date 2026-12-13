@@ -370,6 +370,89 @@ def test_an_unsupported_version_in_the_meta_is_32022_listing_what_we_speak(serve
     assert error_of(reply)["data"]["requested"] == "1900-01-01"
 
 
+LEGACY_REVISIONS = ["2025-11-25", "2025-06-18", "2025-03-26"]
+
+
+@pytest.mark.parametrize("version", LEGACY_REVISIONS)
+@pytest.mark.parametrize("method", ["tools/list", "tools/call", "server/discover"])
+def test_a_handshake_revision_in_the_meta_is_refused_not_served_in_either_shape(
+    server, version, method
+):
+    """Per-request `_meta` is how 2026-07-28 describes a request; the legacy revisions are opened
+    with `initialize`. A request that names one of them in `_meta` is a version the endpoint does
+    not speak that way, so it is -32022 (HTTP 400) and nothing is run, never a modern-shaped
+    answer."""
+    extra = {"name": "echo"} if method == "tools/call" else {}
+    message = modern(method, meta={PV: version, CAPS: {}}, **extra)
+    for transport in (
+        headers(method, extra.get("name"), version=version),  # header and body agree on the old one
+        headers(method, extra.get("name")),  # header says modern, body says old
+        Transport(),  # no headers at all
+    ):
+        reply = run(message, server, transport)
+        assert reply.status == 400
+        assert reply.body["id"] == 1 and "result" not in reply.body
+        error = error_of(reply)
+        assert error["code"] == UNSUPPORTED_PROTOCOL_VERSION
+        assert error["data"] == {"supported": list(SUPPORTED_VERSIONS), "requested": version}
+        assert "initialize" in error["message"] and LATEST_VERSION in error["message"]
+    assert server.calls == []
+
+
+@pytest.mark.parametrize("version", LEGACY_REVISIONS)
+def test_a_handshake_revision_in_the_meta_is_checked_before_the_headers_are_compared(
+    server, version
+):
+    """The body names a version the endpoint refuses, so that is what the client is told, whether
+    or not the headers also disagree (the version header's own refusal comes first, as above)."""
+    message = modern("tools/list", meta={PV: version, CAPS: {}})
+    reply = run(message, server, Transport(protocol_version=LATEST_VERSION, method="other"))
+    assert error_of(reply)["code"] == UNSUPPORTED_PROTOCOL_VERSION
+    # whereas a modern body under an old header is still a header mismatch
+    reply = run(modern("tools/list"), server, headers("tools/list", version=version))
+    assert error_of(reply)["code"] == HEADER_MISMATCH
+
+
+@pytest.mark.parametrize("version", LEGACY_REVISIONS)
+def test_a_handshake_revision_in_the_meta_does_not_need_the_capabilities_to_be_refused(
+    server, version
+):
+    reply = run(modern("tools/list", meta={PV: version}), server, headers("tools/list"))
+    assert reply.status == 400 and error_of(reply)["code"] == UNSUPPORTED_PROTOCOL_VERSION
+
+
+def test_a_handshake_revision_in_the_meta_of_a_batch_message_is_refused_in_the_array(server):
+    """A batch always travels in a 200; the refusal is that message's own element, and the other
+    messages are answered in their own shape."""
+    old = modern("tools/list", 2, meta={PV: "2025-11-25", CAPS: {}})
+    # Under the modern header: a good modern message, a refused one, one with no _meta at all.
+    batch = [modern("tools/list", 1), old, legacy("tools/list", 3)]
+    reply = run(batch, server, headers(version=LATEST_VERSION))
+    assert reply.status == 200
+    first, second, third = reply.body
+    assert first["result"]["resultType"] == "complete"
+    assert second["id"] == 2 and second["error"]["code"] == UNSUPPORTED_PROTOCOL_VERSION
+    assert second["error"]["data"]["requested"] == "2025-11-25"
+    assert third["error"]["code"] == INVALID_PARAMS  # a different complaint: no _meta at all
+    # Under an old header: the legacy message is served plain, the one that names a version in
+    # _meta is refused, and a modern one is a header mismatch.
+    reply = run(
+        [legacy("tools/list", 1), old, modern("tools/list", 3)],
+        server,
+        headers(version="2025-11-25"),
+    )
+    assert reply.status == 200
+    assert reply.body[0]["result"] == {"tools": [ECHO_TOOL]}
+    assert reply.body[1]["error"]["code"] == UNSUPPORTED_PROTOCOL_VERSION
+    assert reply.body[2]["error"]["code"] == HEADER_MISMATCH
+
+
+def test_only_the_modern_revision_may_be_named_in_the_meta(server):
+    assert sorted(protocol.MODERN_VERSIONS) == [LATEST_VERSION]
+    ok = run(modern("tools/list"), server, headers("tools/list"))
+    assert ok.status == 200 and ok.body["result"]["resultType"] == "complete"
+
+
 @pytest.mark.parametrize(
     "meta",
     [

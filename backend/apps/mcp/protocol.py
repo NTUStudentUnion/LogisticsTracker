@@ -19,7 +19,9 @@ Two eras of the protocol are served from the one endpoint, statelessly:
 
 A request that carries the `io.modelcontextprotocol/protocolVersion` key in `_meta` is modern; any
 other is legacy, at the version in the header (2025-03-26 when there is none, as that revision
-allows). `server/discover` is the one method that may arrive bare, because it is how a client
+allows). The version a modern request names in `_meta` must be a modern one (2026-07-28): naming a
+legacy revision there is refused with `-32022` (see `_handshake_version_in_meta`), never served in
+either shape. `server/discover` is the one method that may arrive bare, because it is how a client
 learns what we speak.
 """
 
@@ -196,12 +198,33 @@ def _invalid_params(message: str, *, http_status: int | None = None) -> Protocol
     return ProtocolError(INVALID_PARAMS, message, http_status=http_status)
 
 
-def _unsupported_version(requested: Any) -> ProtocolError:
+def _unsupported_version(requested: Any, *, message: str | None = None) -> ProtocolError:
     return ProtocolError(
         UNSUPPORTED_PROTOCOL_VERSION,
-        "Unsupported protocol version",
+        message or "Unsupported protocol version",
         {"supported": list(SUPPORTED_VERSIONS), "requested": _echo(requested)},
         http_status=400,
+    )
+
+
+def _handshake_version_in_meta(requested: str) -> ProtocolError:
+    """A handshake-era revision named in `params._meta`.
+
+    The per-request `_meta` is how revision 2026-07-28 and later describe a request, and the
+    specification calls 2025-11-25 and earlier "legacy" because they are opened with `initialize`
+    instead. A revision that has no per-request metadata cannot be requested through it, and
+    answering such a request in either shape would be a guess: the modern shape is not what that
+    revision's client expects, and the legacy shape is not what a request that carries modern
+    metadata is entitled to. So it is refused as an unsupported version, which is what the
+    specification prescribes for a requested version the server does not implement. `supported`
+    still lists every revision we speak (the legacy ones through `initialize`), as the
+    specification's own example does."""
+    return _unsupported_version(
+        requested,
+        message=(
+            f"Unsupported protocol version: {_echo(requested)} is opened with initialize and "
+            f"sends no per-request _meta. Use {LATEST_VERSION} here, or initialize."
+        ),
     )
 
 
@@ -381,7 +404,9 @@ def _resolve_era(method: str, params: dict[str, Any], transport: Transport, *, s
 
     if not isinstance(declared, str):
         raise _invalid_params(f"{META_PROTOCOL_VERSION} must be a string.", http_status=400)
-    if declared not in SUPPORTED_VERSIONS:
+    if declared in LEGACY_VERSIONS:
+        raise _handshake_version_in_meta(declared)
+    if declared not in MODERN_VERSIONS:
         raise _unsupported_version(declared)
     if not lenient and not isinstance(meta.get(META_CLIENT_CAPABILITIES), dict):
         raise _invalid_params(

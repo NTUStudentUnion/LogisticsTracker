@@ -548,6 +548,34 @@ def test_an_unsupported_version_is_refused_with_the_ones_we_speak(mcp, secret):
     assert reply.error["data"]["requested"] == "2031-01-01"
 
 
+@pytest.mark.parametrize("version", ["2025-11-25", "2025-06-18", "2025-03-26"])
+def test_a_handshake_revision_named_in_the_meta_is_refused_with_the_ones_we_speak(
+    mcp, secret, version
+):
+    """A client that puts an old revision in `_meta` is told so with -32022 and a 400, instead of
+    being answered in a shape that neither it nor a modern client expects."""
+    meta = {protocol.META_PROTOCOL_VERSION: version, protocol.META_CLIENT_CAPABILITIES: {}}
+    message = {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "tools/call",
+        "params": {"name": "whoami", "arguments": {}, "_meta": meta},
+    }
+    for headers in (
+        {"MCP-Protocol-Version": version, "Mcp-Method": "tools/call", "Mcp-Name": "whoami"},
+        modern_headers(message),
+        {},
+    ):
+        reply = mcp(secret, message, headers=headers)
+        assert reply.status == 400 and reply.body["id"] == 7 and "result" not in reply.body
+        assert reply.error["code"] == protocol.UNSUPPORTED_PROTOCOL_VERSION
+        assert reply.error["data"]["requested"] == version
+        supported = reply.error["data"]["supported"]
+        assert MODERN in supported and version in supported
+    # the same request without the old revision in _meta is served: it is that, and only that
+    assert mcp(secret, WHOAMI).result["resultType"] == "complete"
+
+
 def test_a_method_that_does_not_exist_is_not_found(mcp, secret):
     assert mcp(secret, modern("resources/list")).status == 404
     reply = mcp(secret, legacy("resources/list"))

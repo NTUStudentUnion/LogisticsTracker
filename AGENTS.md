@@ -733,7 +733,21 @@ production stack beyond the Caddy and gunicorn checks recorded in section 13.
 - `server/discover` may arrive with no `_meta` or headers (it is how a client finds out what we
   speak); any it does send must agree.
 - An unsupported `MCP-Protocol-Version` header, or `_meta` version, is HTTP 400 and `-32022`
-  `UnsupportedProtocolVersion` with `data.supported` and `data.requested`.
+  `UnsupportedProtocolVersion` with `data.supported` and `data.requested`. **The version a modern
+  request names in `_meta` must be 2026-07-28** (`protocol.MODERN_VERSIONS`): naming a handshake
+  revision there (2025-11-25, 2025-06-18, 2025-03-26) is refused with the same `-32022` (the message says
+  to use 2026-07-28 or `initialize`), never served. Reasoning, from the 2026-07-28 revision: per-request
+  `_meta` is what *defines* "modern" (2026-07-28 and later), the older revisions are "legacy" because they
+  open with `initialize` and carry no per-request metadata, "a request carrying modern per-request
+  `_meta` is served statelessly according to this revision", and a requested version the server does not
+  implement must be answered with `UnsupportedProtocolVersionError`. A legacy client never puts a version
+  in `_meta`, so such a request is a confused or hostile client, and either shape of answer would be a
+  guess (the modern one is what a legacy client does not expect, the legacy one is not what a request
+  carrying modern metadata is owed). `data.supported` still lists all four revisions, as the
+  specification's own example lists its legacy one: the legacy ones are spoken through `initialize`. The
+  version refusal comes before the header comparison (the body names a version we will not serve, so that
+  is what the client is told, as for an unknown version), and before the missing-capabilities check. In a
+  batch it is that message's own element in the 200 array; the others are answered in their own shape.
 - Errors: `-32700` parse (400), `-32600` invalid request (400; the id comes back when it was
   usable, and a null or boolean id is not), `-32601` method not found, `-32602` invalid params,
   `-32603` internal (500, never any detail: the exception goes to `report_error`, not the client).
