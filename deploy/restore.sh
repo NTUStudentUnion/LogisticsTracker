@@ -99,6 +99,7 @@ if [ "$RESTORE_PHOTOS" = "yes" ]; then
   # belong to it, exactly as when the API wrote them. The volume is emptied first, so a photo added
   # since the backup does not linger. MEDIA_ROOT comes from the compose file; ${MEDIA_ROOT:?} stops
   # the shell before `find` runs on an empty path.
+  # shellcheck disable=SC2016 # the single quotes are intended: the container's shell expands MEDIA_ROOT
   if ! $COMPOSE run --rm --no-deps -T api \
     sh -c 'find "${MEDIA_ROOT:?}" -mindepth 1 -delete && tar -C "$MEDIA_ROOT" -xf -' \
     < "$WORK/media.tar"; then

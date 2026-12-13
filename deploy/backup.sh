@@ -72,6 +72,7 @@ if [ "$MEDIA_BACKEND" = "filesystem" ]; then
   # (single quotes: the container's shell expands it, not this one). tar exits 1 when a file changed
   # while it was read (an upload during the backup), which is not an error here; 2 or more is.
   echo "Copying the photos..."
+  # shellcheck disable=SC2016 # the single quotes are intended: the container's shell expands MEDIA_ROOT
   $COMPOSE run --rm --no-deps -T api sh -c 'tar -C "${MEDIA_ROOT:?}" -cf - . || [ $? -eq 1 ]' \
     > "$WORK/media.tar"
   mkdir "$WORK/media"
