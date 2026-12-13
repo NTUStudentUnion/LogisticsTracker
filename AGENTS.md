@@ -79,7 +79,8 @@ that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's
 | Frontend | React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS (NTUSU tokens), Radix UI primitives |
 | Package managers | `uv` (backend, `uv.lock`), **Yarn classic 1.x** (frontend, `yarn.lock`) |
 | Packaging | Docker everywhere: dev and production Compose stacks, multi-stage Dockerfiles, and one application image for Cloud Run (`deploy/gcp/Dockerfile`: Django serves the SPA) |
-| Infrastructure (Google Cloud) | Terraform (`deploy/gcp/terraform/`, providers `google`, `random` and `time`, versions pinned in `.terraform.lock.hcl`): Cloud Run service and jobs, Cloud SQL for PostgreSQL, Cloud Storage, Secret Manager, Artifact Registry, Cloud Scheduler, Workload Identity Federation. An operator applies it by hand; no pipeline does |
+| Infrastructure (Google Cloud) | Terraform (`deploy/gcp/terraform/`, providers `google`, `random` and `time`, versions pinned in `.terraform.lock.hcl`): Cloud Run service and jobs, Cloud SQL for PostgreSQL, Cloud Storage, Secret Manager, Artifact Registry, Cloud Scheduler, Workload Identity Federation. An operator applies it by hand (`terraform apply`); the pipeline never runs Terraform. The operations guide is `deploy/gcp/README.md` |
+| CI and deployment | GitHub Actions: `ci.yml` (the reusable quality gate) and `deploy.yml` (every push to `main`: CI, build and push the image, then `deploy/gcp/release.sh`). Google Cloud trusts the workflow through Workload Identity Federation (no key, no secret), narrowed to this repository, the `main` branch and the `production` environment; Dependabot keeps the dependencies current |
 
 ## 4. Repository layout
 
@@ -94,11 +95,14 @@ frontend/              React SPA
 deploy/                Caddyfile, backup and restore scripts (database and photos), deployment notes
 deploy/gcp/            Google Cloud (Cloud Run): `Dockerfile` (the one application image), `gunicorn.conf.py`,
                        `precompress.mjs` (build step), `smoke.sh` (checks a running instance), `release.sh`
-                       (migrate, stage, smoke-test, promote: what the Deploy workflow runs)
+                       (migrate, stage, smoke-test, promote: what the Deploy workflow runs), and `README.md`, the
+                       operations guide (first set-up in order, releases, rollback, one-off commands, break-glass,
+                       restores, teardown, and what has not been verified)
 deploy/gcp/tests/      `release.test.sh`, which tests `release.sh` against a fake `gcloud` (`bin/gcloud`) and a
                        fake smoke test (`fake-smoke.sh`)
 deploy/gcp/terraform/  Terraform for the Google Cloud deployment (one file per concern, plus the committed
-                       `.terraform.lock.hcl`)
+                       `.terraform.lock.hcl`, `tests/` for `terraform test`, and a README for the module: inputs,
+                       outputs, who may do what)
 .dockerignore          the build context of `deploy/gcp/Dockerfile` (the repository root); backend/ and
                        frontend/ keep their own for the Compose builds
 .github/workflows/     `ci.yml` (the reusable quality gate) and `deploy.yml` (CI, then deploy to Google Cloud
@@ -228,6 +232,10 @@ mounted, so `../backend/schema.yml` does not exist there (and `localhost:8000` i
 
 ### The Cloud Run image (from the repository root)
 
+This section is how to check changes locally. Running and operating the deployment (first set-up, releases,
+rollback, one-off commands, break-glass, restores, teardown) is `deploy/gcp/README.md`; keep it equal to the
+code when a variable, an output, a resource name, a flag or a path it names changes.
+
 ```sh
 docker build -f deploy/gcp/Dockerfile -t logistics-tracker-run .   # the context is the repo root, not backend/
 sh deploy/gcp/smoke.sh http://127.0.0.1:8080                       # 9 checks against a running container
@@ -248,7 +256,11 @@ is no Compose file for it. To try it as Cloud Run runs it, start a throwaway Pos
 throwaway network (name everything `lt-deploy-*` so only your own containers are ever removed) with
 `--read-only --tmpfs /tmp --memory 1g --user 10001`, publish `127.0.0.1:18080:8080`, and set
 `ALLOWED_HOSTS=127.0.0.1`. The `PORT` variable (8080 in the image) is the port gunicorn listens on. `docker
-run ... --entrypoint sh <image> -c "python manage.py migrate"` is the migrate job. The Postgres container's
+run ... --entrypoint sh <image> -c "python manage.py migrate && python manage.py seed_defaults"` is the migrate
+job, and `--entrypoint python <image> manage.py run_worker --once` the worker job (add `--no-healthcheck`: the
+image's `HEALTHCHECK` is for a running service). A one-off command on Cloud Run is the same thing with the
+worker job's `python` command and replaced arguments (`gcloud run jobs execute NAME-worker
+--args=manage.py,COMMAND`), so a command can be tried exactly that way in Docker first. The Postgres container's
 `/var/run/postgresql` shared through a volume with `DB_HOST` set to that directory is the Cloud SQL unix
 socket, and `--network none` on the app proves nothing else is used.
 
@@ -1630,6 +1642,34 @@ Third-party actions are limited to `actions/*`, `docker/*`, `google-github-actio
 use the rollback command from the run summary instead (`gcloud run services update-traffic SERVICE
 --to-revisions=REVISION=100`).
 
+**Operating the Google Cloud deployment** is `deploy/gcp/README.md` (first set-up, releases, rollback, logs,
+one-off commands, break-glass, restores, cost, security, teardown, and a plain list of what has not been
+verified). It is checked against `gcloud --help` (595.0.0) and Docker, not against Google; keep it equal to the
+code. The facts that the code and the guide share:
+
+- **The first deployment has an order.** Bootstrap (three APIs and the state bucket); `terraform apply` with the
+  placeholder image; the repository variables; the Entra redirect URI and the client secret into Secret
+  Manager; a second apply (Microsoft IDs, `initial_admin_email`, `microsoft_secret_placeholder = false`); the
+  Deploy workflow; the first sign-in. `initial_admin_email` has to be set **before** the first deploy, because
+  the `migrate` job runs `seed_defaults`, which calls `seed_initial_admin`: that acts only while no *active*
+  administrator exists, and only for an email that is new or whose role is not Admin. It does **not** reactivate a
+  deactivated Administrator, although it still prints "Initial administrator: ..." (found while writing the guide;
+  the guide gives a job that does it).
+- **A one-off command is a job execution.** `gcloud run jobs execute` can replace a job's *arguments* (`--args`) and
+  add environment variables (`--update-env-vars`) for one execution, not its command. The worker job's command is
+  `python`, so `--args=manage.py,COMMAND,...` runs any management command; a value with a comma needs `gcloud`'s
+  `^#^a#b` list syntax. The arguments and variables are recorded with the execution, so a secret in them is
+  exposed (the guide says so where it matters).
+- **Break-glass.** In order: a job that reactivates a person or clears `microsoft_oid`, or a new
+  `initial_admin_email` and the `migrate` job (no password, nothing exposed); last, the Django admin
+  (`enable_django_admin`, which sets `ENABLE_ADMIN`, default false; a temporary administrator from
+  `createsuperuser --noinput` with `DJANGO_SUPERUSER_PASSWORD`; switched off again afterwards).
+- **Backups.** Cloud SQL automated backups (14 kept) and point-in-time recovery (7 days) for the database; a
+  backup restore overwrites the instance in place, a point-in-time restore is always a **new** instance
+  (`gcloud sql instances clone --point-in-time`). Photos: bucket versioning (noncurrent versions erased after 30
+  days) on top of Cloud Storage's soft delete. `deploy/backup.sh` and `restore.sh` are Compose-only. The database
+  and the photos are separate, so restoring one can leave the other out of step, as on Compose.
+
 **Backup and restore** cover the database **and** the photo volume in one archive,
 `logistics-YYYYMMDD-HHMMSS.tar.gz`, holding `database.sql` (a `pg_dump`) and `media/`. Both scripts
 read and write the volume through a throwaway `docker compose run --rm --no-deps -T api sh -c ...`
@@ -1680,7 +1720,8 @@ trailing-slash path (no redirect), a `405` for `GET`, Caddy's own `413` for 1.5 
 the view as `411`.
 
 `compose.prod.yaml` (and `compose.yaml`) pass `MCP_ENABLED` and `MCP_RATE_LIMIT_PER_MINUTE` through, and
-`.env.example` documents them. They are read when `api` starts, so a change needs the container
+`.env.example` documents them (on Cloud Run they are Terraform's `mcp_enabled` and `mcp_rate_limit_per_minute`,
+and take effect with the next deploy). They are read when `api` starts, so on Compose a change needs the container
 **recreated** (`docker compose -f compose.prod.yaml up -d`); `restart` keeps its old environment. Ways to cut
 access, from narrow to wide:
 
@@ -1698,13 +1739,17 @@ access, from narrow to wide:
 
 The rate limit is per gunicorn worker, see "What the HTTP view does". Whether a key is valid is stored in the
 database, so restoring a backup restores the keys as they were then: a key revoked after the backup was taken
-works again. An upgrade has a short window in which writes fail: `migrate` runs while the old `api` and
-`worker` are still up, and the `audit_auditentry.via` column is `NOT NULL` with no database default, so the
-old code cannot insert an audit entry until it is replaced (`deploy/README.md` section 5 says to stop
-`api` and `worker` first if that matters, and to roll back by restoring the backup, not by switching the
-image). A new `NOT NULL` column on a table the old code writes to has this cost; give it a `db_default` if a
-future change cannot afford it. `api` logs one INFO line per tool call (tool name, the key's id, write or not, failed or not) and
-never an argument, a result or a key.
+works again. On Cloud Run an operator revokes a leaked key with a job execution that runs the same
+`services.revoke_token(...)` call (`deploy/gcp/README.md`, section 8). `api` logs one INFO line per tool call
+(tool name, the key's id, write or not, failed or not) and never an argument, a result or a key.
+
+**One upgrade had a short window in which writes fail, and the migration rule exists so that none does again.**
+`migrate` runs while the old `api` and `worker` are still up, and the release that added `audit_auditentry.via`
+made it `NOT NULL` with no database default, so the old code could not insert an audit entry until it was
+replaced (`deploy/README.md` section 5 says to stop `api` and `worker` first if that matters on Compose, and to
+roll back that one by restoring the backup). Nothing was deployed then, so it is history; every later migration
+is held to the rule in section 7 (a new `NOT NULL` column needs a `db_default`), on Compose and on Cloud Run
+alike.
 
 ## 14. Gotchas
 
@@ -1827,10 +1872,13 @@ never an argument, a result or a key.
   carry (`schema.yml`, `conftest.py`, the Dockerfile) is excluded from the root one; a file the Cloud Run
   image needs must not be.
 - **The smoke test's candidate URL has its own host name.** A Cloud Run tag URL
-  (`https://candidate---SERVICE-HASH.REGION.run.app`) is not the service's usual one, and Django answers a
-  `Host` that is not in `ALLOWED_HOSTS` with `400` before anything else, so every smoke check but the health
-  check (see the next item) fails there. `ALLOWED_HOSTS` must include it (a leading-dot entry such as
-  `.run.app` covers every tag, at the cost of any Cloud Run service's name being accepted).
+  (`https://candidate---SERVICE-PROJECTNUMBER.REGION.run.app`) is not the service's usual one, and Django answers
+  a `Host` that is not in `ALLOWED_HOSTS` with `400` before anything else, so every smoke check but the health
+  check (see the next item) fails there. Terraform therefore lists the exact names (`locals.tf`: the public
+  address, the run.app address and the tag's address, not a wildcard such as `.run.app`), which is why
+  `GCP_CANDIDATE_TAG` must equal Terraform's `candidate_tag`, and a tag or service name long enough to break the
+  63-character DNS label has no such address (a plan check refuses the tag). Whether `gcloud` reports that form
+  for a tag rather than the hash form is documented but unverified (`deploy/gcp/README.md`, last section).
 - **The health check answers whatever `Host` it is sent; nothing else does.** `HealthCheckMiddleware`
   (`apps/core/middleware.py`, straight after WhiteNoise) answers `/healthz` and `/api/health` before
   `CommonMiddleware` reads the `Host`. Cloud Run does not document the `Host` of its startup and liveness
@@ -1844,10 +1892,10 @@ never an argument, a result or a key.
   write`, after a correct `200` (it looked like a flaky service, 60 seconds of `000`, until the pattern was
   found). `smoke.sh` therefore changes into its own temporary directory and names its files relatively, which
   works with or without the variable. Do the same in any script that hands curl a file.
-- **Terraform reads `ignore_changes` as "the pipeline owns this".** The Cloud Run service and jobs ignore
-  their image, container name and `client` bookkeeping, and the service its `traffic`
-  (`deploy/gcp/terraform/cloud_run.tf`). A pipeline step that also changes the environment, memory or a job
-  command is reverted by the next `terraform apply`, silently. Change those in Terraform.
+- **Terraform reads `ignore_changes` as "the pipeline owns this".** What is ignored is listed in section 13 (and
+  `deploy/gcp/terraform/cloud_run.tf`). Anything else changed with `gcloud` (the environment, memory, a job
+  command, `--revision-suffix`) is reverted, or shown as drift, by the next `terraform apply`, silently. Change
+  those in Terraform.
 - **A secret reference needs a version, and Terraform has to supply the first.** Cloud Run does not start a
   revision whose secret has no versions, so the Microsoft client secret (a value only the operator has) gets
   a placeholder version 1 (`microsoft_secret_placeholder`) until the real one is added by hand; turn the
@@ -2336,3 +2384,30 @@ Recorded so they can be revisited; none contradict section 2.
   decides. Labels are left to Dependabot's defaults, because a label that does not exist in the repository makes
   it skip the pull request's labels with a warning. The schedule is Singapore time, as the application's
   (`TIME_ZONE`).
+- **One operations guide, beside what it operates.** `deploy/gcp/README.md` is the single place for running the
+  Google Cloud deployment, linked from the Compose guide and the README, and it refers to the module README
+  (`deploy/gcp/terraform/README.md`) for inputs, outputs and the IAM table instead of repeating them. It repeats
+  only what a person needs while acting (the repository variables, the connection formula, the commands). It says
+  how far each command was checked (flags against `gcloud --help`, behaviour in Docker, nothing against
+  Google) so that nobody mistakes it for a tested runbook.
+- **One-off commands go through the existing jobs, not a third "management" job.** The worker job's command is
+  `python`, so replacing its arguments is enough, and a new job would need its own IAM and its own image updates
+  from the pipeline. The cost is that anyone who may execute a job with other arguments may run any Django code
+  against production; the guide says to treat that as database access. The Scheduler account cannot do it (it holds
+  `run.invoker`, which starts a job but cannot override its arguments).
+- **Break-glass is jobs first, the Django admin last, and the admin has a Terraform switch.** Almost every lockout
+  is fixed by a job (reactivate a person, clear `microsoft_oid`, a new `initial_admin_email` and the `migrate`
+  job), which needs no password and exposes nothing. The password route remains for when people must keep working
+  while Microsoft is broken. `ENABLE_ADMIN` was fixed at `false` in Terraform, which left only `gcloud ...
+  --update-env-vars`, a change Terraform silently reverts and the pipeline must not make; `enable_django_admin`
+  puts it where every other setting is, rolled out by a deploy and visible in a plan. The temporary
+  administrator's password is passed to one job execution, which records it, so the guide asks for a one-time
+  password and deactivation afterwards rather than building secret plumbing for a rare step.
+- **Restores use Google's commands and keep the instance's name.** There are no scripts to maintain: a backup
+  restore overwrites `NAME-db` in place (the application and Terraform keep pointing at it), and a point-in-time
+  restore is always a new instance, which is brought back by backing the clone up and restoring that backup onto
+  `NAME-db` (not tried), not by repointing the application, which would make Terraform and the running service
+  disagree about the database.
+- **The first deployment takes two applies.** The real Microsoft secret goes in before the placeholder is removed,
+  and `initial_admin_email` is set before the first deploy, so the Microsoft settings, the placeholder switch and
+  the first administrator all land in the second apply.
