@@ -1,7 +1,9 @@
+# The project's number (not its ID), which Cloud Run puts in a service's run.app address. There is no
+# depends_on on the API: cloudresourcemanager is switched on by hand before the first apply (README.md,
+# "Bootstrap"), and a data source that waited for google_project_service would be unknown at plan time on
+# the first run, making every address, ALLOWED_HOSTS entry and plan-time check built from it unknown too.
 data "google_project" "this" {
   project_id = var.project_id
-
-  depends_on = [google_project_service.enabled]
 }
 
 locals {

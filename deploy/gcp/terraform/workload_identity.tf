@@ -1,0 +1,60 @@
+# Workload Identity Federation: how GitHub Actions gets Google credentials with no key to leak.
+#
+# A workflow run asks GitHub for an OIDC token (the job needs `permissions: id-token: write`). The token
+# says which repository, branch and environment it is for, and GitHub signs it. The google-github-actions/auth
+# action sends it to Google's Security Token Service, which checks it against this provider; if the
+# provider's attribute condition accepts the claims, Google gives back a federated identity that may
+# impersonate the deploy service account (the binding in iam.tf) and so receive a short-lived access
+# token. Nothing long-lived is stored in GitHub.
+#
+# The attribute condition is what keeps other people's workflows out. It is evaluated by Google on
+# GitHub's signed claims, before any service account is involved, so a workflow that does not satisfy it
+# gets nothing at all:
+#
+#   repository       equals OWNER/NAME           always
+#   repository_id    equals the numeric ID       when github_repository_id is set
+#   ref              equals refs/heads/BRANCH    when github_branch is set
+#   environment      equals ENVIRONMENT          when github_environment is set
+#
+# (`environment` is in the token only for a job that declares one; for any other job the comparison is
+# an error, which Google treats as "refused".) Every part must hold.
+
+locals {
+  github_conditions = compact([
+    "assertion.repository == \"${var.github_repository}\"",
+    var.github_repository_id == null ? "" : "assertion.repository_id == \"${var.github_repository_id}\"",
+    var.github_branch == null ? "" : "assertion.ref == \"refs/heads/${var.github_branch}\"",
+    var.github_environment == null ? "" : "assertion.environment == \"${var.github_environment}\"",
+  ])
+  github_attribute_condition = join(" && ", local.github_conditions)
+}
+
+resource "google_iam_workload_identity_pool" "github" {
+  workload_identity_pool_id = var.workload_identity_pool_id
+  display_name              = "GitHub Actions"
+  description               = "Identities of GitHub Actions workflow runs, exchanged for short-lived Google credentials."
+
+  depends_on = [google_project_service.enabled]
+}
+
+resource "google_iam_workload_identity_pool_provider" "github" {
+  workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
+  workload_identity_pool_provider_id = var.workload_identity_provider_id
+  display_name                       = "GitHub Actions"
+  description                        = "Accepts OIDC tokens from ${var.github_repository} that satisfy the attribute condition."
+
+  attribute_mapping = {
+    "google.subject"             = "assertion.sub"
+    "attribute.repository"       = "assertion.repository"
+    "attribute.repository_owner" = "assertion.repository_owner"
+    "attribute.ref"              = "assertion.ref"
+  }
+
+  attribute_condition = local.github_attribute_condition
+
+  oidc {
+    issuer_uri = "https://token.actions.githubusercontent.com"
+    # allowed_audiences is left unset: the default is this provider's own full resource name, which is
+    # what google-github-actions/auth sends, and a token minted for anything else is refused.
+  }
+}

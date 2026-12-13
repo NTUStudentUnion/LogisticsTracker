@@ -1,0 +1,46 @@
+# Copy to terraform.tfvars (which git ignores) and fill in. Only project_id and github_repository have no
+# default. Everything else is shown with the value it already has, so you can see what you could change;
+# README.md has the full list. Never put a secret in this file: the only one the application is given from
+# outside, the Microsoft client secret, goes into Secret Manager by hand.
+
+# --- Required ---------------------------------------------------------------------------------------
+
+project_id        = "PROJECT_ID"
+github_repository = "OWNER/NAME" # exactly as GitHub spells it, case included
+
+# --- Where and what to call it ------------------------------------------------------------------------
+
+# region = "asia-southeast1"
+# name   = "logistics-tracker"   # the service name, and the prefix of the rest
+
+# --- The public address -------------------------------------------------------------------------------
+
+# Leave all three alone to use the service's own https://NAME-PROJECTNUMBER.REGION.run.app address.
+# custom_domain         = "logistics.example.edu.sg"
+# create_domain_mapping = false   # true asks Cloud Run to answer for custom_domain (a preview feature)
+# public_base_url       = null    # to override the address the application is told
+
+# --- Sign-in and email (from the Entra app registration; none of these is a secret) ----------------------
+
+# Fill these in once the app registration exists, then apply again. Until then sign-in and email stay off.
+# microsoft_tenant_id = "00000000-0000-0000-0000-000000000000"
+# microsoft_client_id = "00000000-0000-0000-0000-000000000000"
+# email_from_address  = "logistics@example.edu.sg"
+# initial_admin_email = "first.admin@example.edu.sg"
+
+# --- Size and cost -------------------------------------------------------------------------------------
+
+# database_tier = "db-g1-small"   # shared-core: cheap, no SLA. db-custom-1-3840 for one you rely on.
+# max_instances = 4               # checked against the tier's max_connections at plan time
+# min_instances = 0               # 1 removes the cold start for the price of an idle instance
+# memory        = "2Gi"
+
+# --- GitHub Actions ------------------------------------------------------------------------------------
+
+# github_branch        = "main"
+# github_environment   = "production"   # the deploy job must say `environment: production`
+# github_repository_id = "123456789"    # optional: `gh api repos/OWNER/NAME --jq .id`
+
+# --- Safety ----------------------------------------------------------------------------------------------
+
+# deletion_protection = true

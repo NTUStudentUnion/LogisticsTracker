@@ -218,7 +218,7 @@ variable "database_maintenance_day" {
 }
 
 variable "database_maintenance_hour" {
-  description = "The hour (0 to 23, UTC) the one-hour maintenance window opens. The default, 19, is 03:00 in Singapore."
+  description = "The hour (0 to 23, UTC) the one-hour maintenance window opens. With day 7 (Sunday), the default hour 19 is Monday 03:00 in Singapore."
   type        = number
   default     = 19
 
@@ -433,7 +433,7 @@ variable "startup_cpu_boost" {
 }
 
 variable "request_timeout_seconds" {
-  description = "How long Cloud Run lets one request run (60 to 3600). It must exceed gunicorn's own 120-second timeout so gunicorn, not Cloud Run, ends a stuck request. The slowest legitimate request is a 10 MB photo upload over a slow connection."
+  description = "How long Cloud Run lets one request run, from 120 to 3600 seconds (never less than gunicorn's own 120-second timeout, so that gunicorn, not Cloud Run, ends a stuck request). The slowest legitimate request is a 10 MB photo upload over a slow connection."
   type        = number
   default     = 300
 
@@ -664,4 +664,76 @@ variable "scheduler_region" {
   description = "The region of the Cloud Scheduler job, if Cloud Scheduler is not available in var.region. It need not match the Cloud Run region. Null means var.region."
   type        = string
   default     = null
+}
+
+# --- GitHub Actions (Workload Identity Federation) -----------------------------------------------
+
+variable "github_repository" {
+  description = "The GitHub repository whose Actions workflows may deploy, as OWNER/NAME, spelt exactly as GitHub spells it (case matters: it is compared with the repository claim in the workflow's token). Only workflows in this repository can use the deploy service account, and only under the branch and environment rules below. No default, on purpose: nothing here knows your repository."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
+    error_message = "github_repository must look like OWNER/NAME, with letters, digits, dots, hyphens and underscores only."
+  }
+}
+
+variable "github_repository_id" {
+  description = "Optional hardening: the repository's numeric ID (`gh api repos/OWNER/NAME --jq .id`). A name can be reused: if the repository is renamed or deleted, someone else could create one with the old name. The ID never is, so with it set a repository that merely has the same name is refused. Null leaves the name as the only check."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_repository_id == null || can(regex("^[0-9]+$", coalesce(var.github_repository_id, "x")))
+    error_message = "github_repository_id must be digits only."
+  }
+}
+
+variable "github_branch" {
+  description = "Only workflow runs on this branch may deploy (the token's ref must be refs/heads/BRANCH). A run on any other branch, a pull request or a tag is refused by Google before it gets a credential. Null drops this rule; github_environment must then be set."
+  type        = string
+  default     = "main"
+
+  validation {
+    condition     = var.github_branch == null || can(regex("^[A-Za-z0-9._/-]+$", coalesce(var.github_branch, "x")))
+    error_message = "github_branch must be a branch name with letters, digits, dots, hyphens, underscores and slashes only (not refs/heads/...)."
+  }
+}
+
+variable "github_environment" {
+  description = "Only jobs that declare this GitHub environment (`environment: production` in the workflow) may deploy. It is added to the branch rule, not an alternative to it: both must hold. It lets you put protections on the deployment in GitHub (required reviewers, a deployment-branch rule) and have Google enforce that they were not skipped. Null drops this rule; github_branch must then be set."
+  type        = string
+  default     = "production"
+
+  validation {
+    condition     = var.github_environment == null || can(regex("^[A-Za-z0-9._-]+$", coalesce(var.github_environment, "x")))
+    error_message = "github_environment must be an environment name with letters, digits, dots, hyphens and underscores only."
+  }
+
+  validation {
+    condition     = var.github_environment != null || var.github_branch != null
+    error_message = "Set github_branch or github_environment (or both): a repository alone would let any branch, pull request or fork-triggered run deploy."
+  }
+}
+
+variable "workload_identity_pool_id" {
+  description = "The ID of the Workload Identity pool. Pool IDs are global to the project and, once deleted, cannot be reused for 30 days (the pool can be restored instead). Share one pool between applications in a project by leaving this alone and giving each its own provider id."
+  type        = string
+  default     = "github"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{2,30}[a-z0-9]$", var.workload_identity_pool_id))
+    error_message = "workload_identity_pool_id must be 4 to 32 characters: lower-case letters, digits and hyphens, starting with a letter."
+  }
+}
+
+variable "workload_identity_provider_id" {
+  description = "The ID of the provider inside the pool (the GitHub Actions identity provider). Same rules and 30-day reuse delay as the pool."
+  type        = string
+  default     = "github-actions"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{2,30}[a-z0-9]$", var.workload_identity_provider_id))
+    error_message = "workload_identity_provider_id must be 4 to 32 characters: lower-case letters, digits and hyphens, starting with a letter."
+  }
 }
