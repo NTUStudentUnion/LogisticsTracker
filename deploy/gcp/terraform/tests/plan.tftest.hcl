@@ -170,6 +170,19 @@ run "domain_mapping_when_asked" {
   }
 }
 
+run "the_django_admin_is_on_only_when_asked" {
+  command = plan
+
+  variables {
+    enable_django_admin = true
+  }
+
+  assert {
+    condition     = local.web_env.ENABLE_ADMIN == "true" && local.plain_env.ENABLE_ADMIN == "true"
+    error_message = "enable_django_admin = true must switch the Django admin on for the service and the jobs; the default run above checks it is off."
+  }
+}
+
 run "private_service_has_no_public_grant" {
   command = plan
 

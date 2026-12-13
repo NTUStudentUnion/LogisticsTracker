@@ -26,7 +26,7 @@ locals {
       ALLOWED_HOSTS        = join(",", local.allowed_hosts)
       CSRF_TRUSTED_ORIGINS = local.public_base_url
       SECURE_COOKIES       = "true"
-      ENABLE_ADMIN         = "false"
+      ENABLE_ADMIN         = tostring(var.enable_django_admin)
       INITIAL_ADMIN_EMAIL  = var.initial_admin_email
 
       MS_TENANT_ID       = var.microsoft_tenant_id

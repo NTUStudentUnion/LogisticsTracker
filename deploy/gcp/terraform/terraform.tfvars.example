@@ -44,3 +44,4 @@ github_repository = "OWNER/NAME" # exactly as GitHub spells it, case included
 # --- Safety ----------------------------------------------------------------------------------------------
 
 # deletion_protection = true
+# enable_django_admin = false   # true only for the break-glass route (deploy/gcp/README.md)

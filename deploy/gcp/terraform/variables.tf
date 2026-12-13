@@ -585,6 +585,12 @@ variable "initial_admin_email" {
   }
 }
 
+variable "enable_django_admin" {
+  description = "Serve the Django admin at /django-admin/ (ENABLE_ADMIN). Leave it false. It is the break-glass way back in when nobody can sign in with Microsoft and the jobs in deploy/gcp/README.md (\"If nobody can sign in\") cannot help: set it to true, apply, run the Deploy workflow so a revision with it takes traffic, create an administrator with a password, fix the problem, then set it to false and deploy again."
+  type        = bool
+  default     = false
+}
+
 variable "mcp_enabled" {
   description = "Serve the AI assistant endpoint at /api/mcp (MCP_ENABLED). False answers 404 to everyone; keys stay valid and work again when it is true."
   type        = bool
