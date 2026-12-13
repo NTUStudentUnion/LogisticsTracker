@@ -76,6 +76,8 @@ AUTHENTICATION_BACKENDS = ["apps.accounts.backends.RoleBackend"]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    # Answers /healthz and /api/health whatever Host a probe sends (apps/core/middleware.py).
+    "apps.core.middleware.HealthCheckMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",

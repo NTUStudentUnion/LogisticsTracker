@@ -251,7 +251,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 | `dashboard` | the dashboard summary and the weekly OSC digest |
 | `audit` | `AuditEntry`, `audit.record(...)` and `audit.via(...)` (tags entries made on someone's behalf) |
 | `mcp` | The Model Context Protocol endpoint at `/api/mcp`: the HTTP view (kill switch, `Origin`, key, rate limit, body bounds), JSON-RPC and protocol envelope, tool registry, tools. No models |
-| `core` | `SiteSettings`, base viewsets, exceptions, pagination, `seed_defaults`, and `spa.py`, which serves the built SPA when `SPA_DIST_DIR` is set (Cloud Run) |
+| `core` | `SiteSettings`, base viewsets, exceptions, pagination, `seed_defaults`, `spa.py`, which serves the built SPA when `SPA_DIST_DIR` is set (Cloud Run), and `middleware.py` (the health check answers whatever `Host` a probe sends) |
 
 ### Layering
 
@@ -1660,9 +1660,16 @@ never an argument, a result or a key.
   image needs must not be.
 - **The smoke test's candidate URL has its own host name.** A Cloud Run tag URL
   (`https://candidate---SERVICE-HASH.REGION.run.app`) is not the service's usual one, and Django answers a
-  `Host` that is not in `ALLOWED_HOSTS` with `400` before anything else, so `/api/health` fails there too.
-  `ALLOWED_HOSTS` must include it (a leading-dot entry such as `.run.app` covers every tag, at the cost of any
-  Cloud Run service's name being accepted).
+  `Host` that is not in `ALLOWED_HOSTS` with `400` before anything else, so every smoke check but the health
+  check (see the next item) fails there. `ALLOWED_HOSTS` must include it (a leading-dot entry such as
+  `.run.app` covers every tag, at the cost of any Cloud Run service's name being accepted).
+- **The health check answers whatever `Host` it is sent; nothing else does.** `HealthCheckMiddleware`
+  (`apps/core/middleware.py`, straight after WhiteNoise) answers `/healthz` and `/api/health` before
+  `CommonMiddleware` reads the `Host`. Cloud Run does not document the `Host` of its startup and liveness
+  probes, and an address and port such as `169.254.8.129:8080` would be a Django `400` on a healthy instance,
+  so the revision would never be ready; the Terraform probes carry no `Host` override for the same reason (it is
+  not documented as supported either). Do not add a second exempt path without the same reasoning, and do not
+  move the middleware below `CommonMiddleware`: `test_health.py` fails both ways.
 - **`MSYS_NO_PATHCONV=1` breaks a native Windows `curl` that is given a `/tmp/...` file.** This file advises
   setting it for `docker` commands, and with it set Git Bash no longer turns `/tmp/x` into the Windows path, so
   a native `curl -o /tmp/x` writes to `C:\tmp\x`, which does not exist: `curl: (23) client returned ERROR on
@@ -1984,6 +1991,11 @@ Recorded so they can be revisited; none contradict section 2.
   f1-micro, 4 on g1-small, 11 on a 3.75 GB machine. Whatever sets Cloud Run's maximum instances must respect it.
 - **`/api/health` beside `/healthz`**, not instead of it, because of Cloud Run's reserved `z` paths (section
   14). It is the same view, so there is nothing to keep in step.
+- **The health check is exempt from the `Host` check, in code, rather than the probe being given a `Host`.** The
+  alternatives were an `http_headers` `Host` override in Terraform (not documented as supported by Cloud Run, and
+  silently ignored if it is not) and `ALLOWED_HOSTS=*` (which would drop host validation for every route).
+  A middleware that answers two exact paths, whose view reads nothing from the request, removes the unknown
+  without weakening anything else, and works the same behind Caddy, Compose and Cloud Run.
 - **API responses are not compressed** (the SPA's files are, ahead of time): the API's bodies are small, Cloud
   Run does not compress for you, and compressing a response that reflects a secret next to attacker-influenced
   text (the one-time access key shown at creation) invites BREACH, so there is no gain worth that risk. Caddy
