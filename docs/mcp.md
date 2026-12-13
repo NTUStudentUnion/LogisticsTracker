@@ -60,8 +60,8 @@ of it may have to add the connector for you.
 
 1. In Claude, open **Settings**, then **Connectors**, and choose **Add custom connector**.
 2. Paste the tracker's connector address, which is the tracker's own address followed by `/api/mcp`. **My
-   profile** shows it with a **Copy address** button. Give the connector a name such as "Store Room
-   Logistics". Leave the advanced settings empty.
+   profile** shows it with a **Copy address** button. Give the connector a name such as "Logistics
+   Tracker". Leave the advanced settings empty.
 3. Choose **Connect**. Claude opens the tracker, and asks you to sign in with Microsoft if you are not
    already. Then you decide what Claude may do:
    - **Read only** is chosen for you, whatever Claude asked for. Claude can look things up and cannot

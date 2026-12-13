@@ -1,15 +1,16 @@
 # AGENTS.md
 
 Guidance for AI coding agents (and humans) working on **LogisticsTracker**, the internal
-store-room logistics tracker for the NTU Students' Union (NTUSU) Operations Support Committee.
+Logistics Tracker for the NTU Students' Union (NTUSU) Operations Support Committee.
 
 > Keep this file current. If you change architecture, commands, conventions or the data model,
 > update the relevant section in the same commit.
 
 ## 1. What this system does
 
-It replaces the spreadsheet `docs/reference/Internal_Tracking_System.xlsx` (the "Store Room
-Logistics Tracker"). The spreadsheet has four working tabs, which map to app modules:
+It replaces the spreadsheet `docs/reference/Internal_Tracking_System.xlsx` (titled "Store Room
+Logistics Tracker" on its first sheet; that was the spreadsheet's name, not the product's, see
+"Naming" in section 2). The spreadsheet has four working tabs, which map to app modules:
 
 | Spreadsheet tab | App module | Notes |
 |---|---|---|
@@ -36,6 +37,11 @@ person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guid
   Write the full name in sentences ("Ask the Operations Support Committee") and "OSC" in short
   labels ("OSC email", "Stock alerts (OSC)"). Code identifiers keep their names (`is_operations`,
   `operations_email`, `notifications.ops`, `ops_*`); only the words people read change.
+- **Product name**: the product is called **Logistics Tracker**, never "Store Room Logistics". It is
+  the name in the sign-in heading, the sidebar, the browser tab, the consent screen, the connector
+  name (`CONNECTOR_NAME` in `lib/tutorial.ts`) and the OAuth `resource_name` ("NTUSU Logistics
+  Tracker"). "Store Room Logistics Tracker" survives only as the old spreadsheet's title. "SU Store
+  Room" is a real location in the seed data and stays.
 - **Sign-in**: Microsoft Entra ID (OAuth 2.0 authorization code flow). **Invite-only**: an admin
   pre-registers a user's email and role; anyone else who authenticates is rejected.
 - **Roles**: configurable. Roles are sets of permission codes chosen from a fixed registry in code.

@@ -1,7 +1,7 @@
 # LogisticsTracker
 
-The internal store-room logistics tracker for the NTU Students' Union Operations Support Committee
-(OSC). It replaces the "Store Room Logistics Tracker" spreadsheet with a web app:
+The internal Logistics Tracker for the NTU Students' Union Operations Support Committee (OSC). It
+replaces the old "Store Room Logistics Tracker" spreadsheet with a web app:
 
 - **Inventory**: equipment the union owns, with how many are out on loan, damaged, in the room and
   available to borrow (derived, never typed).
