@@ -484,11 +484,14 @@ state bucket is not part of the module: delete it by hand if the project is goin
 ## Checks
 
 ```sh
-TF="docker run --rm -v $PWD/deploy/gcp/terraform:/w -w /w $(sh .github/ci-tools/image.sh terraform)"   # from the repository root
-$TF fmt -check -recursive
-$TF init -backend=false
-$TF validate
-$TF test
+# From the repository root. A function, not a variable: a command line kept in a variable is split at
+# every space, which fails in a checkout whose path has one. MSYS_NO_PATHCONV=1 is for Git Bash on
+# Windows (it stops `-w /w` becoming a Windows path) and is ignored elsewhere.
+tf() { MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD/deploy/gcp/terraform:/w" -w /w "$(sh .github/ci-tools/image.sh terraform)" "$@"; }
+tf fmt -check -recursive
+tf init -backend=false
+tf validate
+tf test
 ```
 
 `terraform test` plans the module against **mock providers** (no credentials, nothing created) in `tests/`. It
@@ -498,7 +501,7 @@ database, too little memory for the workers, an edition that does not suit the t
 shared-core tier, a candidate-tag address too long for a DNS label, a malformed repository name, a provider with
 neither branch nor environment, a pool or provider ID that Google would refuse (`gcp-` prefix, wrong length, a
 hyphen at either end), and so on, and that the two warnings (a shared-core database, no repository ID) fire.
-After changing a provider version, run `$TF providers lock` for the
+After changing a provider version, run `tf providers lock` for the
 five platforms (`linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`, `windows_amd64`) and commit
 `.terraform.lock.hcl`.
 

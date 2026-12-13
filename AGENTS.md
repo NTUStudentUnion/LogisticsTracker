@@ -270,20 +270,26 @@ socket, and `--network none` on the app proves nothing else is used.
 
 ### Terraform (`deploy/gcp/terraform/`)
 
-There is no Terraform on the host; run the pinned image against the directory (set `MSYS_NO_PATHCONV=1` under
-Git Bash, as for the other `docker` commands). `init -backend=false` needs no state bucket and no credentials.
-The image is read from `.github/ci-tools/Dockerfile` (see "Tool versions" below), so run this from the repository
-root:
+There is no Terraform on the host; run the pinned image against the directory. `init -backend=false` needs no
+state bucket and no credentials. The image is read from `.github/ci-tools/Dockerfile` (see "Tool versions" below),
+so run this from the repository root:
 
 ```sh
-TF="docker run --rm -v $PWD/deploy/gcp/terraform:/w -w /w $(sh .github/ci-tools/image.sh terraform)"
-$TF fmt -check -recursive      # drop -check to fix
-$TF init -backend=false        # downloads the providers into .terraform/ (git-ignored)
-$TF validate
-$TF test                       # plans the module against mock providers (tests/*.tftest.hcl): no credentials
-$TF providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 \
+tf() { MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD/deploy/gcp/terraform:/w" -w /w "$(sh .github/ci-tools/image.sh terraform)" "$@"; }
+tf fmt -check -recursive      # drop -check to fix
+tf init -backend=false        # downloads the providers into .terraform/ (git-ignored)
+tf validate
+tf test                       # plans the module against mock providers (tests/*.tftest.hcl): no credentials
+tf providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 \
     -platform=darwin_arm64 -platform=windows_amd64    # after a provider change: commit the lock file
 ```
+
+`tf` is a function, not a variable holding the command line: a command line kept in a variable and expanded
+unquoted is split at every space, so it fails in a checkout whose path has one (this repository's own path does:
+`docker: invalid reference format`). The `"$PWD/..."` inside the function is quoted, so it does not.
+`MSYS_NO_PATHCONV=1` stops Git Bash on Windows turning `-w /w` into a Windows path (`the working directory
+'W:/' is invalid`); it is ignored elsewhere. Quote `"$PWD"` in every documented command for the same reason:
+`apps/core/tests/test_documented_commands.py` fails on an unquoted one and on a command line kept in a variable.
 
 `validate` checks names, types and references against the provider's own schema, and `test` proves the module
 plans and that its own rules (derived settings, the connection budget, the refusals) behave, which is as far as
@@ -1628,7 +1634,12 @@ are keyed by string) and this table.
     `deploy/gcp/tests/bin/gcloud`, then `deploy/gcp/tests/release.test.sh`. A new script elsewhere is not covered
     until it is added to that list.
 
-  Run the equivalent locally before committing (section 6 lists the commands).
+  Run the equivalent locally before committing (section 6 lists the commands). Two repository-wide checks run
+  with the backend tests and need the whole repository (skipped in the dev `api` container): `test_tool_pins.py`
+  (section 6, "Tool versions") and `apps/core/tests/test_documented_commands.py`, which reads the Markdown, shell
+  scripts and workflows and fails on a `docker` command line with a path in it kept in a variable (it is split at
+  every space) or a working-directory expansion (`PWD`, or `pwd` in a command substitution) outside double quotes:
+  the repository's own path has a space.
 - Dependabot (`.github/dependabot.yml`, validated against SchemaStore's `dependabot-2.0` schema): seven update
   blocks, each weekly (Monday, 07:00 Singapore time) and grouped into one pull request with a small open-PR
   limit: `github-actions` (`/`), `docker` (`/backend`, `/frontend`, `/deploy/gcp`: the application Dockerfiles),
