@@ -277,7 +277,9 @@ traffic move is the dangerous case); a newer push waits its turn.
 The run's summary page lists the image, the revision, the live address and what happened to traffic. The previous
 revision therefore keeps serving unless the new one passed its tests at both addresses.
 
-**Run it again** with *Re-run failed jobs* in Actions, or `gh workflow run deploy.yml --ref main -R OWNER/REPO`.
+**Run it again** with `gh workflow run deploy.yml --ref main -R OWNER/REPO` (or *Run workflow* on `main`), which
+deploys the newest commit. *Re-run* on an old run deploys **that run's commit**, because the image is built from
+it: use it only for the latest run, and to go back use section 3.
 
 **Changing a Terraform setting.** Edit `terraform.tfvars`, `terraform plan`, `terraform apply`, then run the Deploy
 workflow, so that a revision carrying the new setting takes traffic (a deploy makes its new revision from the
