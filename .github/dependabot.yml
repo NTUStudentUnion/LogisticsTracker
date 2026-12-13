@@ -5,7 +5,10 @@
 # "build(deps): bump the python-minor-patch group ...".
 #
 # Things Dependabot cannot do for us (AGENTS.md section 15): the Terraform version in ci.yml and in the
-# image named in AGENTS.md section 6 are typed by hand, and ARG-based tags in a Dockerfile may be skipped.
+# image named in AGENTS.md section 6 are typed by hand, and so is the PostgreSQL image of the CI service
+# containers (it does not read workflow files). It cannot resolve a tag built from an ARG, which is why
+# deploy/gcp/Dockerfile writes its base images out as literal tag@digest lines; backend/ and frontend/
+# (the Compose builds) still use ARG-based tags and may be skipped.
 version: 2
 
 updates:

@@ -11,15 +11,24 @@
 # The existing backend/Dockerfile and frontend/Dockerfile are unchanged; the Compose stacks still use
 # them. The root .dockerignore belongs to this build.
 #
-# Stages: web (build and precompress the SPA) -> venv (Python dependencies) -> runtime (what ships).
+# Stages: web (build and precompress the SPA) -> python-base -> venv (Python dependencies) -> runtime (what
+# ships).
 #
 # Runs as uid 10001 and writes nowhere but /tmp, so it works with a read-only root file system.
 
-ARG PYTHON_VERSION=3.13
-ARG NODE_VERSION=24
+# Base images are written out as a tag AND a digest, not as an ARG-built tag:
+#   - the digest is what is pulled, so a rebuild gets the layers CI tested rather than whatever the tag
+#     has moved to since (the tag is there for people to read; Docker ignores it when a digest is given);
+#   - Dependabot's docker ecosystem reads literal FROM lines but cannot resolve a tag built from an ARG,
+#     so with literals it proposes the digest (and version) bumps as a pull request that CI, including the
+#     Cloud Run image job, runs against. The digests are the multi-platform index's, so amd64 and arm64
+#     both work.
+# To change one by hand: `docker buildx imagetools inspect python:3.13-slim-bookworm` prints the digest.
+# The Python base is one stage (python-base) so that the virtualenv built in `venv` and the interpreter
+# that runs it in `runtime` can never be different versions.
 
 # ---- web: the built single-page app -------------------------------------------------------------
-FROM node:${NODE_VERSION}-alpine AS web-deps
+FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS web-deps
 WORKDIR /web
 COPY frontend/package.json frontend/yarn.lock ./
 RUN --mount=type=cache,target=/usr/local/share/.cache/yarn \
@@ -34,8 +43,11 @@ RUN yarn build
 COPY deploy/gcp/precompress.mjs /tmp/precompress.mjs
 RUN node /tmp/precompress.mjs dist
 
+# ---- python-base: the one Python that builds and runs the application --------------------------
+FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS python-base
+
 # ---- venv: the production Python environment ----------------------------------------------------
-FROM python:${PYTHON_VERSION}-slim-bookworm AS venv
+FROM python-base AS venv
 ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
@@ -47,7 +59,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project
 
 # ---- runtime ------------------------------------------------------------------------------------
-FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
+FROM python-base AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:${PATH}" \

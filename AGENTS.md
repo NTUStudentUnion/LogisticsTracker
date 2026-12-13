@@ -1497,8 +1497,9 @@ are keyed by string) and this table.
   grouped). Commit messages use the repository's Conventional Commits (`ci(deps):`, `build(docker):`,
   `build(deploy):`, `build(deps):`). CI runs on every Dependabot pull request; nothing merges itself. The
   schema check only proves the file is well-formed: **Dependabot itself has not been run here**, so whether it
-  reads the `ARG`-based `FROM` lines, the Terraform lock file (with all five platforms' hashes) and `uv.lock`
-  as hoped is unverified; a pull request that breaks CI is how it will show.
+  reads the literal `tag@sha256:digest` `FROM` lines of `deploy/gcp/Dockerfile` (and skips the `ARG`-built tags
+  of the two Compose Dockerfiles), the Terraform lock file (with all five platforms' hashes) and `uv.lock` as
+  hoped is unverified; a pull request that breaks CI is how it will show.
 
 ## 13. Deployment
 
@@ -1512,7 +1513,8 @@ and `ALLOWED_HOSTS`; production refuses the development `SECRET_KEY`. Cookies ar
 **The Cloud Run image** (`deploy/gcp/Dockerfile`, built from the repository root) is a second way to run
 the same code, not a replacement for the Compose stack: one container with Django (gunicorn, `gunicorn.conf.py`)
 serving the API and the built SPA, so there is no Caddy. Stages: `web` (`yarn build`, then
-`precompress.mjs`), `venv` (`uv sync --frozen --no-dev`), `runtime` (python 3.13-slim, uid 10001, `HOME=/tmp`,
+`precompress.mjs`), `python-base` (the digest-pinned python 3.13-slim that the next two both start from), `venv`
+(`uv sync --frozen --no-dev`), `runtime` (uid 10001, `HOME=/tmp`,
 `PORT=8080`, `SPA_DIST_DIR=/app/spa`, `collectstatic` and `compileall` done at build, `/app` owned by root so
 nothing can be written there). It writes **only to `/tmp`** and was run with `--read-only --tmpfs /tmp`. It has
 no `/data/media`: photos go to Cloud Storage (`MEDIA_BACKEND=gcs`), and with `filesystem` left on by mistake an
@@ -2400,6 +2402,18 @@ Recorded so they can be revisited; none contradict section 2.
   `actions/*`, `docker/*`, `google-github-actions/*`, `hashicorp/*` and `astral-sh/*` (publishers with their own
   release controls), a major tag was judged the right weight for an internal tool. Pinning to SHAs is a later
   hardening if the policy changes; Dependabot can maintain them.
+- **The Cloud Run image's base images are pinned by digest; the Compose images are not.** `deploy/gcp/Dockerfile`
+  names `node:24-alpine@sha256:...` and `python:3.13-slim-bookworm@sha256:...` literally (the multi-platform
+  index digests), and uses one `python-base` stage for both the `venv` and the `runtime` stage. The image
+  that is deployed on every push to `main` is therefore rebuilt from the layers CI tested, not from whatever a
+  tag has moved to, and Dependabot (which cannot resolve a tag built from an `ARG`) can see the lines and
+  propose the bumps as a weekly grouped pull request that CI runs against. The cost is that churn (one grouped
+  docker pull request a week for the whole repository), which was judged right for the one image that ships
+  without a person looking. `backend/Dockerfile` and `frontend/Dockerfile` keep their `ARG` version tags: they
+  are the Compose builds (the self-hosted route and development), which nothing deploys automatically and
+  which this work was told to leave as they were. `postgres:17-alpine` in the CI service containers also
+  floats (Dependabot does not read workflow files); it is a test database, not something that ships. The
+  `uv` image is pinned by version (`0.13.14`), not by digest.
 - **The deploy job skips when unconfigured, with a notice job to say so**, rather than failing: the workflow can
   be merged before the Google Cloud side exists, a forgotten variable is then a red run (not a silent skip), and
   the summary says which of the two it is.
