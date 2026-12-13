@@ -363,6 +363,7 @@ stage="smoke test of the live address"
 group "Smoke test of the live address $live_url"
 run_smoke "$live_url" || {
   say "the live address failed the smoke test that the candidate passed; rolling back"
+  say "note: the host tested was ${live_url#https://}, the address the service reports. The application only accepts the host names in its ALLOWED_HOSTS (Terraform lists the project-number run.app address, the public address and the candidate's), so a 400 in the output above means this host is not among them: add it to extra_allowed_hosts in Terraform, apply, and run the release again"
   restore_traffic || fail "The live address fails the smoke test and traffic could not be put back on $before. Roll back by hand: gcloud run services update-traffic $GCP_SERVICE --to-revisions=$before --region $GCP_REGION"
   fail "The live address failed the smoke test after traffic moved, so traffic was put back on $before."
 }

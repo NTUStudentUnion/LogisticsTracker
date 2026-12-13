@@ -334,6 +334,8 @@ smoke_runs 2
 call_count "run services update-traffic" 2
 called "run services update-traffic $GCP_SERVICE --to-revisions $old=100"
 output_has "traffic was put back on $old"
+output_has "the host tested was logistics-tracker-123456789012.asia-southeast1.run.app"
+output_has "add it to extra_allowed_hosts"
 
 scenario "the live address fails and traffic cannot be put back"
 run_release FAKE_SMOKE_FAIL=live FAKE_FAIL=restore "$image"
