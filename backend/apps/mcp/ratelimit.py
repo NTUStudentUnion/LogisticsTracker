@@ -1,14 +1,19 @@
-"""A per-key request limit for the MCP endpoint, kept in Django's cache.
+"""A per-person request limit for the MCP endpoint, kept in Django's cache.
 
 An assistant in a loop can call a tool thousands of times a minute, and every call costs database
-work, so each access key gets `MCP_RATE_LIMIT_PER_MINUTE` requests a minute (a batch costs one per
+work, so each person gets `MCP_RATE_LIMIT_PER_MINUTE` requests a minute (a batch costs one per
 message). The count is a fixed 60-second window in the cache, so it is a handful of cache operations
 per request, with no table and no lock.
+
+It counts per *person*, the owner of the key, not per key. A key acts as its owner and a person may
+hold ten of them, so a per-key count would give someone with ten keys ten allowances, and a hijacked
+or looping assistant could simply be handed more keys. All of a person's keys share the one
+allowance; two people never share one.
 
 It is a backstop, not an exact meter, and it says so here so nobody builds on more than it gives:
 
 - The default cache is each process's own memory, so with several API workers (the production image
-  runs three) a key can make up to that many times the limit, and a restart forgets the counts.
+  runs three) a person can make up to that many times the limit, and a restart forgets the counts.
 - A fixed window lets a client use the limit at the end of one minute and again at the start of the
   next, so a burst of twice the limit is possible across the boundary.
 - A refused request still counts, so a client that keeps hammering stays refused.
@@ -20,7 +25,7 @@ here needs to change.
 let through and a warning is logged, rather than answering every call with an error: the limit is a
 backstop against a looping assistant, and a backstop must not be what takes the feature down. The
 keys' own permissions, the body bounds and the database still hold while it is out. The warning
-names the kind of failure and the key's id, never anything a client sent.
+names the kind of failure and the person's id, never anything a client sent.
 """
 
 import logging
@@ -35,9 +40,10 @@ logger = logging.getLogger(__name__)
 WINDOW_SECONDS = 60
 
 
-def charge(token_id: int, cost: int = 1) -> int | None:
-    """Count `cost` requests against the key. None if it is within its limit, else the number of
-    seconds until the window ends, which is what `Retry-After` should say (at least 1).
+def charge(user_id: int, cost: int = 1) -> int | None:
+    """Count `cost` requests against a person (the owner of the key the request used). None if they
+    are within their limit, else the number of seconds until the window ends, which is what
+    `Retry-After` should say (at least 1).
 
     None as well when the cache is unavailable (see the note at the top): the request goes ahead."""
     limit = settings.MCP_RATE_LIMIT_PER_MINUTE
@@ -46,11 +52,11 @@ def charge(token_id: int, cost: int = 1) -> int | None:
     now = time.time()
     window = int(now // WINDOW_SECONDS)
     try:
-        count = _count(f"mcp:rate:{token_id}:{window}", cost)
+        count = _count(f"mcp:rate:user:{user_id}:{window}", cost)
     except Exception as exc:  # every cache backend raises its own errors; the effect is the same
         logger.warning(
-            "MCP rate limit not applied, the cache is unavailable: token=%s error=%s",
-            token_id,
+            "MCP rate limit not applied, the cache is unavailable: user=%s error=%s",
+            user_id,
             type(exc).__name__,
         )
         return None

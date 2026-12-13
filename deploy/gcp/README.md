@@ -749,7 +749,7 @@ Set a billing budget with an alert on the project; Terraform does not create one
 - **Cookies and headers.** Production runs with `DEBUG=false`, HTTPS-only cookies and the same security headers as
   the Compose deployment's Caddy. The Django admin is off unless `enable_django_admin` is set.
 - **AI assistant keys.** Section 7 of [`../README.md`](../README.md) and `../../docs/mcp.md` cover what a key can do.
-  On Cloud Run the per-key rate limit (`MCP_RATE_LIMIT_PER_MINUTE`, 120 by default) is counted in each gunicorn
+  On Cloud Run the per-person rate limit (`MCP_RATE_LIMIT_PER_MINUTE`, 120 by default, shared by all of a person's keys) is counted in each gunicorn
   worker's own memory, so the real ceiling is about that figure times two workers times the number of running
   instances. It is a brake, not a quota. A shared cache would make it exact; none is deployed.
 

@@ -216,7 +216,7 @@ full description and a validation that says what is accepted, and this table is 
 | `initial_admin_email` | `string` | `""` | The email address invited as the first administrator when the migrate job finds no administrator (INITIAL_ADMIN_EMAIL). |
 | `enable_django_admin` | `bool` | `false` | Serve the Django admin at /django-admin/ (ENABLE_ADMIN): the break-glass way in, to be switched on only while it is needed (`deploy/gcp/README.md`, "If nobody can sign in"). |
 | `mcp_enabled` | `bool` | `true` | Serve the AI assistant endpoint at /api/mcp (MCP_ENABLED). |
-| `mcp_rate_limit_per_minute` | `number` | `120` | Requests per access key per minute at /api/mcp (MCP_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. |
+| `mcp_rate_limit_per_minute` | `number` | `120` | Requests per person per minute at /api/mcp, all of a person's access keys together (MCP_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. |
 
 ### Jobs and the worker schedule
 

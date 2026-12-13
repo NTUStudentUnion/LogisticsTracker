@@ -917,14 +917,49 @@ def test_retry_after_is_at_least_one_second(mcp, secret, limit):
         assert mcp(secret, WHOAMI)["Retry-After"] == "1"
 
 
-def test_each_key_has_its_own_allowance(mcp, issue_key, member, staff, limit):
+def test_a_persons_keys_share_one_allowance(mcp, issue_key, member, limit):
+    """The limit is per person: a person may hold ten keys, and ten allowances would defeat it."""
+    limit(3)
+    keys = [issue_key(member, "read", f"Key {n}")[1] for n in range(3)]
+    read_and_act = issue_key(member, "read_write", "Acts")[1]
+    with freeze_time("2026-12-12 12:00:10"):
+        assert mcp(keys[0], WHOAMI).status == 200
+        assert mcp(keys[1], WHOAMI).status == 200
+        assert mcp(read_and_act, WHOAMI).status == 200  # the third of the person's three
+        # every one of the person's keys is now refused, including the one that has not been used
+        assert [mcp(key, WHOAMI).status for key in (*keys, read_and_act)] == [429] * 4
+    with freeze_time("2026-12-12 12:01:05"):  # and the next minute starts afresh for all of them
+        assert mcp(keys[2], WHOAMI).status == 200
+
+
+def test_two_people_do_not_share_an_allowance(mcp, issue_key, member, staff, limit):
     limit(2)
     first, second = issue_key(member, "read")[1], issue_key(staff, "read")[1]
-    other_of_same_person = issue_key(member, "read", "Second key")[1]
     with freeze_time("2026-12-12 12:00:10"):
         assert [mcp(first, WHOAMI).status for _ in range(3)] == [200, 200, 429]
-        assert mcp(second, WHOAMI).status == 200
-        assert mcp(other_of_same_person, WHOAMI).status == 200
+        assert [mcp(second, WHOAMI).status for _ in range(3)] == [200, 200, 429]
+
+
+def test_a_batch_on_one_key_uses_the_persons_allowance_for_their_other_keys(
+    mcp, issue_key, member, limit
+):
+    first, second = issue_key(member, "read")[1], issue_key(member, "read", "Second key")[1]
+    limit(5)
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    with freeze_time("2026-12-12 12:00:10"):
+        assert mcp(first, [ping] * 4).status == 200  # 4 of 5
+        assert mcp(second, WHOAMI).status == 200  # 5
+        assert mcp(second, [ping] * 2).status == 429  # the first key's batch counted for the person
+        assert mcp(first, WHOAMI).status == 429
+
+
+def test_a_key_that_is_refused_for_being_unknown_does_not_use_the_owners_allowance(
+    mcp, secret, limit
+):
+    limit(1)
+    with freeze_time("2026-12-12 12:00:10"):
+        assert mcp(None, WHOAMI, authorization="Bearer lt_pat_" + "x" * 43).status == 401
+        assert mcp(secret, WHOAMI).status == 200
 
 
 def test_zero_turns_the_limit_off(mcp, secret, limit):
@@ -1000,7 +1035,7 @@ def test_a_cache_that_is_down_does_not_take_the_endpoint_down_with_it(
         statuses = [mcp(secret, WHOAMI).status for _ in range(3)]
     assert statuses == [200, 200, 200]
     assert "MCP rate limit not applied, the cache is unavailable" in caplog.text
-    assert "token=" in caplog.text
+    assert "user=" in caplog.text
     # what went wrong is named by its kind only: no message (it may carry a host name) and no key
     assert "ConnectionError" in caplog.text
     assert "secret-host" not in caplog.text and secret not in caplog.text

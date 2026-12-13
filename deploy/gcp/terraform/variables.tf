@@ -601,7 +601,7 @@ variable "mcp_enabled" {
 }
 
 variable "mcp_rate_limit_per_minute" {
-  description = "Requests per access key per minute at /api/mcp (MCP_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. It is counted in each gunicorn worker's own memory, so on Cloud Run the real ceiling is this times workers times instances (README.md, \"Limits\")."
+  description = "Requests per person per minute at /api/mcp, all of a person's access keys together (MCP_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. It is counted in each gunicorn worker's own memory, so on Cloud Run the real ceiling is this times workers times instances (README.md, \"Limits\")."
   type        = number
   default     = 120
 

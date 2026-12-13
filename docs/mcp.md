@@ -349,10 +349,12 @@ than is stored or skip a step, and a refused step changes nothing. It tells the 
   tools and server-side programs are fine.
 - **Keys:** at most 10 working keys per person; a life of 30, 90 or 365 days; a name of up to 60
   characters.
-- **Speed:** by default 120 requests a minute for each key (a batch counts one per message), then the
-  server answers `429` and says how many seconds to wait. The limit is counted separately in each of the
+- **Speed:** by default 120 requests a minute for each person (a batch counts one per message), then the
+  server answers `429` and says how many seconds to wait. All of your keys share that one allowance, so a
+  second key does not give you more, and an assistant on one key can use up what another is waiting for.
+  The limit is counted separately in each of the
   API's worker processes (the Compose stack runs three; the Google Cloud one runs two per instance, and
-  there can be several instances), so a key can reach a few times that; it is there to stop a looping
+  there can be several instances), so you can reach a few times that; it is there to stop a looping
   assistant, not to meter use. Reading and changing share the one allowance: there is no lower limit for
   changes, so it does not slow a key that has been stolen or steered (see
   [Keeping it safe](#keeping-it-safe)). If the cache that holds the counts is unavailable, the limit is
@@ -387,7 +389,7 @@ A refusal from the server is a short JSON message with a `code`; assistants usua
 | `400`, code `-32022` | The protocol revision is not supported. The reply lists the ones that are (`2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-03-26`). It is also what a message gets that names one of the three older revisions in its per-request `_meta` (only the newest revision describes a request that way; the older ones open with `initialize`) | Update the client. A hand-written request should send `2026-07-28` in `_meta`, or start with `initialize` and leave `_meta` out |
 | `411` | The request was sent with no `Content-Length` (a chunked upload) | Send the body with its length. `curl -d`, the SDKs and the Inspector do |
 | `413` | The body is over 1 MB (the proxy in front may refuse it first) | Send less |
-| `429` | Too many requests for this key. `Retry-After` says how many seconds to wait | Wait. If an assistant is looping, stop it |
+| `429` | Too many requests from you (all your keys count together). `Retry-After` says how many seconds to wait | Wait. If an assistant is looping, stop it. Another assistant of yours may be the one using the allowance |
 | `500`, code `-32603` "Internal error." | A fault in the tracker, with no detail given | Tell an administrator, who can read the `api` logs |
 | A tool result that begins "You do not have permission to use ..." | Either the key is **Read only**, or your role does not include that tool | Make a *Read and act* key, or ask an administrator about your role |
 | A tool result "Invalid arguments for ..." | The assistant sent something the tool does not accept. It can usually correct it itself | Ask it to try again, with the detail |

@@ -73,7 +73,7 @@ that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's
 |---|---|
 | Backend | Python, Django, Django REST Framework, drf-spectacular (OpenAPI), PostgreSQL |
 | Auth | Server-side Microsoft OAuth (`msal`), Django session cookie, same-origin SPA (no tokens in the browser). Personal access keys (SHA-256 stored) exist for one purpose only: they authenticate the MCP endpoint |
-| AI assistants | Model Context Protocol over Streamable HTTP (JSON responses only, stateless), JSON-RPC 2.0 written by hand in plain Django (no MCP SDK), tool arguments checked with `jsonschema`, per-key rate limit in Django's cache |
+| AI assistants | Model Context Protocol over Streamable HTTP (JSON responses only, stateless), JSON-RPC 2.0 written by hand in plain Django (no MCP SDK), tool arguments checked with `jsonschema`, per-person rate limit in Django's cache |
 | Background work | PostgreSQL-backed email outbox plus a single `worker` process (no Redis, no Celery) |
 | Images and media | Pillow (decode, re-encode, strip metadata); Django `STORAGES` with the filesystem (default) or Google Cloud Storage (`django-storages[google]`), chosen by `MEDIA_BACKEND` |
 | Frontend | React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS (NTUSU tokens), Radix UI primitives |
@@ -599,7 +599,7 @@ status code or a setting changes, change it there too.
 |---|---|
 | `views.py` | `mcp_endpoint`, the plain-Django, CSRF-exempt view. It decides whether a request may be served at all (kill switch, `Origin`, method, bearer key, rate limit, body bounds, in that order), hands the parsed body to `protocol.handle` with an `McpServer`, and writes the JSON response. |
 | `origin.py` | `is_allowed(header)`: which `Origin` a request may carry. |
-| `ratelimit.py` | `charge(token_id, cost)`: the per-key fixed-window count in Django's cache; returns the seconds to wait, or `None`. |
+| `ratelimit.py` | `charge(user_id, cost)`: the per-person (the key's owner, so all of their keys together) fixed-window count in Django's cache; returns the seconds to wait, or `None`. |
 | `urls.py` | `api/mcp` **and** `api/mcp/`, both straight to the view (a redirect would drop the POST and its `Authorization` header). Included at the root of `config/urls.py`, outside `/api/v1/`. |
 | `protocol.py` | JSON-RPC 2.0 and the MCP envelope, **no Django imports**: `parse(raw)`, `handle(payload, server, transport, report_error=)` returning a `Reply(status, body)`. It asks a small `Server` interface (identity, instructions, `list_tools`, `call_tool`) for everything application-specific. Unit tested in `tests/test_protocol.py`. |
 | `registry.py` | `ToolSpec`, the `@tool(...)` decorator, `REGISTRY`, `ToolContext`, and `refusal(spec, token)`, the one rule for who may use a tool (used by both `tools/list` and `tools/call`). A malformed spec raises `ImproperlyConfigured` at start-up. |
@@ -633,16 +633,20 @@ is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_n
    `error="invalid_token"` in `WWW-Authenticate: Bearer realm="logistics-tracker"` (RFC 6750). There is no
    OAuth here: no `resource_metadata`, no discovery documents, no client registration. Clients are
    configured with a header.
-5. **Rate limit** (`ratelimit.py`). `MCP_RATE_LIMIT_PER_MINUTE` requests per key (a batch costs one per
-   message, capped at the batch limit), in a fixed 60-second window in Django's cache: `429` with
-   `Retry-After`. Only calls with a valid key are charged, so junk cannot use up a person's allowance,
-   and a refused call still counts, so a loop that ignores `429` stays refused. **It is a backstop, not a
-   quota:** the default cache is each process's own memory, so the production image's three gunicorn
-   workers each count separately (a key may make about three times the limit), a restart forgets the
-   counts, and a Cloud Run deployment adds instances. A shared `CACHES` backend makes it exact; nothing
-   else here changes. **It fails open:** if the cache raises (a shared cache that is down), the call is
-   served and a warning is logged (the kind of error and the key's id, nothing a client sent), because a
-   backstop must not be what takes the endpoint down. Everything else still holds while it is out.
+5. **Rate limit** (`ratelimit.py`). `MCP_RATE_LIMIT_PER_MINUTE` requests **per person** (the owner of the
+   key, `token.user_id`; a batch costs one per message, capped at the batch limit), in a fixed 60-second
+   window in Django's cache: `429` with `Retry-After`. It is per person and not per key because a key acts
+   as its owner and a person may hold ten, so a per-key count would give someone with ten keys ten
+   allowances (and a hijacked or looping assistant could simply be given more keys); all of a person's keys,
+   whatever their access, share one allowance and two people never do. Only calls with a valid key are
+   charged, so junk cannot use up a person's allowance, and a refused call still counts, so a loop that
+   ignores `429` stays refused. **It is a backstop, not a quota:** the default cache is each process's own
+   memory, so the production image's three gunicorn workers each count separately (a person may make about
+   three times the limit), a restart forgets the counts, and a Cloud Run deployment adds instances. A
+   shared `CACHES` backend makes it exact; nothing else here changes. **It fails open:** if the cache raises
+   (a shared cache that is down), the call is served and a warning is logged (the kind of error and the
+   person's id, nothing a client sent), because a backstop must not be what takes the endpoint down.
+   Everything else still holds while it is out.
 6. **Body.** A `Content-Length` is required (`411`; Django reads nothing from a chunked upload, which
    would look like an empty body and be reported as bad JSON). Over 1 MiB is `413` **before** anything is
    read, and the read itself is bounded again. Unparseable JSON is `400` with `-32700`.
@@ -859,8 +863,9 @@ OSC staff can do is everything staff can: and nothing in the endpoint limits it 
   address there), so `contact_email` is deliberately **not** limited to known users: that would break loans
   made for outsiders. The tool descriptions say where the text goes (`EMAILED`), and the person is told to
   read each change first. A member's key can also send one email to the whole OSC team per request.
-- **Speed.** The only brake is the per-key rate limit, which counts reads and writes alike, per process
-  (about 120 a minute times three workers). A steered staff key can approve, reject or hand over every
+- **Speed.** The only brake is the per-person rate limit (all of a person's keys share it, so more keys do
+  not buy more speed), which counts reads and writes alike, per process (about 120 a minute times three
+  workers). A steered staff key can approve, reject or hand over every
   open record, with their emails, in a minute or two. There is no separate, lower budget for writes (see
   section 15).
 - **No trace of reads.** Read tools write nothing to the audit log (only the tool name, key id, write
@@ -2233,6 +2238,8 @@ Recorded so they can be revisited; none contradict section 2.
   cheap (two cache operations a request) and per process, and says so: the owner asked for a backstop
   against a looping assistant, not a quota. Refused requests still count, and only authenticated ones
   are charged. It fails open when the cache is down (a backstop must not be what takes the feature down).
+  It counts **per person** (the key's owner), not per key: a person may hold ten keys, and a per-key count
+  gave ten allowances (so a hijacked or looping assistant only had to be handed more keys).
 - **No separate, lower rate limit for write tools** (a review suggested one; not built). The limiter runs in
   the view before the body is parsed, so it does not yet know whether a call is a write; a second budget
   would have to be charged in `call_tool`. It would still be per process, so a hijacked key would get

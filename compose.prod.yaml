@@ -31,7 +31,7 @@ x-backend-env: &backend-env
   SMTP_USER: ${SMTP_USER:-}
   SMTP_PASSWORD: ${SMTP_PASSWORD:-}
   SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
-  # The MCP endpoint (/api/mcp): kill switch and per-key requests a minute (per API worker).
+  # The MCP endpoint (/api/mcp): kill switch and per-person requests a minute (per API worker).
   MCP_ENABLED: ${MCP_ENABLED:-true}
   MCP_RATE_LIMIT_PER_MINUTE: ${MCP_RATE_LIMIT_PER_MINUTE:-120}
   # Equipment photos: files on the `media` volume (below), or a private Cloud Storage bucket with

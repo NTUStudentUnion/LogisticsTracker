@@ -11,7 +11,7 @@ may be served at all, in this order, cheapest and least informative first:
 3. method: anything but POST is 405 with `Allow: POST` (there is no server-to-client stream, so no
    GET, and no session, so no DELETE);
 4. credentials: 401 with a `WWW-Authenticate` challenge;
-5. rate limit (`ratelimit.py`): 429 with `Retry-After`;
+5. rate limit (`ratelimit.py`, counted per person, the key's owner): 429 with `Retry-After`;
 6. body size: 411 / 413 / 400 before the body is read;
 
 and then hands the parsed body to the protocol. The request body, the `Authorization` header and the
@@ -148,7 +148,8 @@ def _serve(request: HttpRequest) -> HttpResponse:
             WWW_Authenticate=INVALID_TOKEN_CHALLENGE if offered else CHALLENGE,
         )
 
-    wait = ratelimit.charge(token.pk)
+    # Per person, not per key: a person may hold several keys and they share one allowance.
+    wait = ratelimit.charge(token.user_id)
     if wait is not None:
         return _rate_limited(wait)
 
@@ -162,8 +163,8 @@ def _serve(request: HttpRequest) -> HttpResponse:
 
     if isinstance(payload, list) and len(payload) > 1:
         # A batch is that many requests; the first was charged on arrival. The charge is capped, so
-        # an oversized batch (refused below anyway) cannot lock a key out for a whole minute.
-        wait = ratelimit.charge(token.pk, min(len(payload), protocol.MAX_BATCH) - 1)
+        # an oversized batch (refused below anyway) cannot lock a person out for a whole minute.
+        wait = ratelimit.charge(token.user_id, min(len(payload), protocol.MAX_BATCH) - 1)
         if wait is not None:
             return _rate_limited(wait)
 

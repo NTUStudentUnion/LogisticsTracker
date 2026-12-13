@@ -314,14 +314,14 @@ Both are in `.env`, are passed to the `api` service by `compose.prod.yaml`, and 
 | Variable | Default | What it does |
 |---|---|---|
 | `MCP_ENABLED` | `true` | `false` makes `/api/mcp` answer `404` to everyone, as if it were not there. Accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`; blank means the default. Anything else stops the API starting, rather than guessing. |
-| `MCP_RATE_LIMIT_PER_MINUTE` | `120` | Requests each key may make a minute (a batch counts one per message). Past it the API answers `429` with `Retry-After`. `0` turns the limit off. |
+| `MCP_RATE_LIMIT_PER_MINUTE` | `120` | Requests each **person** may make a minute, all of their keys together (a batch counts one per message), so giving someone more keys does not give them more speed. Past it the API answers `429` with `Retry-After`. `0` turns the limit off. |
 
 They are read when the API starts. After editing `.env`, run `docker compose -f compose.prod.yaml up -d`,
 which recreates `api` with the new values. A plain `restart` keeps the old environment.
 
 **The rate limit is a backstop, not a quota.** It is counted in each process's own memory, so:
 
-- the image runs 3 gunicorn workers, and each counts separately, so a key can make about three times the
+- the image runs 3 gunicorn workers, and each counts separately, so a person can make about three times the
   limit;
 - a restart forgets the counts;
 - on Cloud Run (or any host with several instances) every instance has its own counts as well;
@@ -405,7 +405,8 @@ Caddy writes no access log, and gunicorn's access log leaves the query string ou
 by mistake is not recorded either.
 
 **A key can act as fast as the rate limit allows**, and the limit is the same for reading and for changing
-(120 a minute per key and per worker by default, so around 360 across the three workers; see above). A
+(120 a minute per person and per worker by default, so around 360 across the three workers, however many
+keys the person holds; see above). A
 stolen or steered *Read and act* key of a staff member could approve, reject or hand over every open
 request, each with its emails, in a minute or two, and a member's key could send hundreds of loan requests
 (each emails the Operations Support Committee). The note or reason on a decision is emailed to the loan's
@@ -435,5 +436,5 @@ backup predates it). After a restore, look at **Users** and ask people to check 
 | An assistant gets `401` from `/api/mcp` | The key is missing, mistyped, revoked, expired, or its owner is deactivated; the API deliberately does not say which. The person checks **My profile**, or makes a new key. |
 | An assistant gets `404` from `/api/mcp` | The address is wrong (it must end `/api/mcp`), or `MCP_ENABLED` is `false` (section 7). |
 | An assistant gets `403` from `/api/mcp` | The request carried an `Origin` that is neither `PUBLIC_BASE_URL` nor in `CSRF_TRUSTED_ORIGINS`. Desktop assistants send none; a browser-based one on another site is refused on purpose. |
-| An assistant gets `429` from `/api/mcp` | It went over `MCP_RATE_LIMIT_PER_MINUTE` for that key (section 7). It should wait for `Retry-After`; if it is looping, stop it. |
+| An assistant gets `429` from `/api/mcp` | Its owner went over `MCP_RATE_LIMIT_PER_MINUTE` (section 7; all of a person's keys share the one allowance, so another of their assistants may be using it). It should wait for `Retry-After`; if it is looping, stop it. |
 | Changed `MCP_ENABLED` or `MCP_RATE_LIMIT_PER_MINUTE` and nothing happened | `docker compose restart` keeps the old environment. Run `docker compose -f compose.prod.yaml up -d`. |

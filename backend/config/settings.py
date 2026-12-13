@@ -263,8 +263,9 @@ def _mcp_rate_limit() -> int:
 
 # The kill switch: when false, /api/mcp answers 404 as if it did not exist (keys stay valid).
 MCP_ENABLED = _mcp_enabled()
-# Requests per access key per minute (a batch counts one per message); 0 turns the limit off. It is
-# counted in the process's own memory, so with several workers the real ceiling is a multiple.
+# Requests per person per minute, all of a person's access keys together (a batch counts one per
+# message); 0 turns the limit off. It is counted in the process's own memory, so with several
+# workers the real ceiling is a multiple.
 MCP_RATE_LIMIT_PER_MINUTE = _mcp_rate_limit()
 
 # --- Microsoft Entra ID (OAuth 2.0 authorization code flow) -----------------------------------
