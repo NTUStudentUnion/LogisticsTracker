@@ -88,6 +88,12 @@ max_requests_jitter = 100
 # Django believe every request is plain HTTP and refuse sign-in's CSRF and Origin checks.
 forwarded_allow_ips = "*"
 
+# --- Control socket -------------------------------------------------------------------------------
+# gunicorn 25 and later open a management socket (/tmp/.gunicorn/gunicorn.ctl) that lets a process
+# of the same user list and resize workers. Nothing here uses it, so it is not opened: one less
+# thing in /tmp, and nothing for a compromised worker to reach.
+control_socket_disable = True
+
 # --- Logs -----------------------------------------------------------------------------------------
 # stdout and stderr go to Cloud Logging. The access line is gunicorn's default with one change: the
 # request is the method, the path and the protocol (`%(m)s %(U)s %(H)s`), not `%(r)s`, which holds

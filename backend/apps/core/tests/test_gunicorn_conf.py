@@ -34,6 +34,7 @@ SETTINGS = (
     "max_requests",
     "max_requests_jitter",
     "forwarded_allow_ips",
+    "control_socket_disable",
     "accesslog",
     "errorlog",
     "access_log_format",
@@ -127,6 +128,11 @@ def test_every_setting_is_one_gunicorn_knows_and_accepts(load):
         if name in known and not name.startswith("_") and not callable(value)
     } | {"on_starting"}
     assert defined == set(SETTINGS)
+
+
+def test_the_control_socket_is_not_opened(load):
+    # gunicorn's management socket is one more thing in /tmp for a compromised worker to reach.
+    assert load()["control_socket_disable"] is True
 
 
 def test_the_access_log_leaves_the_query_string_out(load):
