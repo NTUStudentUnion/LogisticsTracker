@@ -1,6 +1,9 @@
 """The processing pipeline on its own: what is accepted, what is refused, what is stripped."""
 
+import contextlib
 import io
+import threading
+import time
 
 import pytest
 from PIL import Image, ImageCms, PngImagePlugin
@@ -309,3 +312,62 @@ def _text_chunk(text: str) -> PngImagePlugin.PngInfo:
     info = PngImagePlugin.PngInfo()
     info.add_text("Comment", text)
     return info
+
+
+# --- One decode at a time per process -------------------------------------------------------------
+def _watch_concurrency(monkeypatch, outcome=None):
+    """Replace the decoder with one that records how many run together."""
+    state = {"now": 0, "most": 0}
+    guard = threading.Lock()
+
+    def slow(data):
+        with guard:
+            state["now"] += 1
+            state["most"] = max(state["most"], state["now"])
+        try:
+            time.sleep(0.05)
+            if outcome is not None:
+                raise outcome
+            return images.ProcessedImage(b"full", b"thumb", 1, 1)
+        finally:
+            with guard:
+                state["now"] -= 1
+
+    monkeypatch.setattr(images, "_process", slow)
+    return state
+
+
+def _upload(data):
+    with contextlib.suppress(DomainError):  # a refusal is an outcome here, not a thread failure
+        images.process_upload(data)
+
+
+def _upload_from_threads(count):
+    threads = [threading.Thread(target=_upload, args=(b"x",)) for _ in range(count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert not any(thread.is_alive() for thread in threads)
+
+
+def test_a_process_decodes_one_photo_at_a_time_however_many_threads_upload(monkeypatch):
+    state = _watch_concurrency(monkeypatch)
+    _upload_from_threads(6)
+    assert state["most"] == 1
+
+
+def test_a_failed_decode_does_not_keep_the_next_upload_waiting(monkeypatch):
+    state = _watch_concurrency(monkeypatch, outcome=ValueError("damaged"))
+    _upload_from_threads(3)  # each refuses, none may leave the slot taken
+    assert state["most"] == 1
+    assert images._DECODING.acquire(timeout=1)
+    images._DECODING.release()
+    monkeypatch.undo()
+    assert images.process_upload(make_png_bytes()).width == 4
+
+
+def make_png_bytes():
+    out = io.BytesIO()
+    Image.new("RGB", (4, 4), (1, 2, 3)).save(out, "PNG")
+    return out.getvalue()

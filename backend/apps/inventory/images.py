@@ -12,6 +12,7 @@ Two derivatives come out, both WebP: `full` (longest edge at most 2048 px) and `
 
 import io
 import math
+import threading
 import warnings
 from dataclasses import dataclass
 
@@ -27,8 +28,9 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 64 * 1024
 # Decoded size cap. A 40 megapixel RGB image is about 120 MB decoded (a 10 MB PNG can legitimately
 # hold far more pixels than this), and processing one peaks at roughly 200 MB over the process's own
-# memory (350 MB for RGBA). Three gunicorn workers can each do that at once: see "Memory" in
-# deploy/README.md before raising this.
+# memory (350 MB for RGBA). Each worker process decodes one photo at a time (`_DECODING`, below), so
+# the worst case is one such peak per worker, not per thread: see "Memory" in deploy/README.md and
+# AGENTS.md ("Equipment photos") before raising this.
 MAX_PIXELS = 40_000_000
 
 FULL_EDGE = 2048
@@ -54,6 +56,13 @@ ACCEPTED_TYPES_TEXT = "JPEG, PNG or WebP"
 # Make Pillow's own decompression-bomb guard agree with our cap (it warns above this and raises
 # above twice this). `process_upload` turns both into a normal rejection.
 Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+
+# One decode at a time in this process. With threaded workers (the Cloud Run image runs gunicorn's
+# `gthread`) several uploads could otherwise decode together and add their peaks, so a worker's
+# memory would depend on its thread count; with this it depends on the photo alone. It also keeps
+# the `warnings.catch_warnings()` in `process_upload`, which changes process-wide state, from being
+# entered by two threads at once. A waiting upload costs only time: a decode takes about a second.
+_DECODING = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -83,7 +92,7 @@ def process_upload(data: bytes) -> ProcessedImage:
     if len(data) > MAX_UPLOAD_BYTES:
         raise too_large_upload()
     try:
-        with warnings.catch_warnings():
+        with _DECODING, warnings.catch_warnings():
             # Pillow only *warns* between the cap and twice the cap; treat that as a refusal too.
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             return _process(data)

@@ -356,9 +356,12 @@ big JPEGs are decoded at a reduced size, to keep the peak memory of one upload l
 big PNG, because memory follows the *pixels*, not the file size (the knob is `MAX_PIXELS`). Measured on the
 API image, over the roughly 75 MB a process already uses: a 12 megapixel phone photo about 80 MB, a
 40 megapixel PNG about 200 MB, and a 40 megapixel PNG with transparency about 350 MB (Pillow copies an RGBA
-picture to premultiply it for the resize). Production runs 3 gunicorn workers that can each do this at
+picture to premultiply it for the resize). A process decodes **one photo at a time** (a lock in `images.py`),
+so threads add nothing to that figure. The Compose image runs 3 gunicorn workers that can each do this at
 once, so the API needs at least 1 GiB (2 GiB to cover all three at the cap), and Cloud Run's default
-512 MiB is too small: see "Memory" under *Equipment photos* in `deploy/README.md`.
+512 MiB is too small: see "Memory" under *Equipment photos* in `deploy/README.md`. The Cloud Run image runs
+2 workers with threads, which the same arithmetic puts at about 850 MB in the worst case
+(`deploy/gcp/gunicorn.conf.py`).
 
 **Storage.** `STORAGES["default"]` is chosen by `MEDIA_BACKEND` (`config/media.py`): `filesystem`
 (default; the directory is `MEDIA_ROOT`) or `gcs` (`GS_BUCKET_NAME`; credentials are Application
@@ -1749,6 +1752,11 @@ Recorded so they can be revisited; none contradict section 2.
   could print. Separate variables keep the password a secret and out of anything shaped like a URL, and need no
   encoding. Compose is untouched (`DATABASE_URL` still works exactly as before); setting both is an error, because
   silently preferring one would be a guess about which database a deployment uses.
+- **Each worker process decodes one photo at a time** (`apps/inventory/images.py`, a lock), so a worker's memory
+  depends on the photo and not on how many threads it runs. It is what lets the Cloud Run image use threads
+  (`gthread`) and still fit a worst-case 40 megapixel decode in the instance; it also keeps
+  `warnings.catch_warnings()`, which changes process-wide state, from being entered by two threads at once.
+  Compose's sync workers already did one at a time, so nothing changes there; a waiting upload costs a second.
 - **An unknown API path is Django's HTML 404, not JSON.** Checked while building this (it was said to be JSON): it
   never was, and nothing depends on it, so it was left alone. The rule that matters is that it is a 404 and not
   the shell.
