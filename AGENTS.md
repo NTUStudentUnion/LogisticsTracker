@@ -1451,6 +1451,18 @@ section 7, "Conventions to follow". It is what makes `gcloud run services update
 rollback. If the `migrate` job fails the pipeline stops before any traffic moves and the previous revision keeps
 serving; each migration is one PostgreSQL transaction, so a failed one leaves the schema as it was.
 
+**The worker on Cloud Run** is the same image running `python manage.py run_worker --once`, as a Cloud Run job
+that Cloud Scheduler starts every minute (task count 1, parallelism 1). The code guarantees three things
+(section 11): the execution **fails** (exit status 1) when a scheduled job or the delivery step raised; passes
+may **overlap** (one that runs past the next minute, or a retried task) without sending a message or running a
+job twice, and without one waiting for another; and SIGTERM ends the pass after the job or message in hand.
+A pass is normally short (the due jobs and at most 50 emails, about a second each), so a task timeout of a few
+minutes is enough; a mail server that hangs costs up to 20 seconds a message (the Graph request's timeout), and
+a pass that the timeout cuts off is harmless: it stops after the item in hand and the next pass does the rest.
+Retries add little: the next pass starts within a minute, and a job that failed counts as having had its
+turn, so `max_retries` of 0 is reasonable. Each running pass holds one database connection (the "2 (jobs)" in
+the connection budget in section 15); overlapping passes each add one while they last.
+
 **Backup and restore** cover the database **and** the photo volume in one archive,
 `logistics-YYYYMMDD-HHMMSS.tar.gz`, holding `database.sql` (a `pg_dump`) and `media/`. Both scripts
 read and write the volume through a throwaway `docker compose run --rm --no-deps -T api sh -c ...`
