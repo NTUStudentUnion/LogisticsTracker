@@ -1371,6 +1371,17 @@ are keyed by string) and this table.
   mutation (treating `RemoveField` as harmless, treating every `AddField` as safe, accepting a marker with no
   reason: each fails the suite) and against a real migration file: a throwaway `RemoveField` migration made the
   test fail with a readable report, and the same file with a marker passed.
+- The deployment's contract (`apps/core/tests/test_deploy_contract.py`, no database; skipped in the dev `api`
+  container, which mounts only `backend/`, and run in CI and with the repository mounted as in section 7): reads the
+  Terraform, the workflows, `release.sh`, the Cloud Run Dockerfile and the settings as text and requires that (1)
+  every `vars.GCP_*` a workflow reads is one Terraform prints (with the meaning the workflow gives it) and the
+  reverse, and `release.sh`'s `GCP_*` names are all put in the environment by `deploy.yml`; (2) every environment
+  variable and secret Terraform gives Cloud Run is read by the settings, and every variable the settings read is
+  provided by Terraform or the image or listed, with a reason, in `NOT_SET_BY_TERRAFORM`; (3) Cloud Run's probe
+  paths are ones `HealthCheckMiddleware` answers for any `Host`, and the liveness probe is the one that does not
+  ask the database. Checked by mutation (the liveness default back to `/`, a workflow reading an unprinted
+  variable, Terraform setting a name nothing reads, the code reading a new variable nobody provides: each fails).
+  It cannot show that Google accepts any of it, only that the hand-written parts have not drifted apart.
 - The worker (`apps/notifications/tests/`): the `registry` fixture (`conftest.py`) swaps in an empty job
   registry, so a test never runs the real jobs. `test_worker.py` covers `run_worker --once`: a job, the
   scheduler step or the delivery step failing each raise `CommandError` while the other step still runs, a
