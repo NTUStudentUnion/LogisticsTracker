@@ -34,7 +34,7 @@ class Command(BaseCommand):
             try:
                 if not once:  # a long-lived loop must drop connections the server has closed
                     close_old_connections()
-                ran = run_due_jobs()
+                ran = run_due_jobs().ran
                 sent = deliver_pending()
                 if ran or sent:
                     logger.info("Worker pass: jobs=%s emails=%s", ran, sent)

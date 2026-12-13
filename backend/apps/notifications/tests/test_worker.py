@@ -11,22 +11,15 @@ from apps.notifications.service import recipients_for, send
 from .test_service import CONTENT
 
 
-@pytest.fixture
-def registry(monkeypatch):
-    """An isolated job registry so tests never touch the real jobs."""
-    monkeypatch.setattr(jobs, "REGISTRY", {})
-    return jobs.REGISTRY
-
-
 @pytest.mark.django_db
 def test_a_job_runs_when_due_and_then_waits_for_its_interval(registry):
     calls = []
     jobs.job("tick", every=timedelta(hours=1))(lambda now: calls.append(now))
 
     start = timezone.now()
-    assert jobs.run_due_jobs(start) == ["tick"]  # first ever run is immediate
-    assert jobs.run_due_jobs(start + timedelta(minutes=30)) == []
-    assert jobs.run_due_jobs(start + timedelta(hours=1)) == ["tick"]
+    assert jobs.run_due_jobs(start).ran == ["tick"]  # first ever run is immediate
+    assert jobs.run_due_jobs(start + timedelta(minutes=30)) == jobs.JobsReport()  # not due
+    assert jobs.run_due_jobs(start + timedelta(hours=1)).ran == ["tick"]
     assert len(calls) == 2
     assert JobRun.objects.get(name="tick").last_run_at == start + timedelta(hours=1)
 
@@ -41,10 +34,15 @@ def test_a_failing_job_is_isolated_rolled_back_and_retried_next_interval(registr
     jobs.job("broken", every=timedelta(hours=1))(broken)
     jobs.job("fine", every=timedelta(hours=1))(lambda now: ok.append(1))
 
-    assert set(jobs.run_due_jobs()) == {"broken", "fine"}
+    start = timezone.now()
+    report = jobs.run_due_jobs(start)
+    assert (report.ran, report.failed) == (["fine"], ["broken"])
     assert ok == [1]
     assert EmailMessage.objects.count() == 0  # the broken job's partial work was rolled back
     assert "Scheduled job broken failed" in caplog.text
+    # It counts as having had its turn: it is not retried on every pass, only at its interval.
+    assert jobs.run_due_jobs(start + timedelta(minutes=1)) == jobs.JobsReport()
+    assert jobs.run_due_jobs(start + timedelta(hours=1)).failed == ["broken"]
 
 
 @pytest.mark.django_db

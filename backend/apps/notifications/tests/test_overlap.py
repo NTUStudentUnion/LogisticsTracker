@@ -5,18 +5,21 @@ finished, and Cloud Run retries a task that fails, so two passes can be running 
 tests run them together for real (threads, each with its own database connection, against
 PostgreSQL) because the property is about row locks, which a mock cannot show:
 
-* an email is never sent twice, and a pass never waits for a message another pass is sending.
+* an email is never sent twice, and a pass never waits for a message another pass is sending;
+* a scheduled job is never run twice, and a pass never waits for a job another pass is running.
 
 `django_db(transaction=True)` lets the threads see each other's committed rows.
 """
 
 import threading
+from datetime import timedelta
 
 import pytest
 from django.db import connections
+from django.utils import timezone
 
-from apps.notifications import service
-from apps.notifications.models import EmailMessage
+from apps.notifications import jobs, service
+from apps.notifications.models import EmailMessage, JobRun
 
 from .test_service import CONTENT
 
@@ -151,3 +154,71 @@ def test_a_second_pass_takes_the_next_message_while_the_first_is_sending_one(mon
         release.set()
         first.finish()
     assert sorted(sent) == [first_id, second_id]
+
+
+# --- Scheduled jobs ------------------------------------------------------------------------------
+@pytest.mark.parametrize("row_exists", [False, True], ids=["first ever run", "row already there"])
+def test_passes_that_start_together_run_a_due_job_once(registry, row_exists):
+    now = timezone.now()
+    if row_exists:
+        JobRun.objects.create(name="slow", last_run_at=now - timedelta(hours=2))
+    calls: list[int] = []
+
+    def slow(when):
+        threading.Event().wait(0.3)  # long enough for every other pass to arrive meanwhile
+        calls.append(1)
+
+    jobs.job("slow", every=timedelta(hours=1))(slow)
+
+    reports = together(4, lambda i: jobs.run_due_jobs(now))
+
+    assert calls == [1]  # one run, whichever pass won
+    assert sum(len(r.ran) for r in reports) == 1
+    assert JobRun.objects.get(name="slow").last_run_at == now
+    # A pass that arrives after it has finished finds it not due.
+    assert jobs.run_due_jobs(now + timedelta(minutes=1)) == jobs.JobsReport()
+
+
+def test_a_pass_skips_a_job_another_pass_is_running_instead_of_waiting(registry):
+    running, release = threading.Event(), threading.Event()
+    calls: list[int] = []
+    now = timezone.now()
+
+    def slow(when):
+        calls.append(1)
+        running.set()
+        assert release.wait(timeout=PATIENCE)
+
+    jobs.job("slow", every=timedelta(hours=1))(slow)
+    jobs.job("quick", every=timedelta(hours=1))(lambda when: calls.append(2))
+    first = Background(lambda: jobs.run_due_jobs(now))
+    first.start()
+    try:
+        assert running.wait(timeout=PATIENCE)
+        # The first pass is inside "slow" and holds its row. A second pass must go straight past it
+        # (a pass that waited would hold a database connection for as long as the job takes) and
+        # still run the jobs that are free.
+        (report,) = together(1, lambda i: jobs.run_due_jobs(now))
+        assert report == jobs.JobsReport(ran=["quick"], busy=["slow"])
+        assert first.is_alive()
+    finally:
+        release.set()
+        first.finish()
+    assert sorted(calls) == [1, 2]  # "slow" once, in the first pass; "quick" once, in the second
+
+
+def test_a_job_that_failed_in_one_pass_is_not_run_again_by_one_that_overlaps_it(registry):
+    now = timezone.now()
+    attempts: list[int] = []
+
+    def broken(when):
+        attempts.append(1)
+        threading.Event().wait(0.3)
+        raise RuntimeError("bang")
+
+    jobs.job("broken", every=timedelta(hours=1))(broken)
+
+    reports = together(3, lambda i: jobs.run_due_jobs(now))
+
+    assert attempts == [1]
+    assert sum(len(r.failed) for r in reports) == 1

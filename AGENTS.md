@@ -1209,6 +1209,21 @@ Jobs: `loan-reminders`, `storage-reminders`, `ops-digest`. Staff who record a lo
 on a committee's behalf are not emailed as the borrower; the contact and (if a member of the
 committee) the requester are.
 
+**Scheduled jobs and overlapping passes** (`apps/notifications/jobs.py`). On Cloud Run the worker is a job
+that Cloud Scheduler starts every minute whether or not the last execution has finished, and Cloud Run
+retries a task that fails, so two `run_worker --once` passes can be running together. Each job's `JobRun`
+row is its lock. `_run_if_due` makes sure the row exists (its own step: two passes creating it at once
+settle on one row through the unique name, which `get_or_create` inside the locking transaction cannot do
+together with `skip_locked`), takes it with `SELECT ... FOR UPDATE SKIP LOCKED`, runs the job in a
+savepoint, writes the new `last_run_at` and commits. Of two passes that find a job due exactly one runs it;
+the other goes on to the next job instead of waiting (it is listed as `busy` in the `JobsReport` that
+`run_due_jobs` returns), because a pass that waited would hold a database connection for as long as the job
+takes, and a pile of them could use up the connections of a small Cloud SQL tier. A pass that starts after
+the first has finished finds the job not due. A job that raises is rolled back, logged, listed in `failed`
+and counts as having had its turn: it is tried again at its next interval, not on the next pass. Jobs must
+still be idempotent, because a killed pass never writes `last_run_at` and the job then runs again: the
+reminder jobs send with a `dedupe_key`, which is unique in the database.
+
 **Delivery** (`service.deliver_one` / `deliver_pending`). One message at a time, in its own transaction:
 the oldest due `pending` row is claimed with `FOR UPDATE SKIP LOCKED`, sent while the lock is held, and
 its outcome committed. Passes that overlap therefore never send the same message twice and never wait
@@ -1257,12 +1272,15 @@ are keyed by string) and this table.
   as `settings.py` would put it. The test client reads a literal `//x` as a host, so double slashes are sent
   encoded (`/%2Fx`); `deploy/gcp/smoke.sh` and the container checks send the real thing. The CSP-equals-Caddyfile
   test is described in section 7 ("Serving the SPA from Django").
-- The worker (`apps/notifications/tests/`): `test_overlap.py` runs overlapping passes **for real** (threads, one
+- The worker (`apps/notifications/tests/`): the `registry` fixture (`conftest.py`) swaps in an empty job
+  registry, so a test never runs the real jobs. `test_overlap.py` runs overlapping passes **for real** (threads, one
   database connection each, PostgreSQL, `django_db(transaction=True)`; `together(n, work)` starts them at the
   same moment, `Background` is one thread whose error and "still stuck after 20 s" fail the test) because the
   property is about row locks, which a mock cannot show. It was checked by mutation: removing the lock from
   `deliver_one` fails all three email tests, and using a blocking `select_for_update()` (no `skip_locked`)
-  fails the two "does not wait" tests only.
+  fails the two "does not wait" tests only. The job tests were checked the same way: no lock in
+  `_run_if_due` fails all four, a blocking lock fails the "skips instead of waiting" test only, and a
+  `get_or_create` inside the locking transaction fails all four with an `IntegrityError`.
 - Access keys (`apps/accounts/tests/`): `test_tokens.py` covers the format, the hash-only storage, the
   one-time secret, expiry, revoking, an inactive owner, the cap of ten and the live permissions;
   `test_token_api.py` covers `/api/v1/me/tokens/` and, by walking every REST endpoint with a key, that a key
