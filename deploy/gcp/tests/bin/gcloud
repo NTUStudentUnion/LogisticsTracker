@@ -1,0 +1,152 @@
+#!/bin/sh
+# A stand-in for gcloud, only for deploy/gcp/tests/release.test.sh. It keeps a Cloud Run service and two
+# jobs in a JSON file ($FAKE_GCLOUD_DIR/state.json), logs every call to $FAKE_GCLOUD_DIR/calls.log, and
+# answers just the commands release.sh makes; anything else is a failure (exit 99), so a change to the
+# script that makes a call this does not know is noticed.
+#
+# What it models, as the real gcloud documents it (checked against `gcloud ... --help`, 595.0.0):
+#   services describe --format=json   the Knative-style Service: status.traffic[] has revisionName and
+#                                     percent, and for a tag also tag and url; status.url.
+#   services update --image I [--no-traffic] [--tag T]
+#                                     a new revision. Without --no-traffic it takes all the traffic. With
+#                                     it, traffic that followed "latest" is pinned to the revision that
+#                                     was latest (the documented behaviour). --tag moves the tag to it.
+#   services update-traffic --to-revisions A=P,... [--remove-tags T]
+#                                     the tag change first, then the split.
+#   jobs update J --image I           the job's image.
+#   jobs execute J --wait             runs, and exits 0.
+#
+# Failures are asked for with FAKE_FAIL, a comma-separated list of: migrate_update, migrate_execute,
+# service_update, describe (every describe fails), leak_traffic (service update ignores --no-traffic),
+# no_tag_url, promote (update-traffic exits 1 without changing anything), promote_partial (changes traffic,
+# then exits 1), promote_noop (exits 0 without changing anything), restore (putting traffic back on the
+# original revisions fails), worker_update, same_revision (service update makes no new revision).
+
+# The $names inside the single-quoted jq programs are jq variables, not shell ones.
+# shellcheck disable=SC2016
+set -eu
+
+dir=${FAKE_GCLOUD_DIR:?FAKE_GCLOUD_DIR is not set}
+state=$dir/state.json
+fail_list=,${FAKE_FAIL:-},
+
+echo "$*" >> "$dir/calls.log"
+
+wants() {
+  case $fail_list in
+    *,"$1",*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+refuse() {
+  echo "ERROR: (fake gcloud) $1" >&2
+  exit 1
+}
+
+unexpected() {
+  echo "fake gcloud: unexpected call: $*" >&2
+  exit 99
+}
+
+# save JQ_OPTIONS_AND_PROGRAM: rewrite the state file with a jq program.
+save() {
+  jq "$@" "$state" > "$state.new" && mv "$state.new" "$state"
+}
+
+[ "${1:-}" = run ] || unexpected "$@"
+area=${2:-}
+verb=${3:-}
+name=${4:-}
+[ -n "$name" ] || unexpected "$@"
+shift 4
+
+image=""
+tag=""
+no_traffic=false
+to_revisions=""
+remove_tags=""
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --image) image=$2; shift 2 ;;
+    --tag) tag=$2; shift 2 ;;
+    --no-traffic) no_traffic=true; shift ;;
+    --to-revisions) to_revisions=$2; shift 2 ;;
+    --remove-tags) remove_tags=$2; shift 2 ;;
+    --project | --region) shift 2 ;;
+    --format=json | --quiet | --wait) shift ;;
+    *) unexpected "$name $*" ;;
+  esac
+done
+
+leak=false
+if wants leak_traffic; then leak=true; fi
+
+case "$area $verb" in
+  "services describe")
+    if wants describe; then refuse "describe failed"; fi
+    jq '. as $s | {
+      status: {
+        latestCreatedRevisionName: $s.latest,
+        latestReadyRevisionName: $s.latest,
+        url: "https://\($s.service)-\($s.number).\($s.region).run.app",
+        traffic: (
+          [$s.traffic | to_entries[] | select(.value > 0)
+            | {revisionName: .key, percent: .value}
+              + (if $s.latest_flag and .key == $s.latest then {latestRevision: true} else {} end)]
+          + [$s.tags | to_entries[]
+            | {revisionName: .value, tag: .key,
+               url: "https://\(.key)---\($s.service)-\($s.number).\($s.region).run.app"}]
+        )
+      }
+    }' "$state" | if wants no_tag_url; then jq 'del(.status.traffic[].url)'; else cat; fi
+    ;;
+  "services update")
+    if wants service_update; then refuse "the revision did not become ready"; fi
+    [ -n "$image" ] || unexpected "services update without --image"
+    if wants same_revision; then
+      if [ -n "$tag" ]; then save --arg t "$tag" '.tags[$t] = .latest'; fi
+    else
+      save --arg image "$image" --arg tag "$tag" --argjson no_traffic "$no_traffic" --argjson leak "$leak" '
+        . as $s
+        | (.n + 1) as $n
+        | ("00000" + ($n | tostring) | .[-5:]) as $num
+        | ($s.service + "-" + $num + "-fake") as $rev
+        | .n = $n
+        | .latest = $rev
+        | .images[$rev] = $image
+        | (if $tag != "" then .tags[$tag] = $rev else . end)
+        | (if $no_traffic and ($leak | not) then . else .traffic = {($rev): 100} end)
+        | .latest_flag = false'
+    fi
+    ;;
+  "services update-traffic")
+    if wants promote; then refuse "update-traffic failed"; fi
+    if wants promote_noop; then exit 0; fi
+    if wants restore && [ "$to_revisions" = "$(jq -r '.original' "$state")" ]; then
+      refuse "could not put traffic back"
+    fi
+    if [ -n "$remove_tags" ]; then save --arg t "$remove_tags" 'del(.tags[$t])'; fi
+    if [ -n "$to_revisions" ]; then
+      save --arg split "$to_revisions" '
+        .traffic = ($split | split(",") | map(split("=") | {key: .[0], value: (.[1] | tonumber)}) | from_entries)
+        | .latest_flag = false'
+    fi
+    if wants promote_partial; then refuse "update-traffic failed part way"; fi
+    ;;
+  "jobs update")
+    case $name in
+      *-migrate) if wants migrate_update; then refuse "job update failed"; fi ;;
+      *-worker) if wants worker_update; then refuse "job update failed"; fi ;;
+    esac
+    [ -n "$image" ] || unexpected "jobs update without --image"
+    save --arg job "$name" --arg image "$image" '.jobs[$job] = $image'
+    ;;
+  "jobs execute")
+    case $name in
+      *-migrate) if wants migrate_execute; then refuse "The execution failed."; fi ;;
+    esac
+    save --arg job "$name" '.executions[$job] = ((.executions[$job] // 0) + 1)'
+    ;;
+  *) unexpected "$area $verb $name" ;;
+esac

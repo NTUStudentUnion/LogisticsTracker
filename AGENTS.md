@@ -93,7 +93,10 @@ backend/               Django project (commands in section 6, architecture in se
 frontend/              React SPA
 deploy/                Caddyfile, backup and restore scripts (database and photos), deployment notes
 deploy/gcp/            Google Cloud (Cloud Run): `Dockerfile` (the one application image), `gunicorn.conf.py`,
-                       `precompress.mjs` (build step), `smoke.sh` (checks a running instance)
+                       `precompress.mjs` (build step), `smoke.sh` (checks a running instance), `release.sh`
+                       (migrate, stage, smoke-test, promote: what the Deploy workflow runs)
+deploy/gcp/tests/      `release.test.sh`, which tests `release.sh` against a fake `gcloud` (`bin/gcloud`) and a
+                       fake smoke test (`fake-smoke.sh`)
 deploy/gcp/terraform/  Terraform for the Google Cloud deployment (one file per concern, plus the committed
                        `.terraform.lock.hcl`)
 .dockerignore          the build context of `deploy/gcp/Dockerfile` (the repository root); backend/ and
@@ -226,7 +229,13 @@ mounted, so `../backend/schema.yml` does not exist there (and `localhost:8000` i
 docker build -f deploy/gcp/Dockerfile -t logistics-tracker-run .   # the context is the repo root, not backend/
 sh deploy/gcp/smoke.sh http://127.0.0.1:8080                       # 9 checks against a running container
 shellcheck deploy/gcp/smoke.sh                                      # in Docker: koalaman/shellcheck
+sh deploy/gcp/tests/release.test.sh                                 # the deploy script's control flow, fake gcloud
 ```
+
+`release.test.sh` needs `sh` and `jq`, and no Google Cloud: on a Windows host run it in a container
+(`MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/repo:ro" -w /repo alpine:3 sh -c 'apk add --no-cache jq >/dev/null
+&& sh deploy/gcp/tests/release.test.sh'`). Run shellcheck over **every** script, as CI does:
+`docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 $(git ls-files '*.sh') deploy/gcp/tests/bin/gcloud`.
 
 One image runs the web service, the `migrate` job and the `worker` job (the jobs override the command). It
 needs a database and the usual environment (`SECRET_KEY`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `DB_*`); there
@@ -1517,6 +1526,31 @@ worker every minute. Facts the pipeline depends on:
   writer on the repository and `serviceAccountUser` on the runtime account, and nothing else.
 - Until the first deploy replaces the placeholder image the worker job cannot run, so its Scheduler executions
   fail every minute (`worker_schedule_enabled = false` silences it).
+
+**The release script** (`deploy/gcp/release.sh IMAGE`) is the whole rollout of one image, as a script and not as
+workflow steps so that its control flow can be tested and an operator can run it. It reads the settings from the
+`GCP_*` variables (the names Terraform's output uses) and needs `gcloud`, `jq` and `curl`. In order: (1) read the
+service and note which revisions serve; (2) `gcloud run jobs update` the `migrate` job to the image and
+`gcloud run jobs execute --wait` it (a failure ends the run before any revision exists); (3) `gcloud run services
+update --image IMAGE --no-traffic --tag CANDIDATE`, then read the tag's revision and address from
+`status.traffic[]` of `gcloud run services describe --format=json` (never built by hand) and check that traffic
+did not move (it is put back, and the run fails, if it did); (4) `smoke.sh` against the candidate's address;
+(5) `gcloud run services update-traffic --to-revisions REVISION=100 --remove-tags CANDIDATE`, then check it took;
+(6) `smoke.sh` against the service's own address, putting traffic back on the previous revision if that fails;
+(7) update the worker job's image. So **the previous revision keeps serving unless the new one passed its smoke
+test at both addresses**, and a failure at (7) leaves the new revision serving with the worker one release behind
+(the exit status is red). It never touches the service's IAM (`services update`, not `run deploy`, which can
+prompt about and set `--allow-unauthenticated`, a right the deployer does not have). It writes a Markdown summary
+to `$GITHUB_STEP_SUMMARY` (or the terminal) whatever happened, with the command to roll back by hand, and
+`revision` and `url` to `$GITHUB_OUTPUT`. `deploy/gcp/tests/release.test.sh` runs it against a fake `gcloud`
+that models the documented behaviour (including `--no-traffic` pinning traffic that followed `latest`) and
+proves each of: migrate fails (nothing deployed), the revision cannot start, the smoke test fails, traffic does
+not move, a promotion that does nothing or half-happens, the live smoke test failing (rolled back, and "could not
+be put back" said plainly), the worker update failing, and bad settings. It was checked by mutation (six
+deliberate breaks such as dropping `--no-traffic`, ignoring a failed smoke test, updating the worker early:
+each fails the suite) and under busybox `ash` and `dash`. The fake is the weak point: it is only as right as
+`gcloud ... --help` and the field names in its client library (`status.traffic[].revisionName/tag/url/percent`,
+checked against gcloud 595.0.0); **no real `gcloud run` command has been run against Google Cloud**.
 
 **Backup and restore** cover the database **and** the photo volume in one archive,
 `logistics-YYYYMMDD-HHMMSS.tar.gz`, holding `database.sql` (a `pg_dump`) and `media/`. Both scripts
