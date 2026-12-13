@@ -266,7 +266,10 @@ class AccessTokenViewSet(mixins.ListModelMixin, mixins.DestroyModelMixin, viewse
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):  # schema generation has no signed-in user
             return AccessToken.objects.none()
-        return AccessToken.objects.filter(user=self.request.user).order_by("-created_at", "-id")
+        # Keys only: an assistant that signed in is a *connection*, listed and ended on its own.
+        return AccessToken.objects.filter(user=self.request.user, connection__isnull=True).order_by(
+            "-created_at", "-id"
+        )
 
     @extend_schema(
         description=(

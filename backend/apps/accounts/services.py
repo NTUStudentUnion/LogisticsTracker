@@ -152,7 +152,10 @@ def create_token(
     # Lock the owner's row so two requests made together cannot both slip under the limit.
     User.objects.select_for_update().get(pk=user.pk)
     now = timezone.now()
-    if AccessToken.objects.filter(user=user).active(now).count() >= MAX_ACTIVE_TOKENS:
+    # Only the keys a person made: the short-lived tokens of an assistant that signed in (see
+    # `oauth.py`) have a limit of their own.
+    keys = AccessToken.objects.filter(user=user, connection__isnull=True)
+    if keys.active(now).count() >= MAX_ACTIVE_TOKENS:
         raise Conflict(
             f"You already have {MAX_ACTIVE_TOKENS} active keys. Revoke one you no longer use "
             "before creating another.",

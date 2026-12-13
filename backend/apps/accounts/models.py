@@ -204,6 +204,18 @@ class AccessToken(models.Model):
     last_used_at = models.DateTimeField(null=True, blank=True, editable=False)
     revoked_at = models.DateTimeField(null=True, blank=True, editable=False)
 
+    # Set for a token that an OAuth connection issued (an assistant that signed in, rather than one
+    # given a key by hand). Those are short-lived and renewed behind the scenes, so they are not
+    # "keys" as far as the person's list and the limit of ten are concerned.
+    connection = models.ForeignKey(
+        "OAuthConnection",
+        null=True,
+        blank=True,
+        editable=False,
+        on_delete=models.CASCADE,
+        related_name="access_tokens",
+    )
+
     objects = AccessTokenQuerySet.as_manager()
 
     class Meta:
@@ -248,3 +260,93 @@ class AccessToken(models.Model):
 
     def has_any_permission(self, *codes: str) -> bool:
         return any(code in self.effective_permissions for code in codes)
+
+
+class OAuthClient(models.Model):
+    """An assistant app that registered itself (RFC 7591) so that people can sign it in.
+
+    Registration is open to anyone who can reach the server, so a client proves nothing about who
+    it is: its name is whatever it said, and all it holds is a list of places it may be sent back
+    to. A person decides on the consent screen, which shows where the answer will go. Public clients
+    only (no secret): they prove themselves with PKCE.
+    """
+
+    client_id = models.CharField(max_length=64, unique=True, editable=False)
+    name = models.CharField(max_length=60)
+    redirect_uris = models.JSONField(default=list)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.client_id})"
+
+
+class OAuthConnection(models.Model):
+    """One person's consent for one assistant: what it may do (`scope`) and until when.
+
+    The assistant holds a short-lived access token (an `AccessToken` row pointing here) and a
+    refresh token (only its hash is kept, `refresh_hash`) to get the next one. The refresh token is
+    rotated each time it is used; presenting an old one again means it was copied, so the whole
+    connection is revoked. A connection ends at `expires_at` whatever it is doing: there is no
+    connection that never expires, as there is no such key.
+    """
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="oauth_connections")
+    client = models.ForeignKey(OAuthClient, on_delete=models.CASCADE, related_name="connections")
+    scope = models.CharField(max_length=12, choices=TokenScope.choices, default=TokenScope.READ)
+    prefix = models.CharField(
+        max_length=12,
+        editable=False,
+        help_text="Non-secret characters that name this connection in the audit log.",
+    )
+    refresh_hash = models.CharField(
+        max_length=64, unique=True, null=True, blank=True, editable=False
+    )
+    previous_refresh_hash = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"{self.client.name} ({self.user_id})"
+
+    def status_at(self, now=None) -> str:
+        now = now or timezone.now()
+        if self.revoked_at is not None:
+            return TokenStatus.REVOKED
+        if self.expires_at <= now:
+            return TokenStatus.EXPIRED
+        return TokenStatus.ACTIVE
+
+    @property
+    def status(self) -> str:
+        return self.status_at()
+
+
+class OAuthCode(models.Model):
+    """A single-use authorisation code: what the person's consent turns into for a moment.
+
+    Only its hash is stored. It is good for two minutes, once; trading it in (or trying to) uses it
+    up, and a second try revokes the connection it made."""
+
+    code_hash = models.CharField(max_length=64, unique=True, editable=False)
+    client = models.ForeignKey(OAuthClient, on_delete=models.CASCADE, related_name="codes")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="oauth_codes")
+    scope = models.CharField(max_length=12, choices=TokenScope.choices)
+    redirect_uri = models.CharField(max_length=2000)
+    code_challenge = models.CharField(max_length=128)
+    created_at = models.DateTimeField(default=timezone.now, editable=False)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True, editable=False)
+    connection = models.ForeignKey(
+        OAuthConnection, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    def __str__(self) -> str:
+        # Never the hash: this ends up in logs and error reports.
+        return f"code for {self.client_id} ({self.user_id})"

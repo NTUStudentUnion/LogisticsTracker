@@ -553,6 +553,40 @@ export interface paths {
         patch: operations["me_partial_update"];
         trace?: never;
     };
+    "/api/v1/me/connections/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The assistants the signed-in person has connected and that still work, newest first. */
+        get: operations["me_connections_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/connections/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Disconnect an assistant at once. Doing it to one that is already gone is fine. */
+        delete: operations["me_connections_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/notifications/": {
         parameters: {
             query?: never;
@@ -601,6 +635,24 @@ export interface paths {
         post?: never;
         /** @description Revoke an access key at once. Revoking a key that is already revoked is fine. */
         delete: operations["me_tokens_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/authorization/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What an assistant is asking for, checked: who it says it is, where the person would be sent back to, and whether it asked to make changes. A `400` carries the reason, and `return_url` when the assistant itself can be told. */
+        get: operations["oauth_authorization_retrieve"];
+        put?: never;
+        /** @description The person's answer. `allow` needs `scope_choice` (read only, or read and act) and answers with the address to send the browser to: the assistant's own, with a one-off code. `deny` answers with the same, carrying `access_denied`. */
+        post: operations["oauth_authorization_create"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1050,6 +1102,56 @@ export interface components {
             microsoft_enabled: boolean;
             dev_login_enabled: boolean;
         };
+        AuthorizationClient: {
+            name: string;
+        };
+        /**
+         * @description What an assistant put in the address it sent the person to. Every field is checked by
+         *     `oauth.parse_authorization_request`, which knows the rules; this only carries them.
+         */
+        AuthorizationDecisionRequest: {
+            client_id?: string;
+            redirect_uri?: string;
+            response_type?: string;
+            scope?: string;
+            state?: string;
+            code_challenge?: string;
+            code_challenge_method?: string;
+            resource?: string;
+            decision: components["schemas"]["DecisionEnum"];
+            /**
+             * @description What the person lets the assistant do. Required when allowing.
+             *
+             *     * `read` - Read only
+             *     * `read_write` - Read and act
+             */
+            scope_choice?: components["schemas"]["TokenScopeEnum"];
+        };
+        AuthorizationDetails: {
+            client: components["schemas"]["AuthorizationClient"];
+            /** @description Where the person is sent back to, as a host. */
+            redirect_label: string;
+            /** @description True when the assistant is an app on the person's own computer. */
+            on_this_computer: boolean;
+            /** @description Whether the assistant asked to be able to make changes, not only to look. */
+            asked_to_act: boolean;
+            /** @description This assistant is already connected; approving replaces that connection. */
+            replaces_existing: boolean;
+            other_connections: number;
+            max_connections: number;
+            /** @description How long the connection lasts. */
+            lasts_days: number;
+        };
+        AuthorizationProblem: {
+            detail: string;
+            code: string;
+            /** @description Where to send the person to tell the assistant, when it can be told. */
+            return_url?: string;
+        };
+        AuthorizationRedirect: {
+            /** @description Send the browser here: back to the assistant. */
+            redirect_url: string;
+        };
         /** @enum {unknown} */
         BlankEnum: "";
         Committee: {
@@ -1153,6 +1255,12 @@ export interface components {
             storage: components["schemas"]["StorageSummary"] | null;
             inventory: components["schemas"]["InventorySummary"] | null;
         };
+        /**
+         * @description * `allow` - allow
+         *     * `deny` - deny
+         * @enum {string}
+         */
+        DecisionEnum: "allow" | "deny";
         /**
          * @description * `put_in` - Put in
          *     * `took_out` - Took out
@@ -1505,6 +1613,21 @@ export interface components {
         NoteRequest: {
             /** @default  */
             note?: string;
+        };
+        /** @description One assistant the person has signed in. Never carries a token. */
+        OAuthConnection: {
+            readonly id: number;
+            readonly name: string;
+            /** @description Non-secret characters that name this connection in the audit log. */
+            readonly prefix: string;
+            readonly scope: components["schemas"]["TokenScopeEnum"];
+            readonly status: components["schemas"]["TokenStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly expires_at: string;
+            /** Format: date-time */
+            readonly last_used_at: string | null;
         };
         PaginatedAuditEntryList: {
             /** @example 123 */
@@ -3292,6 +3415,46 @@ export interface operations {
             };
         };
     };
+    me_connections_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthConnection"][];
+                };
+            };
+        };
+    };
+    me_connections_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this o auth connection. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     me_notifications_list: {
         parameters: {
             query?: never;
@@ -3394,6 +3557,81 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    oauth_authorization_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Copied from the request. */
+                client_id?: string;
+                /** @description Copied from the request. */
+                code_challenge?: string;
+                /** @description Copied from the request. */
+                code_challenge_method?: string;
+                /** @description Copied from the request. */
+                redirect_uri?: string;
+                /** @description Copied from the request. */
+                resource?: string;
+                /** @description Copied from the request. */
+                response_type?: string;
+                /** @description Copied from the request. */
+                scope?: string;
+                /** @description Copied from the request. */
+                state?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationDetails"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationProblem"];
+                };
+            };
+        };
+    };
+    oauth_authorization_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthorizationDecisionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationRedirect"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorizationProblem"];
+                };
             };
         };
     };

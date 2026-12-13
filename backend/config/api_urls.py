@@ -10,6 +10,7 @@ from apps.accounts.api import (
     RoleViewSet,
     UserViewSet,
 )
+from apps.accounts.oauth_api import OAuthAuthorizationView, OAuthConnectionViewSet
 from apps.audit.api import AuditViewSet
 from apps.catalog.api import CommitteeViewSet, ConditionViewSet, LocationViewSet
 from apps.core.api import PublicSettingsView, SiteSettingsView
@@ -34,10 +35,12 @@ router.register("loans", LoanViewSet, basename="loan")
 router.register("storage/entries", StorageEntryViewSet, basename="storage-entry")
 router.register("emails", EmailMessageViewSet, basename="email")
 router.register("me/tokens", AccessTokenViewSet, basename="my-token")
+router.register("me/connections", OAuthConnectionViewSet, basename="my-connection")
 
 urlpatterns = [
     path("me/", ProfileView.as_view(), name="profile"),
     path("me/notifications/", NotificationPreferencesView.as_view(), name="my-notifications"),
+    path("oauth/authorization/", OAuthAuthorizationView.as_view(), name="oauth-authorization"),
     path("permissions/", PermissionCatalogueView.as_view(), name="permissions"),
     path("settings/", SiteSettingsView.as_view(), name="settings"),
     path("settings/public/", PublicSettingsView.as_view(), name="settings-public"),
