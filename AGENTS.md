@@ -227,7 +227,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 | `dashboard` | the dashboard summary and the weekly OSC digest |
 | `audit` | `AuditEntry`, `audit.record(...)` and `audit.via(...)` (tags entries made on someone's behalf) |
 | `mcp` | The Model Context Protocol endpoint at `/api/mcp`: the HTTP view (kill switch, `Origin`, key, rate limit, body bounds), JSON-RPC and protocol envelope, tool registry, tools. No models |
-| `core` | `SiteSettings`, base viewsets, exceptions, pagination, `seed_defaults` |
+| `core` | `SiteSettings`, base viewsets, exceptions, pagination, `seed_defaults`, and `spa.py`, which serves the built SPA when `SPA_DIST_DIR` is set (Cloud Run) |
 
 ### Layering
 
@@ -262,6 +262,51 @@ Put rules in services so the API, the worker and tests all share them.
   Never add columns for these.
 - **Ordering.** Django ignores `Meta.ordering` on grouped/annotated queries; order explicitly.
 - **British English** in user-facing text, comments and docs. Dates as `3 Nov 2020`, times `08:30am`.
+
+### Serving the SPA from Django (`apps/core/spa.py`)
+
+Cloud Run runs one container and has no Caddy, so Django can serve the built SPA itself. It is **off by
+default** (`SPA_DIST_DIR` empty): the dev stack (Vite), the tests and `compose.prod.yaml` (Caddy) are
+unchanged, and `deploy/Caddyfile` stays the specification. With `SPA_DIST_DIR` set to the `yarn build`
+output (the Cloud Run image sets it to `/app/spa`), `settings.py` inserts `SpaMiddleware` straight after
+`CommonMiddleware` (so the `Host` is checked first, and a POST to a page is a `405` before the CSRF check
+can answer `403`). It reads the directory into memory at start-up; a missing directory or `index.html` stops
+start-up.
+
+| Path (matched case-insensitively) | Answer |
+|---|---|
+| `/api`, `/static`, `/django-admin`, `/healthz`, and anything beneath | Django, untouched. An unknown API path is still Django's own 404 (**HTML, not JSON**: that is how it already was, and it is not index.html), and `/api/v1/loans` still redirects to the slash form |
+| `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` | A bare `404` for every method, as Caddy answers, so an MCP client probing for OAuth is told there is none (`docs/mcp.md` relies on it) |
+| a malformed path: `..` or `.` segment, `//`, a backslash, a control character or NUL | `404` |
+| any method but `GET` and `HEAD` | `405`, `Allow: GET, HEAD` |
+| a missing file under `/assets/` or `/brand/` | `404`, never the shell |
+| a file in the directory | the file |
+| anything else, and `/index.html` | `index.html` with `200`, so client-side routes and reloads work |
+
+- **Same headers as Caddy**, on every file it serves. `/assets/*`: `Cache-Control: public, max-age=31536000,
+  immutable`. `/brand/*`: validators only. The shell and any other file: `no-cache`. All of them: the
+  Content-Security-Policy, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and
+  `X-Frame-Options: DENY`, plus `ETag` / `Last-Modified` with `304` support. Django's own middleware adds
+  HSTS (when `SECURE_COOKIES` is on) and `Cross-Origin-Opener-Policy`, which Caddy does not.
+- **The CSP is computed at start-up** from the built `index.html`: `script-src 'self'` plus the sha256 of every
+  inline script (today only the pre-paint theme script), so the hash is never typed twice. A test computes it
+  for the committed `frontend/index.html` and requires it to equal the one in `deploy/Caddyfile`, so the two
+  can never drift; change the script and the Caddyfile, `prepaint.test.ts` and that test all say so.
+- **Compression happens at build time.** `deploy/gcp/precompress.mjs` writes `.br` and `.gz` beside each
+  compressible file; the middleware finds them (they are never URLs of their own) and negotiates
+  `Accept-Encoding` with q-values, `Vary: Accept-Encoding`, and a different `ETag` per encoding. API responses
+  are **not** compressed (see section 15).
+- **Safe by construction.** A path from the client is only ever a dictionary key, never a file name, so nothing
+  outside the directory can be reached; hidden files and symbolic links are skipped at load. The directory is
+  refused if it holds more than 64 MiB (it is held in memory).
+- **A backend route must live under one of the four prefixes** (`BACKEND_PREFIXES`) or the SPA would shadow it
+  when it is on. `test_spa.py` walks the URL configuration and fails if one does not.
+- Tests: `apps/core/tests/test_spa.py` serves a temporary directory (headers, fallback, exclusions, methods,
+  traversal, compression, start-up errors). Its Caddyfile check reads `deploy/Caddyfile` and
+  `frontend/index.html` and is skipped in the dev `api` container (only `backend/` is mounted there); CI runs it,
+  and so can you: `MSYS_NO_PATHCONV=1 docker run --rm --network logistics-tracker_default -v "$PWD:/repo:ro"
+  -w /repo/backend -e DEBUG=true -e DATABASE_URL=postgres://tracker:tracker@db:5432/tracker
+  logistics-tracker-api pytest apps/core/tests/test_spa.py -q -p no:cacheprovider`.
 
 ### Equipment photos (`apps/inventory`)
 
@@ -1145,6 +1190,11 @@ are keyed by string) and this table.
   settings path (`apps/core/tests/test_media_config.py`), the real `GoogleCloudStorage` class
   against an in-memory bucket, and Django's `InMemoryStorage`
   (`apps/inventory/tests/test_media_storage.py`) are.
+- The SPA served by Django (`apps/core/tests/test_spa.py`): builds a small dist directory in `tmp_path` (with a
+  secret beside it for the traversal cases) and a fresh `Client` with `SpaMiddleware` in `settings.MIDDLEWARE`,
+  as `settings.py` would put it. The test client reads a literal `//x` as a host, so double slashes are sent
+  encoded (`/%2Fx`); `deploy/gcp/smoke.sh` and the container checks send the real thing. The CSP-equals-Caddyfile
+  test is described in section 7 ("Serving the SPA from Django").
 - Access keys (`apps/accounts/tests/`): `test_tokens.py` covers the format, the hash-only storage, the
   one-time secret, expiry, revoking, an inactive owner, the cap of ten and the live permissions;
   `test_token_api.py` covers `/api/v1/me/tokens/` and, by walking every REST endpoint with a key, that a key
@@ -1397,6 +1447,14 @@ never an argument, a result or a key.
 - **`npx @modelcontextprotocol/inspector` prints the command it runs, key included.** Use a throwaway
   read-only key with it (and revoke it), whether you are testing or following `docs/mcp.md`.
 
+- **The SPA is only served when `SPA_DIST_DIR` is set, and it is read at start-up.** Rebuilding the frontend
+  needs an `api` restart (the Cloud Run image is rebuilt anyway). It shadows nothing the backend owns, but only
+  because the backend lives under `/api`, `/static`, `/django-admin` and `/healthz`; a route anywhere else is
+  answered with `index.html` (a test fails first). See section 7, "Serving the SPA from Django".
+- **`index.html`'s inline script and the CSP.** Edit that script and three things must follow: the hash in
+  `deploy/Caddyfile`, `src/theme/prepaint.test.ts` (which prints it) and the Django CSP check in `test_spa.py`
+  (which compares the value Django computes with the Caddyfile's). Django's own hash needs no editing.
+
 ## 15. Decisions made while building (not asked of the owner)
 
 Recorded so they can be revisited; none contradict section 2.
@@ -1645,3 +1703,30 @@ Recorded so they can be revisited; none contradict section 2.
   in section 8, "AI assistant access keys in the UI": a card on the Profile page rather than a page of its
   own, a key kept out of React Query by what the mutation returns, the reveal as a second stage of one
   `Modal`, the copy guard, rows rather than a table, and the limit enforced in the browser and the server.
+
+- **Django serves the SPA on Cloud Run** (`SPA_DIST_DIR`, `apps/core/spa.py`), so the service is one container and
+  there is no Caddy to run there. It is off by default, so Compose and the tests are unchanged; Caddy stays the
+  edge for `compose.prod.yaml` and remains the specification the module is tested against.
+- **A small middleware with the directory in memory, not WhiteNoise.** WhiteNoise has no single-page-app
+  fallback, adds `Access-Control-Allow-Origin: *` by default, redirects `/index.html`, and cannot derive a CSP
+  from the HTML it serves; we would still have needed a middleware for the fallback and a second place for the
+  headers. The directory is a few hundred kilobytes, so reading it once means a request never touches the file
+  system, a client's path is only a dictionary key (no traversal to guard against, only to test), and the image
+  can have a read-only file system. WhiteNoise still serves `/static/`.
+- **The CSP hash is computed from the built page** rather than copied into settings, so a change to the
+  pre-paint script cannot leave the Django and Caddy policies different without a failing test.
+- **Compression is done once, at build time.** Static files are shipped as `.br` and `.gz` (brotli is the better
+  of the two, gzip is the fallback). API responses are **not** compressed, which differs from Caddy
+  (`encode zstd gzip`): they are small (25 rows a page), Cloud Run does not compress for us, and compressing
+  dynamic responses that can carry a secret (the one-time access key, never cached) is the BREACH situation.
+  If bandwidth ever matters, Django's `GZipMiddleware` (which adds random padding against BREACH) is the way, not
+  a proxy default.
+- **A missing `/assets/` or `/brand/` file is a `404`**, where Caddy's `try_files {path} /index.html` would answer
+  HTML with a year-long `immutable` header (a tab left open across a release asking for a retired hashed
+  chunk would be told to cache an HTML page as JavaScript for a year). Everything else unknown is the shell.
+- **An unknown API path is Django's HTML 404, not JSON.** Checked while building this (it was said to be JSON): it
+  never was, and nothing depends on it, so it was left alone. The rule that matters is that it is a 404 and not
+  the shell.
+- **The backend's prefixes are reserved by a test, not by a deny list that could be forgotten**: every route in
+  the URL configuration must classify as the backend's, so a new top-level route fails the suite until it moves
+  under `/api` (or the list is extended on purpose).

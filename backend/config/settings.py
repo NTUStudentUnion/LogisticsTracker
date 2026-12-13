@@ -82,6 +82,19 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
+# --- The single-page app, served by Django (Cloud Run, which has no Caddy) ---------------------
+# The directory `yarn build` writes (the Cloud Run image sets it). Empty, the default, means Django
+# serves no SPA: the dev stack (Vite), the tests and compose.prod.yaml (Caddy) are unchanged. See
+# apps/core/spa.py for what it serves and what it leaves to the backend.
+SPA_DIST_DIR = env("SPA_DIST_DIR", default="").strip()
+if SPA_DIST_DIR:
+    # After CommonMiddleware (so the Host is checked first), before CSRF (so a POST to a page is a
+    # 405, not a CSRF failure).
+    MIDDLEWARE.insert(
+        MIDDLEWARE.index("django.middleware.common.CommonMiddleware") + 1,
+        "apps.core.spa.SpaMiddleware",
+    )
+
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 
