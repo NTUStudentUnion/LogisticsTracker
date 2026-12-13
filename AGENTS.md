@@ -91,6 +91,7 @@ compose.prod.yaml      PRODUCTION stack (built images, Caddy, restart policies, 
 backend/               Django project (commands in section 6, architecture in section 7)
 frontend/              React SPA
 deploy/                Caddyfile, backup and restore scripts (database and photos), deployment notes
+deploy/gcp/            Google Cloud (Cloud Run): the image's gunicorn.conf.py; the rest is added with it
 docs/mcp.md            the people's guide to AI assistant access (keys, clients, prompts, safety, limits)
 docs/reference/        the original spreadsheet, kept for reference
 ```
@@ -126,7 +127,9 @@ Types used here:
 | `chore` | Maintenance that fits nowhere else (gitignore, tooling config) |
 
 Scopes (use the most specific that applies): `accounts`, `auth`, `catalog`, `inventory`, `loans`,
-`storage`, `notifications`, `audit`, `api`, `frontend`, `backend`, `docker`, `deps`, `docs`.
+`storage`, `notifications`, `audit`, `api`, `frontend`, `backend`, `docker`, `deps`, `docs`, `deploy`
+(Terraform, the deploy scripts and settings, the Cloud Run image's runtime files; the image's
+Dockerfile itself is `build(docker)`, and workflow files are `ci`).
 
 Rules:
 
