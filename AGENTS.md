@@ -375,7 +375,7 @@ start-up.
 
 | Path (matched case-insensitively) | Answer |
 |---|---|
-| `/api` (including `/api/health`), `/static`, `/django-admin`, `/healthz`, and anything beneath | Django, untouched. An unknown API path is still Django's own 404 (**HTML, not JSON**: that is how it already was, and it is not index.html), and `/api/v1/loans` still redirects to the slash form |
+| `/api` (including `/api/health` and `/api/live`), `/static`, `/django-admin`, `/healthz`, and anything beneath | Django, untouched. An unknown API path is still Django's own 404 (**HTML, not JSON**: that is how it already was, and it is not index.html), and `/api/v1/loans` still redirects to the slash form |
 | `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` | A bare `404` for every method, as Caddy answers, so an MCP client probing for OAuth is told there is none (`docs/mcp.md` relies on it) |
 | a malformed path: `..` or `.` segment, `//`, a backslash, a control character or NUL | `404` |
 | any method but `GET` and `HEAD` | `405`, `Allow: GET, HEAD` |
@@ -1508,7 +1508,9 @@ no `/data/media`: photos go to Cloud Storage (`MEDIA_BACKEND=gcs`), and with `fi
 upload fails with `Permission denied` instead of filling memory that Cloud Run throws away. Its `HEALTHCHECK`
 (Docker only; Cloud Run uses its own probes) asks `/api/health`. Cloud Run reserves some URL paths that end in
 `z`, so anything probed through its front end (probes, `smoke.sh`) uses `/api/health`; `/healthz` stays for
-Docker, Compose and Caddy.
+Docker, Compose and Caddy. Cloud Run's startup probe asks `/api/health` (the database must answer before a
+revision takes traffic) and its liveness probe `/api/live` (no database, so an outage does not restart every
+instance); both are answered whatever `Host` the probe sends (section 14).
 
 Verified for real on 13 Dec 2026 (Docker Desktop; **not** on Google Cloud, so Cloud SQL, Cloud Storage with
 real credentials, Cloud Run's front end, Workload Identity Federation and GitHub Actions are untested):
@@ -1879,13 +1881,17 @@ alike.
   `GCP_CANDIDATE_TAG` must equal Terraform's `candidate_tag`, and a tag or service name long enough to break the
   63-character DNS label has no such address (a plan check refuses the tag). Whether `gcloud` reports that form
   for a tag rather than the hash form is documented but unverified (`deploy/gcp/README.md`, last section).
-- **The health check answers whatever `Host` it is sent; nothing else does.** `HealthCheckMiddleware`
-  (`apps/core/middleware.py`, straight after WhiteNoise) answers `/healthz` and `/api/health` before
-  `CommonMiddleware` reads the `Host`. Cloud Run does not document the `Host` of its startup and liveness
-  probes, and an address and port such as `169.254.8.129:8080` would be a Django `400` on a healthy instance,
-  so the revision would never be ready; the Terraform probes carry no `Host` override for the same reason (it is
-  not documented as supported either). Do not add a second exempt path without the same reasoning, and do not
-  move the middleware below `CommonMiddleware`: `test_health.py` fails both ways.
+- **The probe paths answer whatever `Host` they are sent; nothing else does.** `HealthCheckMiddleware`
+  (`apps/core/middleware.py`, straight after WhiteNoise) answers `/healthz` and `/api/health` (the process is up
+  and the database answers) and `/api/live` (the process answers; **no database**) before `CommonMiddleware` reads
+  the `Host`. Cloud Run does not document the `Host` of its startup and liveness probes, and an address and port
+  such as `169.254.8.129:8080` would be a Django `400` on a healthy instance: the startup probe would keep the
+  revision from ever being ready, and a liveness probe on any other path (it used to be `/`, the SPA shell, which
+  does check the `Host`) would have Cloud Run restart a healthy instance every two minutes. The Terraform probes
+  therefore ask `/api/health` (startup) and `/api/live` (liveness) and carry no `Host` override (it is not
+  documented as supported either), and `plan.tftest.hcl` asserts both. The liveness probe must not touch the
+  database, or an outage would restart every healthy instance at once. Do not add another exempt path without the
+  same reasoning, and do not move the middleware below `CommonMiddleware`: `test_health.py` fails both ways.
 - **`MSYS_NO_PATHCONV=1` breaks a native Windows `curl` that is given a `/tmp/...` file.** This file advises
   setting it for `docker` commands, and with it set Git Bash no longer turns `/tmp/x` into the Windows path, so
   a native `curl -o /tmp/x` writes to `C:\tmp\x`, which does not exist: `curl: (23) client returned ERROR on
@@ -2251,11 +2257,17 @@ Recorded so they can be revisited; none contradict section 2.
   f1-micro, 4 on g1-small, 11 on a 3.75 GB machine. Whatever sets Cloud Run's maximum instances must respect it.
 - **`/api/health` beside `/healthz`**, not instead of it, because of Cloud Run's reserved `z` paths (section
   14). It is the same view, so there is nothing to keep in step.
-- **The health check is exempt from the `Host` check, in code, rather than the probe being given a `Host`.** The
+- **The probe paths are exempt from the `Host` check, in code, rather than the probe being given a `Host`.** The
   alternatives were an `http_headers` `Host` override in Terraform (not documented as supported by Cloud Run, and
   silently ignored if it is not) and `ALLOWED_HOSTS=*` (which would drop host validation for every route).
-  A middleware that answers two exact paths, whose view reads nothing from the request, removes the unknown
+  A middleware that answers three exact paths, whose views read nothing from the request, removes the unknown
   without weakening anything else, and works the same behind Caddy, Compose and Cloud Run.
+- **`/api/live` beside `/api/health`: the liveness probe has its own path.** The first design had the liveness
+  probe ask `/` (the SPA shell: served from memory, no database). Verifying the pipeline showed that it answers
+  `400` for a `Host` that is not in `ALLOWED_HOSTS`, as every non-probe path does, so a probe `Host` other than
+  the service's own (undocumented by Cloud Run) would have failed it on a healthy instance. `/api/live` is a view
+  that returns `{"status": "ok"}` and asks nothing, exempt like the other two; `/api/health` stays the startup
+  probe because it must prove the database connection works.
 - **API responses are not compressed** (the SPA's files are, ahead of time): the API's bodies are small, Cloud
   Run does not compress for you, and compressing a response that reflects a secret next to attacker-influenced
   text (the one-time access key shown at creation) invites BREACH, so there is no gain worth that risk. Caddy

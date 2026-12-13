@@ -19,6 +19,25 @@ def test_health_only_answers_get(client):
     assert client.post("/api/health").status_code == 405
 
 
+def test_live_reports_ok_without_a_database(client):
+    # No django_db mark: any query would raise "Database access not allowed". Cloud Run's liveness
+    # probe asks this path, and it must not depend on the database (see apps/core/views.py).
+    assert reverse("live") == "/api/live"
+    response = client.get("/api/live")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    assert client.post("/api/live").status_code == 405
+
+
+def test_live_keeps_answering_when_the_database_does_not(client, monkeypatch):
+    def broken_cursor(*args, **kwargs):
+        raise RuntimeError("database is down")
+
+    monkeypatch.setattr("apps.core.views.connection.cursor", broken_cursor)
+    assert client.get("/api/live").status_code == 200
+    assert client.get("/api/health").status_code == 503
+
+
 PROBE_HOSTS = [
     "169.254.8.129:8080",  # what a platform probe may send: an address and a port
     "10.0.0.7",
@@ -28,11 +47,14 @@ PROBE_HOSTS = [
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("path", ["/healthz", "/api/health"])
+@pytest.mark.parametrize("path", ["/healthz", "/api/health", "/api/live"])
 @pytest.mark.parametrize("host", PROBE_HOSTS)
-def test_health_answers_whatever_host_a_probe_sends(client, settings, path, host):
+def test_probe_paths_answer_whatever_host_a_probe_sends(client, settings, path, host):
     # Cloud Run does not document the Host of its probes, and Django answers a Host that is not in
-    # ALLOWED_HOSTS with 400 before any view runs (apps/core/middleware.py).
+    # ALLOWED_HOSTS with 400 before any view runs (apps/core/middleware.py). The startup probe asks
+    # /api/health and the liveness probe /api/live: a Host check that failed the second would have
+    # Cloud Run restart a healthy instance every couple of minutes (found while verifying the
+    # pipeline: the liveness probe used to ask "/", which does check the Host).
     settings.ALLOWED_HOSTS = ["logistics.example.test"]
     response = client.get(path, HTTP_HOST=host)
     assert response.status_code == 200
@@ -40,17 +62,20 @@ def test_health_answers_whatever_host_a_probe_sends(client, settings, path, host
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("path", ["/api/v1/me/", "/api/auth/me", "/", "/api/mcp"])
+@pytest.mark.parametrize(
+    "path", ["/api/v1/me/", "/api/auth/me", "/", "/api/mcp", "/api/live/", "/api/healthy"]
+)
 def test_every_other_path_still_checks_the_host(client, settings, path):
-    # The exemption is for the two health paths only: nothing else is reachable with a foreign Host.
+    # The exemption is for the three probe paths only: nothing else answers a foreign Host.
     settings.ALLOWED_HOSTS = ["logistics.example.test"]
     assert client.get(path, HTTP_HOST="169.254.8.129:8080").status_code == 400
 
 
 @pytest.mark.django_db
-def test_health_with_a_foreign_host_still_only_answers_get(client, settings):
+@pytest.mark.parametrize("path", ["/api/health", "/api/live"])
+def test_probe_paths_with_a_foreign_host_still_only_answer_get(client, settings, path):
     settings.ALLOWED_HOSTS = ["logistics.example.test"]
-    assert client.post("/api/health", HTTP_HOST="169.254.8.129:8080").status_code == 405
+    assert client.post(path, HTTP_HOST="169.254.8.129:8080").status_code == 405
 
 
 @pytest.mark.django_db

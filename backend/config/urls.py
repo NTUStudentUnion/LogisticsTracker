@@ -3,6 +3,7 @@
 Layout:
     /healthz            liveness/readiness probe (no auth)
     /api/health         the same check, for Cloud Run (see the comment on the route)
+    /api/live           liveness only, no database: Cloud Run's liveness probe
     /api/schema/        OpenAPI schema (drf-spectacular)
     /api/auth/...       session and Microsoft sign-in endpoints
     /api/v1/...         the REST API (see config/api_urls.py)
@@ -16,7 +17,7 @@ from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 
-from apps.core.views import health
+from apps.core.views import health, live
 
 schema_permissions = [AllowAny] if settings.DEBUG else [IsAuthenticated]
 
@@ -28,6 +29,9 @@ urlpatterns = [
     # (the deploy's smoke test, Cloud Run's probes) uses this path; /healthz stays for Docker and
     # Compose.
     path("api/health", health, name="health-api"),
+    # Cloud Run's liveness probe: the process answers, the database is not asked (a database
+    # outage must not make Cloud Run restart every healthy instance).
+    path("api/live", live, name="live"),
     path(
         "api/schema/",
         SpectacularAPIView.as_view(permission_classes=schema_permissions),
