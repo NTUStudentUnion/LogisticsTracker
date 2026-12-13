@@ -466,9 +466,9 @@ variable "health_check_path" {
 }
 
 variable "liveness_check_path" {
-  description = "The path of the liveness probe, which restarts an instance that stops answering. / is the single-page app's HTML, served from memory without touching the database, so a database outage cannot make Cloud Run restart every healthy instance."
+  description = "The path of the liveness probe, which restarts an instance that stops answering. /api/live answers without touching the database, so a database outage cannot make Cloud Run restart every healthy instance, and the application answers it whatever Host the probe sends (any other path, / included, is a 400 for a Host that is not in ALLOWED_HOSTS, and Cloud Run does not document the Host of its probes). It is not /healthz: Cloud Run reserves some paths that end in z."
   type        = string
-  default     = "/"
+  default     = "/api/live"
 
   validation {
     condition     = startswith(var.liveness_check_path, "/") && !endswith(var.liveness_check_path, "z")

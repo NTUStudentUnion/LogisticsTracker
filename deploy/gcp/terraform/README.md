@@ -192,8 +192,8 @@ full description and a validation that says what is accepted, and this table is 
 | `startup_cpu_boost` | `bool` | `true` | Give a starting instance extra CPU until it is ready, which shortens a cold start. |
 | `request_timeout_seconds` | `number` | `300` | How long Cloud Run lets one request run, from 120 to 3600 seconds (never less than gunicorn's own 120-second timeout, so that gunicorn, not Cloud Run, ends a stuck request). |
 | `execution_environment` | `string` | `"EXECUTION_ENVIRONMENT_GEN2"` | EXECUTION_ENVIRONMENT_GEN2 (a full Linux kernel, like the Docker images this was tested in; a slower cold start for some services) or EXECUTION_ENVIRONMENT_GEN1 (a gVisor sandbox, faster to start, with emulated system calls). |
-| `health_check_path` | `string` | `"/api/health"` | The path of the startup probe. |
-| `liveness_check_path` | `string` | `"/"` | The path of the liveness probe, which restarts an instance that stops answering. |
+| `health_check_path` | `string` | `"/api/health"` | The path of the startup probe. It asks the database too, so a revision that cannot reach it never takes traffic. |
+| `liveness_check_path` | `string` | `"/api/live"` | The path of the liveness probe, which restarts an instance that stops answering. It does not ask the database (an outage must not restart every healthy instance) and the application answers it whatever `Host` is sent. Keep it one of the application's three probe paths: on any other path an unlisted `Host` is a `400`. |
 | `candidate_tag` | `string` | `"candidate"` | The Cloud Run traffic tag the pipeline gives the new revision for its smoke test, which reaches it at https://TAG---NAME-PROJECTNUMBER.REGION.run.app. |
 
 ### Public address
@@ -463,7 +463,9 @@ None of this has met a real Google Cloud project. In particular:
   your own domain refuses the `allUsers` grant: set `allow_public_access = false` and see the pipeline's
   `SMOKE_HEADER` for an identity token.
 - **Cloud Run's real probe requests.** The probes carry no `Host` header because the application answers
-  `/api/health` whatever `Host` it is sent. Cloud Run does not document which one its probes send.
+  `/api/health` (startup) and `/api/live` (liveness) whatever `Host` it is sent. Cloud Run does not document which
+  one its probes send. (Checked locally: both paths answer `200` for `169.254.8.129:8080` and `evil.example`,
+  while `/` and every other path answer `400`, which is why the liveness probe does not ask for `/`.)
 - **`connector_enforcement = REQUIRED`** with Cloud Run's built-in connection (above).
 - **Whether `roles/run.developer`, granted on the service and the two jobs, is enough for every command the
   pipeline runs.** It is Google's documented role for deploying a container; the pipeline's first run is the test.

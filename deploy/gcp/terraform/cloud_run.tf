@@ -172,8 +172,10 @@ resource "google_cloud_run_v2_service" "app" {
       # Restarts an instance that has stopped answering. Deliberately slow to act (four 10-second
       # misses 30 seconds apart: two minutes), because a healthy instance whose eight threads are all
       # busy with slow photo uploads answers late, and a restart would cut those uploads off. It asks
-      # for a page that never touches the database, so a database outage does not make Cloud Run
-      # restart every instance.
+      # /api/live, which never touches the database, so a database outage does not make Cloud Run
+      # restart every instance. It is not "/" or any other page: the application answers a Host that
+      # is not in ALLOWED_HOSTS with 400 on every path but the three probe paths, and an unknown
+      # probe Host would then fail a healthy instance every two minutes (apps/core/middleware.py).
       liveness_probe {
         period_seconds    = 30
         timeout_seconds   = 10

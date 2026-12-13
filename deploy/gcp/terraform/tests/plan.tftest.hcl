@@ -101,6 +101,19 @@ run "defaults_plan" {
     condition     = google_cloud_run_v2_service.app.template[0].timeout == "300s" && google_cloud_run_v2_job.worker.template[0].template[0].max_retries == 0
     error_message = "Request timeout 300 s; the worker job is not retried."
   }
+
+  # The startup probe asks the database (a revision that cannot reach it must not take traffic); the
+  # liveness probe must not (a database outage must not restart every healthy instance), and both paths
+  # are answered whatever Host Cloud Run sends (apps/core/middleware.py), so neither sets one.
+  assert {
+    condition = (
+      google_cloud_run_v2_service.app.template[0].containers[0].startup_probe[0].http_get[0].path == "/api/health"
+      && google_cloud_run_v2_service.app.template[0].containers[0].liveness_probe[0].http_get[0].path == "/api/live"
+      && length(google_cloud_run_v2_service.app.template[0].containers[0].startup_probe[0].http_get[0].http_headers) == 0
+      && length(google_cloud_run_v2_service.app.template[0].containers[0].liveness_probe[0].http_get[0].http_headers) == 0
+    )
+    error_message = "The startup probe should ask /api/health, the liveness probe /api/live, and neither should set a Host header."
+  }
 }
 
 run "the_default_tier_is_shared_core_and_says_so" {

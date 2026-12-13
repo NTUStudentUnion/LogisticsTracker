@@ -336,6 +336,8 @@ Four things to know:
 
 **Is it up?** `curl -s https://ADDRESS/api/health` answers `200` with a small JSON body when the application can
 reach the database. (Use `/api/health`, not `/healthz`: Cloud Run reserves some paths that end in `z`.)
+`/api/live` answers `200` without asking the database: it is what Cloud Run's liveness probe uses, so a database
+outage shows as failing `/api/health` but never makes Cloud Run restart a healthy instance.
 
 **Revisions and traffic**
 
