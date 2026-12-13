@@ -1,7 +1,8 @@
 import { Plus, Trash2 } from "lucide-react";
 import type { Item } from "@/api/types";
 import { ItemThumb } from "@/components/ItemThumb";
-import { Button, Input, Select } from "@/components/ui";
+import { ItemCombobox } from "@/components/pickers";
+import { Button, Input } from "@/components/ui";
 
 export interface LineDraft {
   /** Stable key for React; not sent to the API. */
@@ -59,27 +60,18 @@ export function LinesEditor({
                 size="sm"
                 className="hidden sm:inline-flex"
               />
-              <Select
-                aria-label={`Item ${index + 1}`}
-                value={line.item}
-                onChange={(event) => update(line.key, { item: event.target.value })}
-                required
-                className="min-w-0 flex-1"
-              >
-                <option value="">Choose an item…</option>
-                {items.map((candidate) => {
-                  const free = availableByItem?.[candidate.id] ?? candidate.available;
-                  return (
-                    <option
-                      key={candidate.id}
-                      value={candidate.id}
-                      disabled={chosen.has(String(candidate.id)) && String(candidate.id) !== line.item}
-                    >
-                      {candidate.name} · {candidate.location_name} · {free} available
-                    </option>
-                  );
-                })}
-              </Select>
+              <div className="min-w-0 flex-1">
+                <ItemCombobox
+                  label={`Item ${index + 1}`}
+                  items={items}
+                  availableByItem={availableByItem}
+                  taken={chosen}
+                  value={line.item}
+                  onChange={(next) => update(line.key, { item: next })}
+                  placeholder="Choose an item"
+                  required
+                />
+              </div>
               <Input
                 aria-label={`Quantity ${index + 1}`}
                 type="number"

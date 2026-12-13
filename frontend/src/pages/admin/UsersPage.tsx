@@ -1,10 +1,11 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { ApiError, api, call } from "@/api/client";
 import { useApiMutation, useCommittees } from "@/api/hooks";
 import { PAGE_SIZE, type User } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
+import { CommitteeMultiPicker } from "@/components/pickers";
 import {
   Badge,
   Button,
@@ -51,11 +52,12 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
   });
   const set = <K extends keyof typeof fields>(key: K, value: (typeof fields)[K]) =>
     setFields({ ...fields, [key]: value });
-  const toggleCommittee = (id: number) =>
-    set(
-      "committees",
-      fields.committees.includes(id) ? fields.committees.filter((c) => c !== id) : [...fields.committees, id],
-    );
+  // A committee that has been switched off stays on a person who already has it, but cannot be given to anyone else.
+  const committeeChoices = useMemo(
+    () =>
+      committees.data?.filter((committee) => committee.is_active || fields.committees.includes(committee.id)),
+    [committees.data, fields.committees],
+  );
 
   const save = useApiMutation(
     () => {
@@ -145,28 +147,19 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
             <Input type="tel" value={fields.phone} onChange={(event) => set("phone", event.target.value)} />
           </Field>
         </div>
-        <fieldset>
-          <legend className="mb-1 text-[13px] font-medium">Committees</legend>
+        <div>
+          <p className="mb-1 text-[13px] font-medium">Committees</p>
           <p className="mb-2 text-[13px] text-ink-muted">
             People see loans and storage for their own committees, unless their role lets them see everyone's.
           </p>
-          <div className="grid max-h-48 grid-cols-2 gap-x-4 gap-y-1 overflow-y-auto rounded-lg border border-line p-3 sm:grid-cols-3">
-            {committees.data
-              ?.filter((committee) => committee.is_active || fields.committees.includes(committee.id))
-              .map((committee) => (
-                <label key={committee.id} className="flex cursor-pointer items-center gap-2 py-0.5">
-                  <input
-                    type="checkbox"
-                    className="accent-brand"
-                    checked={fields.committees.includes(committee.id)}
-                    onChange={() => toggleCommittee(committee.id)}
-                  />
-                  {committee.name}
-                </label>
-              ))}
-          </div>
+          <CommitteeMultiPicker
+            label="Committees"
+            committees={committeeChoices}
+            values={fields.committees.map(String)}
+            onChange={(values) => set("committees", values.map(Number))}
+          />
           <ErrorNote error={fieldError("committees")} />
-        </fieldset>
+        </div>
         {user && (
           <Checkbox
             label="Can sign in"

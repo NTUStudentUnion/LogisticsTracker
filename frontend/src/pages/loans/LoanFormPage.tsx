@@ -5,6 +5,7 @@ import { ApiError, api, call } from "@/api/client";
 import { LOAN_KEYS, useApiMutation, useCommittees, useItemOptions } from "@/api/hooks";
 import type { LoanCreate } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
+import { CommitteeCombobox } from "@/components/pickers";
 import {
   Button,
   Card,
@@ -14,7 +15,6 @@ import {
   Input,
   PageHeader,
   QueryGate,
-  Select,
   Textarea,
 } from "@/components/ui";
 import { addDays, todayISO } from "@/lib/format";
@@ -94,14 +94,13 @@ export function LoanFormPage() {
               <ErrorNote error="You are not part of any committee yet, so you cannot request a loan. Ask the Operations Support Committee to add you." />
             ) : (
               <Field label="Committee" required error={fieldError("committee")}>
-                <Select value={committee} onChange={(event) => setCommittee(event.target.value)} required>
-                  <option value="">Choose a committee…</option>
-                  {options.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.name}
-                    </option>
-                  ))}
-                </Select>
+                <CommitteeCombobox
+                  committees={options}
+                  value={committee}
+                  onChange={setCommittee}
+                  placeholder="Choose a committee"
+                  required
+                />
               </Field>
             )}
             <div className="grid gap-4 sm:grid-cols-2">

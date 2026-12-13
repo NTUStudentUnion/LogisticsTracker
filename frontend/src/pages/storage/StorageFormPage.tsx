@@ -5,6 +5,7 @@ import { ApiError, api, call } from "@/api/client";
 import { STORAGE_KEYS, useApiMutation, useCommittees, useLocations } from "@/api/hooks";
 import type { StorageCreate } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
+import { CommitteeCombobox, StoredItemCombobox } from "@/components/pickers";
 import {
   Button,
   Card,
@@ -17,6 +18,7 @@ import {
   Textarea,
 } from "@/components/ui";
 import { todayISO } from "@/lib/format";
+import { storedItemKey } from "@/lib/itemPicker";
 
 export function StorageFormPage() {
   const { user, can } = useAuth();
@@ -84,7 +86,7 @@ export function StorageFormPage() {
   };
 
   const pickStored = (value: string) => {
-    const item = stored.data?.find((candidate) => `${candidate.location}|${candidate.name}` === value);
+    const item = stored.data?.find((candidate) => storedItemKey(candidate) === value);
     if (item) {
       setName(item.name);
       setLocation(String(item.location));
@@ -143,41 +145,29 @@ export function StorageFormPage() {
           </fieldset>
 
           <Field label="Committee" required error={fieldError("committee")}>
-            <Select
+            <CommitteeCombobox
+              committees={options}
               value={committee}
-              onChange={(event) => {
-                setCommittee(event.target.value);
+              onChange={(next) => {
+                setCommittee(next);
                 setName("");
               }}
+              placeholder="Choose a committee"
               required
-            >
-              <option value="">Choose a committee…</option>
-              {options.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.name}
-                </option>
-              ))}
-            </Select>
+            />
           </Field>
 
           {direction === "took_out" ? (
             <>
               <Field label="Item to take out" required error={fieldError("name")}>
-                <Select
-                  value={chosen ? `${chosen.location}|${chosen.name}` : ""}
-                  onChange={(event) => pickStored(event.target.value)}
+                <StoredItemCombobox
+                  items={stored.data}
+                  value={chosen ? storedItemKey(chosen) : ""}
+                  onChange={pickStored}
+                  placeholder={committee ? "Choose an item in storage" : "Choose a committee first"}
                   required
                   disabled={!committee}
-                >
-                  <option value="">
-                    {committee ? "Choose an item in storage…" : "Choose a committee first"}
-                  </option>
-                  {stored.data?.map((item) => (
-                    <option key={`${item.location}|${item.name}`} value={`${item.location}|${item.name}`}>
-                      {item.name} · {item.location_name} · {item.stored_qty} stored
-                    </option>
-                  ))}
-                </Select>
+                />
               </Field>
               {committee && stored.data?.length === 0 && (
                 <ErrorNote error="This committee has nothing in storage to take out." />

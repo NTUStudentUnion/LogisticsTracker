@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { ApiError, api, call } from "@/api/client";
 import { useApiMutation, useCommittees, useLocations } from "@/api/hooks";
 import type { Item } from "@/api/types";
+import { CommitteeCombobox } from "@/components/pickers";
 import { Button, Checkbox, ErrorNote, Field, Input, Modal, Select, Textarea } from "@/components/ui";
 
 /** Everything an equipment change can make stale. */
@@ -11,6 +12,11 @@ export const INVENTORY_KEYS = [["items"], ["item"], ["item-options"], ["dashboar
 export function ItemDialog({ item, onClose }: { item: Item | null; onClose: () => void }) {
   const committees = useCommittees();
   const locations = useLocations();
+  // A committee that has been switched off stays on the item that belongs to it, but cannot be picked for another.
+  const ownerChoices = useMemo(
+    () => committees.data?.filter((committee) => committee.is_active || committee.id === item?.owner),
+    [committees.data, item?.owner],
+  );
   const [fields, setFields] = useState({
     name: item?.name ?? "",
     owner: item ? String(item.owner) : "",
@@ -87,16 +93,13 @@ export function ItemDialog({ item, onClose }: { item: Item | null; onClose: () =
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Belongs to" required error={fieldError("owner")}>
-            <Select value={fields.owner} onChange={(event) => set("owner", event.target.value)} required>
-              <option value="">Choose a committee…</option>
-              {committees.data
-                ?.filter((committee) => committee.is_active || committee.id === item?.owner)
-                .map((committee) => (
-                  <option key={committee.id} value={committee.id}>
-                    {committee.name}
-                  </option>
-                ))}
-            </Select>
+            <CommitteeCombobox
+              committees={ownerChoices}
+              value={fields.owner}
+              onChange={(owner) => set("owner", owner)}
+              placeholder="Choose a committee"
+              required
+            />
           </Field>
           <Field label="Kept in" required error={fieldError("location")}>
             <Select

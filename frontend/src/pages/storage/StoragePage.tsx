@@ -5,6 +5,7 @@ import { api, call } from "@/api/client";
 import { useCommittees } from "@/api/hooks";
 import { PAGE_SIZE, type StorageStatus } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
+import { CommitteeCombobox } from "@/components/pickers";
 import { DirectionBadge, StorageStatusBadge } from "@/components/StatusBadge";
 import {
   Card,
@@ -14,7 +15,6 @@ import {
   LinkButton,
   PageHeader,
   Pagination,
-  Select,
   Spinner,
   Table,
   Tabs,
@@ -81,19 +81,14 @@ function Filters({
         />
       </div>
       {showCommittee && (
-        <Select
-          aria-label="Committee"
-          className="w-56"
+        <CommitteeCombobox
+          label="Committee"
+          className="sm:w-64"
+          committees={committees.data}
           value={committee}
-          onChange={(event) => onChange({ committee: event.target.value })}
-        >
-          <option value="">All committees</option>
-          {committees.data?.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.name}
-            </option>
-          ))}
-        </Select>
+          onChange={(next) => onChange({ committee: next })}
+          allLabel="All committees"
+        />
       )}
     </div>
   );

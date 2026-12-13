@@ -5,6 +5,7 @@ import { api, call } from "@/api/client";
 import { useCommittees } from "@/api/hooks";
 import { PAGE_SIZE, type Loan, type LoanStatus } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
+import { CommitteeCombobox } from "@/components/pickers";
 import { LoanStatusBadge } from "@/components/StatusBadge";
 import {
   Card,
@@ -14,7 +15,6 @@ import {
   LinkButton,
   PageHeader,
   Pagination,
-  Select,
   Spinner,
   Table,
   Td,
@@ -124,19 +124,14 @@ export function LoansPage() {
             />
           </div>
           {seesEveryCommittee && (
-            <Select
-              aria-label="Committee"
-              className="w-56"
+            <CommitteeCombobox
+              label="Committee"
+              className="sm:w-64"
+              committees={committees.data}
               value={state.committee}
-              onChange={(event) => set({ committee: event.target.value })}
-            >
-              <option value="">All committees</option>
-              {committees.data?.map((committee) => (
-                <option key={committee.id} value={committee.id}>
-                  {committee.name}
-                </option>
-              ))}
-            </Select>
+              onChange={(committee) => set({ committee })}
+              allLabel="All committees"
+            />
           )}
         </div>
 

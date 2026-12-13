@@ -7,6 +7,7 @@ import { useCommittees, useLocations } from "@/api/hooks";
 import { PAGE_SIZE, type Item } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { ItemThumb } from "@/components/ItemThumb";
+import { CommitteeCombobox } from "@/components/pickers";
 import {
   Badge,
   Button,
@@ -77,19 +78,14 @@ export function InventoryPage() {
               onChange={(event) => set({ q: event.target.value })}
             />
           </div>
-          <Select
-            aria-label="Owner"
-            className="w-48"
+          <CommitteeCombobox
+            label="Owner"
+            className="sm:w-60"
+            committees={committees.data}
             value={state.owner}
-            onChange={(event) => set({ owner: event.target.value })}
-          >
-            <option value="">All owners</option>
-            {committees.data?.map((committee) => (
-              <option key={committee.id} value={committee.id}>
-                {committee.name}
-              </option>
-            ))}
-          </Select>
+            onChange={(owner) => set({ owner })}
+            allLabel="All owners"
+          />
           <Select
             aria-label="Location"
             className="w-48"
