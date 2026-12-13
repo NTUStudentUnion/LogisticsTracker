@@ -1097,10 +1097,10 @@ it checks what ships. Status tones are also held apart from one another by a col
 |---|---|
 | `api/` | `schema.d.ts` (generated), `client.ts` (typed fetch with CSRF + 401 handling), `hooks.ts`, `types.ts` |
 | `auth/` | `AuthContext` (current user, `can()`, `canAny()`, sign-out) |
-| `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `ItemThumb.tsx` (an item's cover photo as a fixed-size square), `Logo.tsx` (the right lockup for the surface and theme), `CopyButton.tsx` (copy to the clipboard, with the result announced politely) |
+| `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `ItemThumb.tsx` (an item's cover photo as a fixed-size square), `Logo.tsx` (the right lockup for the surface and theme), `CopyButton.tsx` (copy to the clipboard, with the result announced politely), `Combobox.tsx` / `PickerPanel.tsx` / `pickers.tsx` (the searchable pickers for long lists, see "Pickers for long lists" below) |
 | `layout/` | `AppShell` (sidebar, mobile drawer, user menu) |
 | `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
-| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets), `audit.ts` (`parseVia`) |
+| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets), `audit.ts` (`parseVia`), `picker.ts` / `divisions.ts` / `itemPicker.ts` (what the pickers show for a search and a category, the five divisions, and equipment as options) |
 | `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/` (the audit page shows the "via MCP" marker), `settings/` (the profile page, with the appearance and AI assistant access cards, and the email preferences) |
 | `router.tsx` | routes, `RequireAuth`, `RequirePermission`, lazy pages, error screen |
 
@@ -1133,6 +1133,40 @@ it checks what ships. Status tones are also held apart from one another by a col
   `theme/tokens.test.ts`; where the ring would be clipped, move it instead (menu items use
   `focus-visible:-outline-offset-2`, which draws it inside the item).
 - Use `cn()` (clsx + tailwind-merge) for class names. New pages are lazy routes in `router.tsx`.
+
+### Pickers for long lists (`components/Combobox.tsx`, `PickerPanel.tsx`, `pickers.tsx`)
+
+There are twenty committees and the equipment list only grows, so a native `<select>` is the wrong control for
+them. Committees and equipment are chosen with a **picker**: a button that looks like a `Select` and opens a
+panel with a search box, category chips and the list. Short lists (locations, return conditions, roles, a
+lifetime in days) stay native `Select`s: a picker is for lists where finding the row is the work.
+
+| Piece | Role |
+|---|---|
+| `lib/picker.ts` | The pure half, no React: `fold` (compare text without capitals, accents, apostrophes or punctuation, so "Students' Union" and "u-shop" are found by "students union" and "ushop"), `matchScore` / `rankOptions` (every word of the search must match; an exact abbreviation ranks first, then a prefix, then a word of the full name, then a part of one, then the words that are never shown), `groupsFor`, `countByGroup` (the chip counts follow the search), `buildView` (browsing is grouped under headings; typing or choosing a chip is one flat list), `moveActive` / `settleActive` / `moveChip` (the keyboard; disabled rows are skipped), `scrollToReveal` and `resultsAnnouncement`. Tested in `picker.test.ts`. |
+| `lib/divisions.ts` | The union's five divisions in the order of ntususg.org/excos (`DIVISIONS`, each with a status tone), `NO_DIVISION` ("Whole union"), `committeeLabel` (the full name, else the short name) and `committeeOptions`. **Keep `DIVISIONS` equal to `Division` in `backend/apps/catalog/models.py`**: `divisions.test.ts` reads that file and fails if they differ (skipped where `backend/` is not mounted). |
+| `lib/itemPicker.ts` | Equipment as options (`itemOptions`: tag "4 available", "Owned by OSC", the cover, and `taken` rows that cannot be chosen twice on one loan) and what a committee has stored (`storedItemOptions`, keyed `room|name` as the ledger is). |
+| `PickerPanel` | The search box, the chips and the list. It holds no choice: it reports `onPick(value)`. Focus **stays in the search box** and the arrow keys move a highlight through the list (`aria-activedescendant`), so a person types, presses Down and Enter. The chips are a `radiogroup` with a roving tab stop (arrow keys move and choose); a mouse click on a chip puts focus back in the search box. Group headings are sticky; a screen reader is told the number of results (a polite live region). |
+| `Combobox` | One choice. A `Radix Popover` (`modal`, see below) holding a `PickerPanel`; the value is a string, as the `Select` it replaces. `allLabel` adds an "All committees" row that chooses `""` (a filter's way back). `required` keeps the browser's own "Please fill out this field" working through a hidden input that hands focus to the button (and is left out while the control is disabled). Typing a letter or pressing an arrow on the closed button opens it. |
+| `MultiPicker` | Several choices (the Users page's committees). The panel is always open rather than a popover that stays open while people tick things; what is chosen shows above it as removable chips (by abbreviation) with "Clear all". |
+| `pickers.tsx` | `CommitteeCombobox`, `CommitteeMultiPicker`, `ItemCombobox` and `StoredItemCombobox`: the configured ones to use in a page. Add a new one here rather than assembling a `Combobox` in a page. |
+
+- **Committees** lead with the full name, then the abbreviation as a tag in the division's colour (the abbreviation
+  is searched first: "osc" finds the Operations Support Committee), grouped by division, with the divisions as chips.
+  Typing a division ("finance") finds its committees. A committee with no full name shows its short name.
+- **Equipment has no category of its own**, so items are grouped by the **room they are kept in** (chips and headings), with
+  the owner as the second line. A real item category would be a data-model change (a new field on `Item`) that the
+  owner has not asked for.
+- **Naming.** Inside a `Field` the button is named by the field's label *and* its value (`Field` shares its label id through
+  `FieldLabelContext`, and the button sets `aria-labelledby`), because a button named only by its label would never say
+  which committee is chosen. Outside a `Field` pass `label` (it becomes `aria-label="Owner: All owners"`).
+- **Why `modal`.** A non-modal popover inside a modal `Dialog` (the Add equipment dialog) cannot be scrolled with the wheel: the
+  dialog's scroll lock treats the portalled popover as outside it. A modal popover has its own lock. Checked in a real browser
+  in the Add equipment dialog: wheel scrolling, clicking a row, Escape closing only the popover, and focus back on the button.
+- **Never size the panel from the button's classes.** `className` on a `Combobox` goes on the box around the button (that is
+  where `sm:w-64` belongs); the panel is `max(button width, min(28rem, viewport - 1rem))` wide.
+- The highlighted row has a `focus` ring only when it was moved with the keyboard (a hover tint alone never counts as a
+  focus indicator, see "Accessibility"); a disabled row is dimmed and says why ("Already on this loan").
 
 ### Equipment photos in the UI (`pages/inventory/`)
 
@@ -1205,9 +1239,9 @@ it checks what ships. Status tones are also held apart from one another by a col
 - **`ItemThumb`** is the small cover photo used in lists and pickers: a fixed-size box (so nothing jumps),
   `loading="lazy"`, alt text the item's name, and a neutral placeholder icon when the item has no photo or
   the picture fails to load. It takes the `cover` URL straight from the API. The inventory list puts it
-  beside the name, which links to the item page. The loan item picker (`LinesEditor`, where it is hidden on
-  phones because the row has no room to spare) and the approve dialog show it too, from the `cover` the item
-  options already carry, so they cost no extra request. Storage lines are free-text names kept per committee,
+  beside the name, which links to the item page. The loan item picker (`LinesEditor`, where the thumbnail beside the
+  button is hidden on phones because the row has no room to spare, and every row of the open picker shows one)
+  and the approve dialog show it too, from the `cover` the item options already carry, so they cost no extra request. Storage lines are free-text names kept per committee,
   not inventory items, so they have no photos.
 - **`lib/images.ts`** mirrors the server's limits (`MAX_IMAGES_PER_ITEM`, `MAX_UPLOAD_BYTES`,
   `CAPTION_MAX_LENGTH`; keep them equal to `apps/inventory/images.py`) and holds the pure helpers with their
@@ -1601,6 +1635,9 @@ are keyed by string) and this table.
   the endpoint with a real key. `src/theme/` tests also read
   `index.css`, `index.html` and `deploy/Caddyfile` from disk (the Caddyfile check is skipped where
   `deploy/` is not mounted, as in the frontend container).
+  The pickers' logic (`lib/picker.test.ts`, `divisions.test.ts`, `itemPicker.test.ts`) is pure and tested; the
+  components were checked by hand in a real browser against the dev stack (light and dark, 390 px and 1280 px, mouse
+  and keyboard only, inside the Add equipment dialog and on the loan, storage, inventory and Users pages).
 - CI (`.github/workflows/ci.yml`) is the quality gate and is **reusable**: it runs on `pull_request`, by hand
   (`workflow_dispatch`) and as the first job of the Deploy workflow (`workflow_call`), and **not** on `push`
   (`deploy.yml` tests a push to main and then deploys it, so main is not tested twice). It needs no secrets, so
@@ -2246,6 +2283,18 @@ Recorded so they can be revisited; none contradict section 2.
   itself). The union itself (`STUDENTS UNION`, the default owner) belongs to no division. The assistant's
   `list_committees` returns both fields, because a person says "the Operations Support Committee" and only
   the id will do.
+- **Pickers instead of drop-downs for committees and equipment** (the owner asked for a better selection menu with search and
+  a category chooser, committees by full name, the divisions of ntususg.org/excos as the categories). The panel keeps focus in
+  the search box and moves a highlight (`aria-activedescendant`) rather than moving focus into the list, because the whole
+  point is to type, press Down and Enter; the category chips come first as a one-tap filter, with the number of matches in
+  each, and typing narrows within the chosen one. Browsing is grouped under headings and a search is one ranked list, because
+  headings would interrupt a ranking. Committee tags are coloured by division and every place the colour is used also writes
+  the division's name (colour is never the only cue); the five tones are the existing status tokens, so nothing new needed a
+  contrast check. `@radix-ui/react-popover` is the one new dependency (the app already uses Radix for dialogs and menus, and
+  positioning, collision handling and focus return are not worth rewriting). Multi-select is an inline panel and not a popover.
+  The pickers do **not** replace short lists, and the tables and emails still show the short name (`OSC`), which is what
+  history and the floor use. Not built: a real category for equipment (a data-model change, see "Pickers for long lists"),
+  highlighting the matched letters in a row, and a pre-filter chip for "my committees".
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.
 - The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather

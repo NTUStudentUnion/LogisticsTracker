@@ -88,7 +88,7 @@ export function LinkButton({
 }
 
 // --- Form controls -------------------------------------------------------------------------------
-const controlClass =
+export const controlClass =
   "w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-ink placeholder:text-ink-subtle " +
   "focus-visible:border-brand disabled:bg-surface-sunken disabled:text-ink-muted";
 
@@ -116,6 +116,13 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
   },
 );
 
+/**
+ * The id of the visible label of the `Field` a control is in. A control that is a button (`Combobox`) is
+ * named by its label only, which would leave its value unspoken, so it names itself from the label and the
+ * value together (`aria-labelledby`).
+ */
+export const FieldLabelContext = createContext<string | undefined>(undefined);
+
 /** A labelled control. The label wraps the control, so they are associated without ids. */
 export function Field({
   label,
@@ -132,9 +139,10 @@ export function Field({
   className?: string;
   children: ReactNode;
 }) {
+  const labelId = useId();
   return (
     <label className={cn("block", className)}>
-      <span className="mb-1 block text-[13px] font-medium text-ink">
+      <span id={labelId} className="mb-1 block text-[13px] font-medium text-ink">
         {label}
         {required && (
           <span className="text-danger" aria-hidden>
@@ -143,7 +151,7 @@ export function Field({
           </span>
         )}
       </span>
-      {children}
+      <FieldLabelContext.Provider value={labelId}>{children}</FieldLabelContext.Provider>
       {hint && !error && <span className="mt-1 block text-xs text-ink-muted">{hint}</span>}
       {error && (
         <span role="alert" className="mt-1 block text-xs text-danger">
@@ -215,7 +223,7 @@ export function PageHeader({
 
 /** The status tones: each is a tint with its own readable text colour, in both themes. */
 export type Tone = "neutral" | "blue" | "yellow" | "sky" | "teal" | "red" | "coral";
-const toneClass: Record<Tone, string> = {
+export const toneClass: Record<Tone, string> = {
   neutral: "bg-tone-neutral text-tone-neutral-ink",
   blue: "bg-tone-blue text-tone-blue-ink",
   yellow: "bg-tone-yellow text-tone-yellow-ink",
