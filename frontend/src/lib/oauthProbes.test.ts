@@ -34,14 +34,12 @@ describe("isOAuthProbe", () => {
     expect(isOAuthProbe(path)).toBe(true);
   });
 
-  it.each([
-    "/authorize?client_id=x",
-    "/token?a=b/c",
-    "/register#frag",
-    "/.well-known/oauth-nothing?x=1",
-  ])("ignores the query string and fragment (%s)", (target) => {
-    expect(isOAuthProbe(target)).toBe(true);
-  });
+  it.each(["/authorize?client_id=x", "/token?a=b/c", "/register#frag", "/.well-known/oauth-nothing?x=1"])(
+    "ignores the query string and fragment (%s)",
+    (target) => {
+      expect(isOAuthProbe(target)).toBe(true);
+    },
+  );
 
   it.each(["/%61uthorize", "/to%6Ben", "/.well-known/oauth%2Dx"])(
     "reads a percent-encoded path the way Django decodes it (%s)",
@@ -132,8 +130,7 @@ describe("the other places that answer the same paths", () => {
   // `@noOAuth { path ...; not path ... }` and `@backend path ...`: the Caddyfile's two matchers. The first
   // lists the probes, less the two documents, which the second sends to Django.
   const words = (text: string | undefined): string[] => text?.trim().split(/\s+/) ?? [];
-  const noOAuth = () =>
-    /^\s*@noOAuth \{\s*\n\s*path (.+)\n\s*not path (.+)\n\s*\}/m.exec(caddyfile ?? "");
+  const noOAuth = () => /^\s*@noOAuth \{\s*\n\s*path (.+)\n\s*not path (.+)\n\s*\}/m.exec(caddyfile ?? "");
   const caddyPatterns = (): string[] => words(noOAuth()?.[1]);
   const caddyExcluded = (): string[] => words(noOAuth()?.[2]);
   const caddyBackend = (): string[] => words(/^\s*@backend path (.+)$/m.exec(caddyfile ?? "")?.[1]);
