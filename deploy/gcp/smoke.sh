@@ -51,7 +51,11 @@ timeout=${SMOKE_TIMEOUT:-20}
 extra_header=${SMOKE_HEADER:-}
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'cd / && rm -rf "$tmp"' EXIT
+# Work inside it and name its files relatively. A native Windows curl under Git Bash is handed a
+# literal /tmp/... when MSYS_NO_PATHCONV=1 is set (as this repository's docker notes advise) and then
+# cannot write there ("curl: (23) client returned ERROR on write"); a relative name works everywhere.
+cd "$tmp"
 checks=0
 status=""
 url=""
@@ -60,9 +64,9 @@ fail() {
   echo "smoke: FAIL: $1" >&2
   [ -z "$url" ] || echo "smoke:   request: $url" >&2
   [ -z "$status" ] || echo "smoke:   status:  $status" >&2
-  if [ -s "$tmp/headers" ]; then
+  if [ -s headers ]; then
     echo "smoke:   response headers:" >&2
-    tr -d '\r' < "$tmp/headers" | sed 's/^/smoke:     /' >&2
+    tr -d '\r' < headers | sed 's/^/smoke:     /' >&2
   fi
   exit 1
 }
@@ -72,15 +76,15 @@ pass() {
   echo "ok   $1"
 }
 
-# fetch PATH [curl options...]: GET (or what the options say) into $tmp/headers and $tmp/body;
+# fetch PATH [curl options...]: GET (or what the options say) into ./headers and ./body;
 # sets $status. Redirects are not followed, so a 301 is seen as one.
 fetch() {
   path=$1
   shift
   url="$base$path"
-  : > "$tmp/headers"
-  : > "$tmp/body"
-  set -- -sS --max-time "$timeout" -o "$tmp/body" -D "$tmp/headers" -w '%{http_code}' "$@"
+  : > headers
+  : > body
+  set -- -sS --max-time "$timeout" -o body -D headers -w '%{http_code}' "$@"
   if [ -n "$extra_header" ]; then
     set -- -H "$extra_header" "$@"
   fi
@@ -89,7 +93,7 @@ fetch() {
 
 # header NAME: the value of that response header from the last fetch, whatever its case ("" if absent).
 header() {
-  tr -d '\r' < "$tmp/headers" | awk -v want="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" '
+  tr -d '\r' < headers | awk -v want="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" '
     {
       i = index($0, ":")
       if (i > 0 && tolower(substr($0, 1, i - 1)) == want) {
@@ -120,25 +124,23 @@ expect_header_has() { # NAME TEXT: contains
 }
 
 expect_body_has() {
-  grep -q -F -- "$1" "$tmp/body" || fail "expected the body to contain '$1'"
+  grep -q -F -- "$1" body || fail "expected the body to contain '$1'"
 }
 
 expect_body_lacks() {
-  if grep -q -F -- "$1" "$tmp/body"; then fail "the body must not contain '$1' (it looks like the SPA)"; fi
+  if grep -q -F -- "$1" body; then fail "the body must not contain '$1' (it looks like the SPA)"; fi
 }
 
 # 1. Health, waiting for a cold start.
 attempt=0
 while :; do
   url="$base$health_path"
-  : > "$tmp/headers"
-  # The body goes to a file, not /dev/null: a native Windows curl under Git Bash has been seen to
-  # fail now and then writing to the translated /dev/null ("client returned ERROR on write").
-  status=$(curl -sS --max-time "$timeout" -o "$tmp/body" -w '%{http_code}' ${extra_header:+-H "$extra_header"} "$url" 2> "$tmp/error") || status=000
+  : > headers
+  status=$(curl -sS --max-time "$timeout" -o body -w '%{http_code}' ${extra_header:+-H "$extra_header"} "$url" 2> error) || status=000
   [ "$status" = 200 ] && break
   attempt=$((attempt + 1))
   if [ $((attempt * 2)) -gt "$wait_seconds" ]; then
-    [ ! -s "$tmp/error" ] || echo "smoke:   curl said: $(tr -d '\r' < "$tmp/error" | tail -n 1)" >&2
+    [ ! -s error ] || echo "smoke:   curl said: $(tr -d '\r' < error | tail -n 1)" >&2
     fail "$health_path did not answer 200 within ${wait_seconds}s (last status $status)"
   fi
   sleep 2
@@ -166,23 +168,23 @@ expect_header Referrer-Policy same-origin
 expect_header X-Frame-Options DENY
 expect_header Cache-Control no-cache
 pass "/ is index.html with the Content-Security-Policy, nosniff, Referrer-Policy and X-Frame-Options headers, revalidated"
-cp "$tmp/body" "$tmp/index.html"
+cp body index.html
 
 # 3. A deep link is the same page.
 fetch /loans/1
 expect_status 200
-cmp -s "$tmp/body" "$tmp/index.html" || fail "/loans/1 is not byte for byte the same as /"
+cmp -s body index.html || fail "/loans/1 is not byte for byte the same as /"
 expect_header_has Content-Security-Policy "script-src 'self' 'sha256-"
 pass "a deep link (/loans/1) is the same index.html"
 
 # 4. A built asset: immutable, and precompressed.
-asset=$(sed -n 's/.*src="\(\/assets\/[^"]*\)".*/\1/p' "$tmp/index.html" | head -n 1)
+asset=$(sed -n 's/.*src="\(\/assets\/[^"]*\)".*/\1/p' index.html | head -n 1)
 [ -n "$asset" ] || fail "index.html does not reference a /assets/ script, so there is nothing to check"
 fetch "$asset"
 expect_status 200
 expect_header Cache-Control "public, max-age=31536000, immutable"
 expect_header_has Content-Type "javascript"
-[ -s "$tmp/body" ] || fail "$asset came back empty"
+[ -s body ] || fail "$asset came back empty"
 pass "$asset is served with the immutable one-year Cache-Control"
 for coding in br gzip; do
   fetch "$asset" -H "Accept-Encoding: $coding"

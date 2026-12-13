@@ -1550,9 +1550,12 @@ never an argument, a result or a key.
   `Host` that is not in `ALLOWED_HOSTS` with `400` before anything else, so `/api/health` fails there too.
   `ALLOWED_HOSTS` must include it (a leading-dot entry such as `.run.app` covers every tag, at the cost of any
   Cloud Run service's name being accepted).
-- **A native Windows `curl` under Git Bash fails now and then writing to `/dev/null`** ("client returned ERROR
-  on write"), seen once as 60 seconds of `000`. `smoke.sh` therefore writes every body to a file in its own
-  temporary directory and says what `curl` reported when the service does not answer.
+- **`MSYS_NO_PATHCONV=1` breaks a native Windows `curl` that is given a `/tmp/...` file.** This file advises
+  setting it for `docker` commands, and with it set Git Bash no longer turns `/tmp/x` into the Windows path, so
+  a native `curl -o /tmp/x` writes to `C:\tmp\x`, which does not exist: `curl: (23) client returned ERROR on
+  write`, after a correct `200` (it looked like a flaky service, 60 seconds of `000`, until the pattern was
+  found). `smoke.sh` therefore changes into its own temporary directory and names its files relatively, which
+  works with or without the variable. Do the same in any script that hands curl a file.
 
 ## 15. Decisions made while building (not asked of the owner)
 
