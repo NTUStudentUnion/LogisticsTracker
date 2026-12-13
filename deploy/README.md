@@ -3,6 +3,20 @@
 The whole system runs from Docker. Production is `compose.prod.yaml`; it needs a Linux host with
 Docker Engine and the Compose plugin, and nothing else.
 
+**This guide is for that Compose deployment.** To run on Google Cloud instead (Cloud Run, Cloud SQL and Cloud
+Storage, deployed from GitHub Actions and built with Terraform), follow [`gcp/README.md`](gcp/README.md); the
+sections below that talk about Caddy, `.env` and `compose.prod.yaml` do not apply there. The two run the same
+code. Choose by what you would rather look after:
+
+| | Compose (this guide) | Google Cloud ([`gcp/README.md`](gcp/README.md)) |
+|---|---|---|
+| You run | One Linux host, patched and backed up by you. | Nothing that needs patching: Google runs the platform and the database. |
+| Setup | `cp .env.example .env`, `docker compose up`. | A project, Terraform, a GitHub pipeline, a Microsoft app registration: more parts, one time. |
+| Cost | The host. | Cloud SQL by the hour whether or not anyone is using the site, plus small amounts for the rest. |
+| Database backups | `deploy/backup.sh`, one archive with the photos. | Cloud SQL automated backups and point-in-time recovery; photos are versioned in the bucket. |
+| Releases | `git pull` and `up -d --build`; a short outage. | Pushing to `main` tests, migrates, smoke-tests and promotes a revision; the old one serves until the new one passes. |
+| Good for | A union or department that already has a server, or wants the simplest thing to reason about. | A committee that does not want a server, and can pay for managed services. |
+
 ```
 internet ──► web (Caddy: serves the SPA, proxies /api /static /django-admin)
                  └──► api (gunicorn) ──► db (PostgreSQL)
@@ -96,11 +110,11 @@ uploads together need about 1.3 GB. Plan for it:
 - Give the API **at least 1 GiB**: enough for one worst-case upload at a time, and two together with
   little to spare. Give it **2 GiB** if you want all three workers covered. On a Compose host, check
   the machine has that much free; if you set a container limit (`mem_limit`), set it at least this high.
-- **Cloud Run:** its default of 512 MiB is too small. The three workers alone take about 250 MB, so
-  the first large PNG gets the instance killed for running out of memory, and everyone on that
-  instance gets a `503` until it restarts. Set the memory to 1 GiB or more. If memory is tight, set
-  the service's **concurrency to 1** (one request at a time per instance, so one decode at a time) or
-  lower `--workers` in `backend/Dockerfile`.
+- **Cloud Run:** its default of 512 MiB is too small, and the Cloud Run image runs 2 workers, not 3
+  (`deploy/gcp/gunicorn.conf.py`). The Terraform module sets 2 GiB, and refuses less than the workers can
+  need; see [`gcp/README.md`](gcp/README.md), section 7. If you run the Compose image on a platform of your
+  own, set its memory to 1 GiB or more; if memory is tight, set the concurrency to 1 (one request at a
+  time per instance, so one decode at a time) or lower `--workers` in `backend/Dockerfile`.
 - To make the worst case smaller, lower `MAX_PIXELS`. Memory scales with it, so 20 megapixels roughly
   halves the figures above; a photo with more pixels is then refused, with a message asking the
   person to shrink it.
@@ -162,7 +176,8 @@ docker compose -f compose.prod.yaml exec api python manage.py createsuperuser --
 
 The same session works in the app itself, so you can then fix the Microsoft settings or invite
 people. Afterwards, deactivate that account, set `ENABLE_ADMIN=false` again and redeploy. Leave the
-Django admin off in normal operation.
+Django admin off in normal operation. (On Google Cloud there is no `exec`; the same recovery, and a
+password-free one that comes first, are in [`gcp/README.md`](gcp/README.md), section 8.)
 
 ## 4. Backups
 
@@ -194,7 +209,10 @@ directory it creates as `0700`). A backup directory that already exists keeps it
 user (or with `sudo`), since other accounts cannot read them.
 
 With `MEDIA_BACKEND=gcs` the photos are in the bucket, which the script cannot see: the archive then
-holds the database only, and the bucket needs its own protection (object versioning, or copies).
+holds the database only, and the bucket needs its own protection (object versioning, or copies). On
+Google Cloud these two scripts are not used at all: Cloud SQL's automated backups and point-in-time
+recovery protect the database, and the Terraform module turns on versioning for the photo bucket
+([`gcp/README.md`](gcp/README.md), section 9).
 
 Schedule it, for example nightly at 02:00:
 
@@ -241,14 +259,16 @@ cannot write an audit entry and every request that changes something (nearly all
 It lasts as long as the rebuild and restart takes, usually seconds. To avoid it, stop the app first and
 accept the downtime instead: `docker compose -f compose.prod.yaml stop api worker`, then run the upgrade
 command. The same applies the other way round: starting the old image against the migrated database fails
-the same way, so roll back by restoring the backup (above), not by switching the image alone. With Cloud
-Run, old revisions that are still serving have the same problem until traffic moves.
+the same way, so roll back by restoring the backup (above), not by switching the image alone.
 
 Those migrations (`audit` 0002, and `accounts` 0002 for the person's theme, in the same way) are the
 exception. From now on every migration must work under the release that is still serving (add first, remove
 in a later release; a new `NOT NULL` column needs `db_default=`), and a test
 (`backend/apps/core/tests/test_migration_safety.py`) refuses the ones that do not, so an upgrade after that
-release should not meet this window. The rule is in `AGENTS.md`, section 7.
+release should not meet this window. The rule is in `AGENTS.md`, section 7. It matters more on Google Cloud,
+where the `migrate` job always runs while the previous revision is serving and a rollback puts old code on the
+new schema ([`gcp/README.md`](gcp/README.md), sections 2 and 3); nothing has been deployed there yet, so nobody
+has met this window on it.
 
 ## 6. Operations
 
