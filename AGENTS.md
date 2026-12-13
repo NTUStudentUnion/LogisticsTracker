@@ -1055,7 +1055,14 @@ it checks what ships. Status tones are also held apart from one another by a col
   is the cover. Item changes invalidate `["items"]` and `["item"]` (`INVENTORY_KEYS`).
 - **`ItemGallery`** shows the photos in fixed-shape boxes (`aspect-[4/3]`, `object-contain`, so nothing is
   cropped and the page does not jump as they load). Each photo's alt text is `photoAlt(...)` ("Folding table,
-  photo 2 of 5"); the caption is shown beside it as a `figcaption`, so it is not repeated in the alt.
+  photo 2 of 5"); the caption is shown beside it as a `figcaption`, so it is not repeated in the alt. Each
+  card is a flex column stretched to the height of its row, with the photo and caption taking the free space
+  (`flex-1`) and the manager buttons pinned to the bottom, so a caption that wraps to more lines in one card
+  never pushes its buttons out of line with its neighbour's. A manager's grid has two columns at most (four
+  buttons need the room), and the buttons sit two to a row only when the card is at least 17 rem wide (a
+  container query on the card, `@container` and `@min-[17rem]:`, so it follows the card, not the window);
+  narrower, they stack one to a row, so "Move earlier" is never clipped. Checked in a real browser from 320
+  to 1920 px, light and dark, with no caption, a short one and a three-line one.
 - **`PhotoLightbox`** is a Radix `Dialog` mounted only while open: arrow keys, the two buttons and a sideways
   swipe move between photos (wrapping at the ends), Escape closes, Tab stays inside, the caption is always
   visible, and the caption block is a polite live region so changing photo is announced. The thumbnail

@@ -140,12 +140,16 @@ export function ItemGallery({ item, manage }: { item: ItemDetail; manage: boolea
             <ul
               className={cn(
                 "grid gap-4",
-                manage ? "grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3" : "grid-cols-2 sm:grid-cols-3",
+                // Managers get two columns at most: each card also holds four buttons, which need room.
+                manage ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-2 sm:grid-cols-3",
               )}
             >
               {images.map((image, index) => (
-                <li key={image.id}>
-                  <figure>
+                // A column of its own (so the buttons below can follow the card's width, not the window's),
+                // stretched to the height of its row, with the buttons pinned to the bottom: a caption that
+                // wraps to more lines in one card no longer pushes its buttons out of line with the next card's.
+                <li key={image.id} className="@container flex flex-col">
+                  <figure className="flex-1">
                     <button
                       type="button"
                       aria-haspopup="dialog"
@@ -180,7 +184,9 @@ export function ItemGallery({ item, manage }: { item: ItemDetail; manage: boolea
                     )}
                   </figure>
                   {manage && (
-                    <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    // Two buttons a row when the card is wide enough for the longest label ("Move earlier",
+                    // about 124 px) twice over; one a row (never clipped) when it is not.
+                    <div className="mt-2 grid grid-cols-1 gap-1.5 @min-[17rem]:grid-cols-2">
                       <Button
                         variant="secondary"
                         size="sm"
