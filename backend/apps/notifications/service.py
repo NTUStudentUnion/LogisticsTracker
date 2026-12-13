@@ -144,12 +144,42 @@ def send(
 
 
 # --- Delivery (called by the worker) -------------------------------------------------------------
+class DeliveryError(Exception):
+    """A transport raised something other than `TransportError`: a bug or a broken setup, not a mail
+    server saying no. The message is recorded as a failed attempt like any other, so it cannot hold
+    up the ones behind it; this is raised afterwards so the worker's pass is reported as failed."""
+
+
 def _backoff(attempts: int) -> timedelta:
     return timedelta(minutes=min(60, 2**attempts))
 
 
+def _record_failure(message: EmailMessage, error: str) -> None:
+    message.attempts += 1
+    message.last_error = error[:2000]
+    if message.attempts >= MAX_ATTEMPTS:
+        message.status = EmailMessage.Status.FAILED
+        logger.error(
+            "Email %s failed for good after %s attempts: %s", message.pk, message.attempts, error
+        )
+    else:
+        message.next_attempt_at = timezone.now() + _backoff(message.attempts)
+        logger.warning("Email %s failed (attempt %s): %s", message.pk, message.attempts, error)
+
+
 def deliver_one() -> EmailMessage | None:
-    """Send the oldest due message. Returns it, or None when nothing is due."""
+    """Send the oldest due message. Returns it, or None when nothing is due.
+
+    The row is claimed with `FOR UPDATE SKIP LOCKED` and stays locked until the outcome is
+    committed, so passes that overlap never pick the same message: the later one takes the next due
+    message, or finds none. The mail server is called while the lock is held, which makes delivery
+    at-least-once: if the process is killed after the server accepted a message but before the
+    commit, the row is still pending and is sent again. No design closes that window for an
+    external side effect; a repeat is the safe side of it.
+
+    Raises `DeliveryError`, after recording the failed attempt, if the transport crashed.
+    """
+    crashed: Exception | None = None
     with transaction.atomic():
         message = (
             EmailMessage.objects.select_for_update(skip_locked=True)
@@ -162,25 +192,36 @@ def deliver_one() -> EmailMessage | None:
         try:
             get_transport().send(message)
         except TransportError as exc:
-            message.attempts += 1
-            message.last_error = str(exc)[:2000]
-            if message.attempts >= MAX_ATTEMPTS:
-                message.status = EmailMessage.Status.FAILED
-            else:
-                message.next_attempt_at = timezone.now() + _backoff(message.attempts)
-            logger.warning("Email %s failed (attempt %s): %s", message.pk, message.attempts, exc)
+            _record_failure(message, str(exc))
+        except Exception as exc:
+            logger.exception("The email transport crashed sending email %s", message.pk)
+            _record_failure(message, f"Unexpected {type(exc).__name__}: {exc}")
+            crashed = exc
         else:
             message.status = EmailMessage.Status.SENT
             message.sent_at = timezone.now()
             message.attempts += 1
             message.last_error = ""
         message.save()
-        return message
+    if crashed is not None:
+        raise DeliveryError(f"The email transport crashed sending email {message.pk}.") from crashed
+    return message
 
 
 def deliver_pending(limit: int = 50) -> int:
-    """Deliver up to `limit` due messages. Returns how many were processed."""
-    processed = 0
-    while processed < limit and deliver_one() is not None:
+    """Deliver up to `limit` due messages. Returns how many were processed.
+
+    If a message hit an unexpected transport error the rest are still tried, and `DeliveryError`
+    is raised at the end.
+    """
+    processed = crashes = 0
+    while processed < limit:
+        try:
+            if deliver_one() is None:
+                break
+        except DeliveryError:
+            crashes += 1  # already logged and recorded on the row
         processed += 1
+    if crashes:
+        raise DeliveryError(f"{crashes} of {processed} emails hit an unexpected sending error.")
     return processed

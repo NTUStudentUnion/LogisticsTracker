@@ -205,3 +205,54 @@ def test_unknown_transport_is_a_retryable_error_not_a_crash(settings):
     service.deliver_pending()
     row = EmailMessage.objects.get()
     assert row.status == EmailMessage.Status.PENDING and "carrier-pigeon" in row.last_error
+
+
+@pytest.mark.django_db
+def test_a_transport_that_crashes_is_recorded_and_does_not_hold_up_the_other_mail(
+    monkeypatch, caplog
+):
+    """Anything but a `TransportError` is a bug or a broken setup. It used to roll the message's
+    transaction back and escape, so the same message was first in line on every pass and nothing
+    behind it was ever sent."""
+    sent = []
+
+    class Crashing:
+        def send(self, message):
+            if message.to_email == "poison@example.org":
+                raise ValueError("not a TransportError")
+            sent.append(message.to_email)
+
+    monkeypatch.setattr(service, "get_transport", lambda: Crashing())
+    for address in ("poison@example.org", "a@example.org", "b@example.org"):
+        queue(service.recipients_for(address))
+
+    with pytest.raises(service.DeliveryError, match="1 of 3"):
+        service.deliver_pending()
+
+    assert sorted(sent) == ["a@example.org", "b@example.org"]  # the rest were still tried
+    poison = EmailMessage.objects.get(to_email="poison@example.org")
+    assert poison.status == EmailMessage.Status.PENDING and poison.attempts == 1
+    assert "Unexpected ValueError: not a TransportError" in poison.last_error
+    assert poison.next_attempt_at > timezone.now()  # it backs off like any other failure
+    assert "The email transport crashed" in caplog.text
+    assert service.deliver_pending() == 0  # and waits its turn: nothing raises, nothing repeats
+
+
+@pytest.mark.django_db
+def test_a_transport_that_keeps_crashing_fails_the_message_for_good(monkeypatch, caplog):
+    class Crashing:
+        def send(self, message):
+            raise ValueError("still broken")
+
+    monkeypatch.setattr(service, "get_transport", lambda: Crashing())
+    queue(service.recipients_for("outsider@example.org"))
+
+    for _ in range(service.MAX_ATTEMPTS):
+        EmailMessage.objects.update(next_attempt_at=timezone.now() - timedelta(seconds=1))
+        with pytest.raises(service.DeliveryError):
+            service.deliver_one()
+
+    row = EmailMessage.objects.get()
+    assert row.status == EmailMessage.Status.FAILED and row.attempts == service.MAX_ATTEMPTS
+    assert "failed for good" in caplog.text
+    assert service.deliver_one() is None  # a failed message is left alone

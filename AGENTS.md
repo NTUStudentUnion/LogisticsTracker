@@ -1209,6 +1209,19 @@ Jobs: `loan-reminders`, `storage-reminders`, `ops-digest`. Staff who record a lo
 on a committee's behalf are not emailed as the borrower; the contact and (if a member of the
 committee) the requester are.
 
+**Delivery** (`service.deliver_one` / `deliver_pending`). One message at a time, in its own transaction:
+the oldest due `pending` row is claimed with `FOR UPDATE SKIP LOCKED`, sent while the lock is held, and
+its outcome committed. A transport signals "try again later" with `TransportError` (a refusal, a timeout,
+a missing setting): the attempt is recorded, the next one is delayed (2, 4, 8, 16 then 32 minutes) and
+after the sixth failure the row is left `failed` and logged at ERROR. Any **other** exception out of a
+transport is a bug or a broken setup, but it is handled the same way: the attempt is recorded on the row
+(`last_error` starts "Unexpected ValueError: ..."), the rest of the batch is still sent, and
+`deliver_pending` ends by raising `DeliveryError` so the worker's pass shows as failed. (It used to roll the
+message back and escape, which left the same message first in line on every pass and held up all the mail
+behind it.) Delivery is **at-least-once**: if a process is killed after the mail server accepted a message
+but before the commit, the row is still `pending` and goes out again. A repeat is the safe side of that
+window; no design closes it for an external side effect.
+
 **Assistants send the same emails as the web app.** The MCP write tools call the same services as the REST
 views, so a request, approval, rejection, cancellation, hand-over, return or storage step queues exactly the
 events above, to the same people, under the same categories and per-user preferences (the person whose key it
