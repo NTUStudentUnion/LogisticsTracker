@@ -292,9 +292,23 @@ class TestWhatIsNotTheSpa:
     @pytest.mark.parametrize(
         "path",
         [
-            "/.well-known/oauth-authorization-server",
             "/.well-known/oauth-protected-resource",
             "/.well-known/oauth-protected-resource/api/mcp",
+            "/.well-known/oauth-authorization-server",
+        ],
+    )
+    def test_the_oauth_discovery_documents_are_django_s(self, spa_client, path):
+        response = spa_client.get(path)
+        assert response.status_code == 200
+        assert response["Content-Type"].startswith("application/json")
+        assert b'id="root"' not in response.content
+        assert "Content-Security-Policy" not in response
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/.well-known/oauth-openid",
+            "/.well-known/oauth-authorization-server-extra",
             "/.well-known/openid-configuration",
             "/.well-known/OpenID-Configuration",
             "/authorize",
@@ -314,7 +328,15 @@ class TestWhatIsNotTheSpa:
             assert response.content == b""
 
     @pytest.mark.parametrize(
-        "path", ["/.well-known/security.txt", "/authorized", "/tokens", "/registers"]
+        "path",
+        [
+            "/.well-known/security.txt",
+            "/authorized",
+            "/tokens",
+            "/registers",
+            "/oauth/authorize",  # the consent screen is a page of the app
+            "/oauth/authorize/x",
+        ],
     )
     def test_look_alikes_are_still_the_shell(self, spa_client, path):
         assert is_shell(spa_client.get(path))
@@ -408,6 +430,10 @@ class TestClassify:
             "/django-admin/login/",
             "/healthz",
             "/healthz/",
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/api/mcp",
+            "/.well-known/OAuth-Authorization-Server",
+            "/.well-known/oauth-authorization-server",
         ],
     )
     def test_backend(self, path):
@@ -416,9 +442,9 @@ class TestClassify:
     @pytest.mark.parametrize(
         "path",
         [
-            "/.well-known/oauth-authorization-server",
-            "/.well-known/oauth-protected-resource/api/mcp",
-            "/.well-known/OAuth-Authorization-Server",
+            "/.well-known/oauth-authorization-server-extra",
+            "/.well-known/oauth-protected-resources",
+            "/.well-known/oauth-something-else",
             "/.well-known/openid-configuration",
             "/.well-known/openid-configuration/extra",
             "/authorize",
@@ -466,7 +492,14 @@ class TestClassify:
             if classify("/" + route.lstrip("^")) != BACKEND
         ]
         assert outside == []
-        assert BACKEND_PREFIXES == ("/api", "/static", "/django-admin", "/healthz")
+        assert BACKEND_PREFIXES == (
+            "/api",
+            "/static",
+            "/django-admin",
+            "/healthz",
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-authorization-server",
+        )
 
 
 class TestWellFormed:
@@ -512,31 +545,79 @@ def caddy_path_matches(patterns: list[str], path: str) -> bool:
 
 
 class TestTheOAuthPathsInTheCaddyfile:
-    """Caddy (the Compose production stack) and Django (Cloud Run) must answer the same set of OAuth
-    probe paths with a bare 404. Caddy's `path` matches a bare path exactly, so each endpoint has to
-    be listed twice (`/token` and `/token/*`) to cover what is beneath it, as Django does."""
+    """Caddy (the Compose production stack) and Django (Cloud Run) must answer the same paths in the
+    same way: Django's paths go to Django, the OAuth probe paths nothing answers get a bare 404, the
+    rest is the app. Caddy's `path` matches a bare path exactly, so each endpoint has to be listed
+    twice (`/token` and `/token/*`) to cover what is beneath it, as Django does. The two discovery
+    documents sit inside `/.well-known/oauth-*`, so Django checks the backend first and the
+    Caddyfile's `@noOAuth` matcher says `not path` for them: the two matchers never both match, so
+    the order of the `handle` blocks decides nothing."""
 
     @staticmethod
-    def caddy_patterns() -> list[str]:
+    def caddyfile() -> str:
         if not CADDYFILE.exists():
             pytest.skip("deploy/ is not mounted here (the dev api container)")
-        found = re.search(r"^\s*@noOAuth path (.+)$", CADDYFILE.read_text("utf-8"), re.M)
-        assert found, "no @noOAuth matcher in deploy/Caddyfile"
+        return CADDYFILE.read_text("utf-8")
+
+    @classmethod
+    def backend_patterns(cls) -> list[str]:
+        found = re.search(r"^\s*@backend path (.+)$", cls.caddyfile(), re.M)
+        assert found, "no @backend matcher in deploy/Caddyfile"
         return found.group(1).split()
 
-    def test_the_matcher_lists_exactly_what_django_answers(self):
+    @classmethod
+    def no_oauth_patterns(cls) -> tuple[list[str], list[str]]:
+        """The `path` and `not path` lines of the `@noOAuth { ... }` matcher."""
+        found = re.search(
+            r"^\s*@noOAuth \{\s*\n\s*path (.+)\n\s*not path (.+)\n\s*\}", cls.caddyfile(), re.M
+        )
+        assert found, "no @noOAuth { path ...; not path ... } matcher in deploy/Caddyfile"
+        return found.group(1).split(), found.group(2).split()
+
+    @classmethod
+    def caddy_kind(cls, path: str) -> str:
+        backend = caddy_path_matches(cls.backend_patterns(), path)
+        listed, excluded = cls.no_oauth_patterns()
+        no_oauth = caddy_path_matches(listed, path) and not caddy_path_matches(excluded, path)
+        assert not (backend and no_oauth), f"both matchers match {path}"
+        return BACKEND if backend else NO_OAUTH if no_oauth else SPA
+
+    def test_the_backend_matcher_lists_exactly_what_django_answers(self):
+        # `/api/*` and friends are directories; `/healthz` and the two documents are a path of
+        # their own as well as what is beneath it (Caddy's `/x` is exact, `/x/*` is beneath).
+        wanted = {"/api/*", "/static/*", "/django-admin/*", "/healthz"}
+        for document in (p for p in BACKEND_PREFIXES if p.startswith("/.well-known/")):
+            wanted |= {document, document + "/*"}
+        assert sorted(self.backend_patterns()) == sorted(wanted)
+
+    def test_the_no_oauth_matcher_lists_what_django_answers_less_the_backend_documents(self):
+        listed, excluded = self.no_oauth_patterns()
         expected = [prefix + "*" for prefix in NO_OAUTH_STARTS]
         for endpoint in NO_OAUTH_PATHS:
             expected += [endpoint, endpoint + "/*"]
-        assert sorted(self.caddy_patterns()) == sorted(expected)
+        assert sorted(listed) == sorted(expected)
+        documents = [p for p in BACKEND_PREFIXES if p.startswith("/.well-known/")]
+        assert sorted(excluded) == sorted(
+            [path for document in documents for path in (document, document + "/*")]
+        )
 
     @pytest.mark.parametrize(
         "path",
         [
-            # What both answer with a 404 ...
-            "/.well-known/oauth-authorization-server",
+            # What Django's backend answers ...
+            "/api/mcp",
+            "/api/oauth/token",
+            "/api/oauth/register",
+            "/static/x.css",
+            "/healthz",
+            "/.well-known/oauth-protected-resource",
             "/.well-known/oauth-protected-resource/api/mcp",
+            "/.well-known/oauth-authorization-server",
             "/.well-known/OAuth-Authorization-Server",
+            # ... what both answer with a bare 404 ...
+            "/.well-known/oauth-openid",
+            "/.well-known/oauth-protected-resources",
+            "/.well-known/oauth-authorization-server-extra",
             "/.well-known/openid-configuration",
             "/.well-known/openid-configuration/extra",
             "/authorize",
@@ -549,9 +630,11 @@ class TestTheOAuthPathsInTheCaddyfile:
             "/register",
             "/register/x",
             "/Register/a/b",
-            # ... and what both leave to the app or to Django.
+            # ... and what both leave to the app.
             "/",
             "/loans/42",
+            "/oauth/authorize",
+            "/settings/assistant-tutorial",
             "/.well-known/security.txt",
             "/.well-known/oauth",
             "/.well-known/openid",
@@ -563,12 +646,10 @@ class TestTheOAuthPathsInTheCaddyfile:
             "/loans/authorize",
             "/assets/register.js",
             "/api/token",
-            "/api/token/x",
-            "/api/mcp",
         ],
     )
-    def test_both_answer_the_same_paths(self, path):
-        assert caddy_path_matches(self.caddy_patterns(), path) == (classify(path) == NO_OAUTH)
+    def test_both_answer_the_same_paths_in_the_same_way(self, path):
+        assert self.caddy_kind(path) == classify(path)
 
 
 class TestTheContentSecurityPolicy:

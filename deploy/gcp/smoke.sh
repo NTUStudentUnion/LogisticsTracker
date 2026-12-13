@@ -13,8 +13,9 @@
 #   4. a built /assets/ file is served with the immutable one-year Cache-Control, and as brotli and
 #      gzip when asked (proof that the image's precompression ran)
 #   5. /api/v1/me/ is a JSON 401, not the SPA
-#   6. /.well-known/oauth-authorization-server is a 404 (there is no OAuth here, and an MCP client
-#      probing for it must be told so plainly, not handed the SPA)
+#   6. /.well-known/oauth-authorization-server is the JSON document an assistant reads to sign in
+#      (Django's, not the SPA), and the default endpoint /authorize is a plain 404 (an MCP client
+#      probing there must be told so, not handed the SPA)
 #   7. GET /api/mcp is a 405 with Allow: POST
 #   8. an unknown API path and a missing asset are 404s, never index.html
 #
@@ -203,11 +204,16 @@ expect_body_has '"detail"'
 expect_body_lacks '<div id="root">'
 pass "/api/v1/me/ is a JSON 401"
 
-# 6. No OAuth here.
+# 6. OAuth: the discovery document is Django's JSON, and the default endpoint paths are not the SPA.
 fetch /.well-known/oauth-authorization-server
+expect_status 200
+expect_header_has Content-Type "application/json"
+expect_body_has '"registration_endpoint"'
+expect_body_lacks '<div id="root">'
+fetch /authorize
 expect_status 404
 expect_body_lacks '<div id="root">'
-pass "/.well-known/oauth-authorization-server is a 404"
+pass "/.well-known/oauth-authorization-server is the OAuth document, and /authorize is a 404"
 
 # 7. MCP is POST only.
 fetch /api/mcp

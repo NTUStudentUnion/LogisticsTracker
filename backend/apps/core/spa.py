@@ -9,15 +9,19 @@ this module answers the same way, and a test holds the Content-Security-Policy t
 How a request is routed (`SpaMiddleware`, which sits just after `CommonMiddleware`, so the `Host`
 has already been checked against `ALLOWED_HOSTS` and a POST never reaches the CSRF check):
 
-1. Paths that belong to the backend (`/api`, `/static`, `/django-admin`, `/healthz`) go on to Django
-   untouched, so an unknown API path is still Django's own 404 and `/api/v1/loans` still redirects
-   to the slash form. A new backend route must live under one of those prefixes (a test walks the
-   URL configuration to make sure it does).
-2. The OAuth probe paths Caddy answers with a bare 404 (`/.well-known/oauth-*`, `/authorize`, ...)
-   get the same 404, and so does anything beneath `/authorize`, `/token` and `/register` (Caddy
-   lists each as `/token` and `/token/*`). This server does no OAuth; an MCP client that probes for
-   it must be told so rather than be handed `index.html` with a 200 (see `docs/mcp.md`). A test
-   holds the Caddyfile's list to the constants below.
+1. Paths that belong to the backend (`/api`, `/static`, `/django-admin`, `/healthz`, and the two
+   OAuth discovery documents `/.well-known/oauth-protected-resource` and
+   `/.well-known/oauth-authorization-server`) go on to Django untouched, so an unknown API path is
+   still Django's own 404 and `/api/v1/loans` still redirects to the slash form. A new backend route
+   must live under one of those prefixes (a test walks the URL configuration to make sure it does).
+2. The other paths an OAuth-minded MCP client probes (`/.well-known/oauth-*`, `/authorize`, ...)
+   are answered with a bare 404, as Caddy does, and so is anything beneath `/authorize`, `/token`
+   and `/register` (Caddy lists each as `/token` and `/token/*`). This server's real OAuth endpoints
+   are `/oauth/authorize` (a page of the app) and `/api/oauth/*`, advertised by the two discovery
+   documents; the default paths are not used, and a client that guesses them must be told "no"
+   rather than be handed `index.html` with a 200 (see `docs/mcp.md`). The backend check comes
+   first, which is what lets the two documents through `/.well-known/oauth-*`. A test holds the
+   Caddyfile's lists to the constants below.
 3. Everything else is the SPA. A malformed path (`..`, `//`, a backslash, a control character) is a
    404. Any method but GET and HEAD is a 405. A file that is in the dist directory is served; any
    other path is `index.html` with a 200, so client-side routes and reloads work.
@@ -66,10 +70,19 @@ logger = logging.getLogger(__name__)
 
 # Paths Django owns. Matching is case-insensitive (as Caddy's `path` matcher is) and covers the
 # prefix itself and everything beneath it.
-BACKEND_PREFIXES = ("/api", "/static", "/django-admin", "/healthz")
-# Paths answered with a bare 404 because there is no OAuth here (see the module docstring). The
-# first two are prefixes (Caddy's `/.well-known/oauth-*`), the rest a path and anything beneath it
-# (Caddy's `/token` and `/token/*`; `/tokens` is not it).
+BACKEND_PREFIXES = (
+    "/api",
+    "/static",
+    "/django-admin",
+    "/healthz",
+    # The OAuth discovery documents: RFC 9728 and RFC 8414, served by apps/mcp/oauth_views.py.
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-authorization-server",
+)
+# Paths answered with a bare 404 because nothing here answers them (see the module docstring). The
+# first two are prefixes (Caddy's `/.well-known/oauth-*`, less the two documents above, which are
+# backend paths and are checked first), the rest a path and anything beneath it (Caddy's `/token`
+# and `/token/*`; `/tokens` is not it).
 NO_OAUTH_STARTS = ("/.well-known/oauth-", "/.well-known/openid-configuration")
 NO_OAUTH_PATHS = ("/authorize", "/token", "/register")
 # Directories of real files: a missing one is a 404, never the SPA shell.

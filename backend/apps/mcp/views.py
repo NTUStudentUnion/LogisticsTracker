@@ -28,7 +28,7 @@ from django.http import HttpRequest, HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_variables
 
-from apps.accounts import services, tokens
+from apps.accounts import oauth, services, tokens
 from apps.accounts.models import AccessToken
 
 from . import origin, protocol, ratelimit
@@ -40,8 +40,15 @@ logger = logging.getLogger(__name__)
 # check for a deployment without it, and it is made before the body is read.
 MAX_BODY_BYTES = 1024 * 1024
 
-CHALLENGE = 'Bearer realm="logistics-tracker"'
-INVALID_TOKEN_CHALLENGE = f'{CHALLENGE}, error="invalid_token"'
+
+def challenge(*, invalid_token: bool) -> str:
+    """The `WWW-Authenticate` value of a 401 (RFC 6750). It carries `resource_metadata` (RFC 9728),
+    the address of the document that tells an assistant how to sign in: that is what lets Claude and
+    other connectors start the OAuth sign-in by themselves instead of asking for a key. A client
+    that is configured with a key ignores it."""
+    url = oauth.protected_resource_metadata_url()
+    value = f'Bearer realm="logistics-tracker", resource_metadata="{url}"'
+    return f'{value}, error="invalid_token"' if invalid_token else value
 
 
 def _encode(payload: Any) -> bytes:
@@ -144,8 +151,8 @@ def _serve(request: HttpRequest) -> HttpResponse:
         return _refuse(
             401,
             "unauthorized",
-            "Send a valid access key as 'Authorization: Bearer <key>'.",
-            WWW_Authenticate=INVALID_TOKEN_CHALLENGE if offered else CHALLENGE,
+            "Sign the assistant in, or send an access key as 'Authorization: Bearer <key>'.",
+            WWW_Authenticate=challenge(invalid_token=offered),
         )
 
     # Per person, not per key: a person may hold several keys and they share one allowance.

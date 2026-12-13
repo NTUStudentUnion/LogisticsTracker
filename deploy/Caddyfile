@@ -34,22 +34,30 @@
 		max_size 1MB
 	}
 
-	# Everything that belongs to Django.
-	@backend path /api/* /static/* /django-admin/* /healthz
+	# Everything that belongs to Django: the API (the MCP endpoint, /api/mcp, and the OAuth endpoints an
+	# assistant calls, /api/oauth/*, are under /api), and the two OAuth discovery documents that tell
+	# an assistant where those are. Each is listed bare and with a path beneath it, because Caddy's
+	# `path` matches a bare path exactly.
+	@backend path /api/* /static/* /django-admin/* /healthz /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/oauth-authorization-server /.well-known/oauth-authorization-server/*
 	handle @backend {
 		reverse_proxy api:8000
 	}
 
-	# This server does no OAuth: an MCP client is given an access key to send as a header (the MCP
-	# endpoint, /api/mcp, is under /api above). A client that is refused with a 401 may still probe the
-	# paths where OAuth metadata and the default OAuth endpoints would live, and the single-page-app
-	# fallback below would answer every one of them with index.html and a 200, which looks like broken
-	# metadata and ends in a baffling error. A plain 404 says "there is no OAuth here".
-	# The two /.well-known entries are prefixes. Each endpoint is listed twice, bare and with a path
-	# beneath it (`/token` and `/token/*`, which does not match `/tokens`), because Caddy's `path`
-	# matches a bare path exactly. Django (apps/core/spa.py) and the Vite dev server answer the same
-	# set, and tests hold the three to it.
-	@noOAuth path /.well-known/oauth-* /.well-known/openid-configuration* /authorize /authorize/* /token /token/* /register /register/*
+	# This server's OAuth lives at /oauth/authorize (a page of the app below) and /api/oauth/*, which
+	# the two documents above advertise. An MCP client that is refused with a 401 may still probe the
+	# default places where OAuth metadata and endpoints would live, and the single-page-app fallback
+	# below would answer every one of those with index.html and a 200, which looks like broken
+	# metadata and ends in a baffling error. A plain 404 says "nothing here".
+	# The two /.well-known entries are prefixes, less the two documents, which are Django's: the
+	# `not path` line keeps the two matchers from ever both matching, so the order of the `handle`
+	# blocks decides nothing. Each endpoint is listed twice, bare and with a path beneath it (`/token`
+	# and `/token/*`, which does not match `/tokens`), because Caddy's `path` matches a bare path
+	# exactly. Django (apps/core/spa.py) and the Vite dev server answer the same set, and tests hold
+	# the three to it.
+	@noOAuth {
+		path /.well-known/oauth-* /.well-known/openid-configuration* /authorize /authorize/* /token /token/* /register /register/*
+		not path /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/* /.well-known/oauth-authorization-server /.well-known/oauth-authorization-server/*
+	}
 	handle @noOAuth {
 		respond 404
 	}

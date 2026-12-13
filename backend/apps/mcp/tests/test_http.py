@@ -189,17 +189,27 @@ def test_debug_does_not_open_anything_but_loopback(mcp, secret, origins, setting
 
 
 # --- Credentials -------------------------------------------------------------------------------
-def test_no_credentials_is_401_with_a_plain_bearer_challenge(mcp):
+# Every challenge says where the assistant can learn how to sign in (RFC 9728), which is what lets a
+# connector start the OAuth sign-in by itself. A client that holds a key never looks at it.
+CHALLENGE = (
+    'Bearer realm="logistics-tracker", '
+    'resource_metadata="http://localhost:5173/.well-known/oauth-protected-resource/api/mcp"'
+)
+
+
+def test_no_credentials_is_401_with_a_bearer_challenge_that_says_where_to_sign_in(mcp, settings):
+    settings.PUBLIC_BASE_URL = "http://localhost:5173"
     reply = mcp(None, WHOAMI)
     assert reply.status == 401
-    assert reply["WWW-Authenticate"] == 'Bearer realm="logistics-tracker"'
+    assert reply["WWW-Authenticate"] == CHALLENGE
     assert reply.error["data"] == {"code": "unauthorized"}
 
 
-def test_another_scheme_is_a_plain_challenge_too(mcp, secret):
+def test_another_scheme_is_a_plain_challenge_too(mcp, secret, settings):
+    settings.PUBLIC_BASE_URL = "http://localhost:5173"
     reply = mcp(None, WHOAMI, authorization=f"Basic {secret}")
     assert reply.status == 401
-    assert reply["WWW-Authenticate"] == 'Bearer realm="logistics-tracker"'
+    assert reply["WWW-Authenticate"] == CHALLENGE
 
 
 @pytest.mark.parametrize(
@@ -213,17 +223,19 @@ def test_another_scheme_is_a_plain_challenge_too(mcp, secret):
         "Bearer",
     ],
 )
-def test_a_bad_bearer_credential_is_401_with_invalid_token(mcp, credential):
+def test_a_bad_bearer_credential_is_401_with_invalid_token(mcp, credential, settings):
+    settings.PUBLIC_BASE_URL = "http://localhost:5173"
     reply = mcp(None, WHOAMI, authorization=f"Bearer {credential}")
     assert reply.status == 401
-    assert reply["WWW-Authenticate"] == 'Bearer realm="logistics-tracker", error="invalid_token"'
+    assert reply["WWW-Authenticate"] == f'{CHALLENGE}, error="invalid_token"'
 
 
 @pytest.mark.parametrize("header", ["Bearer", "Bearer ", "Bearer a b", "", "lt_pat_" + "x" * 43])
-def test_a_header_that_is_not_one_bearer_credential_is_a_plain_challenge(mcp, header):
+def test_a_header_that_is_not_one_bearer_credential_is_a_plain_challenge(mcp, header, settings):
+    settings.PUBLIC_BASE_URL = "http://localhost:5173"
     reply = mcp(None, WHOAMI, headers={"Authorization": header})
     assert reply.status == 401
-    assert reply["WWW-Authenticate"] == 'Bearer realm="logistics-tracker"'
+    assert reply["WWW-Authenticate"] == CHALLENGE
 
 
 def test_every_kind_of_dead_key_is_refused_alike(mcp, issue_key, member, make_user):
@@ -250,12 +262,13 @@ def test_every_kind_of_dead_key_is_refused_alike(mcp, issue_key, member, make_us
     assert len({json.dumps(reply.body) for reply in refusals}) == 1
 
 
-def test_the_session_cookie_alone_is_not_credentials(member):
+def test_the_session_cookie_alone_is_not_credentials(member, settings):
+    settings.PUBLIC_BASE_URL = "http://localhost:5173"
     client = Client()
     client.force_login(member)
     response = client.post(ENDPOINT, data=json.dumps(WHOAMI), content_type="application/json")
     assert response.status_code == 401
-    assert response["WWW-Authenticate"] == 'Bearer realm="logistics-tracker"'
+    assert response["WWW-Authenticate"] == CHALLENGE
 
 
 def test_a_session_cookie_does_not_rescue_a_bad_key(mcp, member):

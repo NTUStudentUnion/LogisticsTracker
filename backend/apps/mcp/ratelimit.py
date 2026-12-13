@@ -65,6 +65,27 @@ def charge(user_id: int, cost: int = 1) -> int | None:
     return max(1, math.ceil((window + 1) * WINDOW_SECONDS - now))
 
 
+def charge_shared(bucket: str, limit: int) -> int | None:
+    """Count one request against a limit that everybody shares (the open registration endpoint of
+    the OAuth sign-in has no signed-in person to count against). None if it is within `limit` a
+    minute, else the seconds to wait. The same backstop as `charge`: per process, and it fails
+    open."""
+    now = time.time()
+    window = int(now // WINDOW_SECONDS)
+    try:
+        count = _count(f"mcp:rate:shared:{bucket}:{window}", 1)
+    except Exception as exc:
+        logger.warning(
+            "MCP rate limit not applied, the cache is unavailable: bucket=%s error=%s",
+            bucket,
+            type(exc).__name__,
+        )
+        return None
+    if count <= limit:
+        return None
+    return max(1, math.ceil((window + 1) * WINDOW_SECONDS - now))
+
+
 def _count(key: str, cost: int) -> int:
     """Add `cost` to the window's counter and return the new count."""
     # `add` only creates the counter; the timeout outlives the window a little so a request at the

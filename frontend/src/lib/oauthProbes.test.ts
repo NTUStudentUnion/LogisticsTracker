@@ -1,14 +1,13 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { isOAuthProbe } from "./oauthProbes";
+import { DOCUMENTS, isOAuthProbe, oauthDocumentPath } from "./oauthProbes";
 
 describe("isOAuthProbe", () => {
   it.each([
-    "/.well-known/oauth-protected-resource",
-    "/.well-known/oauth-protected-resource/api/mcp",
-    "/.well-known/oauth-authorization-server",
-    "/.well-known/oauth-authorization-server/x",
+    "/.well-known/oauth-openid",
+    "/.well-known/oauth-authorization-server-extra",
+    "/.well-known/oauth-protected-resources",
     "/.well-known/openid-configuration",
     "/.well-known/openid-configuration/extra",
     "/authorize",
@@ -26,7 +25,7 @@ describe("isOAuthProbe", () => {
   );
 
   it.each([
-    "/.well-known/OAuth-Authorization-Server",
+    "/.well-known/OAuth-Something",
     "/.well-known/OpenID-Configuration",
     "/Authorize",
     "/TOKEN",
@@ -39,7 +38,7 @@ describe("isOAuthProbe", () => {
     "/authorize?client_id=x",
     "/token?a=b/c",
     "/register#frag",
-    "/.well-known/oauth-protected-resource?x=1",
+    "/.well-known/oauth-nothing?x=1",
   ])("ignores the query string and fragment (%s)", (target) => {
     expect(isOAuthProbe(target)).toBe(true);
   });
@@ -61,7 +60,10 @@ describe("isOAuthProbe", () => {
     "/loans",
     "/loans/42",
     "/settings/profile",
+    "/oauth/authorize",
+    "/settings/assistant-tutorial",
     "/api/mcp",
+    "/api/oauth/token",
     "/api/health",
     "/.well-known/security.txt",
     "/.well-known/oauth",
@@ -76,6 +78,40 @@ describe("isOAuthProbe", () => {
     "",
   ])("leaves %s to the app", (path) => {
     expect(isOAuthProbe(path)).toBe(false);
+  });
+
+  it.each([
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/api/mcp",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/OAuth-Authorization-Server",
+    "/.well-known/oauth-authorization-server/x",
+  ])("does not answer the discovery document %s itself: Django does", (path) => {
+    expect(isOAuthProbe(path)).toBe(false);
+  });
+});
+
+describe("oauthDocumentPath", () => {
+  it.each([
+    ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource"],
+    ["/.well-known/oauth-protected-resource/api/mcp", "/.well-known/oauth-protected-resource/api/mcp"],
+    ["/.well-known/oauth-authorization-server?x=1", "/.well-known/oauth-authorization-server"],
+    ["/.well-known/oauth-%61uthorization-server", "/.well-known/oauth-authorization-server"],
+    ["/.well-known/OAuth-Authorization-Server", "/.well-known/OAuth-Authorization-Server"],
+  ])("finds the document in %s", (target, path) => {
+    expect(oauthDocumentPath(target)).toBe(path);
+  });
+
+  it.each([
+    "/",
+    "/.well-known/oauth-openid",
+    "/.well-known/oauth-authorization-server-extra",
+    "/.well-known/oauth-protected-resources",
+    "/.well-known/openid-configuration",
+    "/oauth/authorize",
+    "/api/oauth/token",
+  ])("finds nothing in %s", (target) => {
+    expect(oauthDocumentPath(target)).toBeNull();
   });
 });
 
@@ -93,11 +129,14 @@ describe("the other places that answer the same paths", () => {
   const caddyfile = read("../../../deploy/Caddyfile");
   const django = read("../../../backend/apps/core/spa.py");
 
-  const caddyPatterns = (): string[] =>
-    /^\s*@noOAuth path (.+)$/m
-      .exec(caddyfile ?? "")?.[1]
-      .trim()
-      .split(/\s+/) ?? [];
+  // `@noOAuth { path ...; not path ... }` and `@backend path ...`: the Caddyfile's two matchers. The first
+  // lists the probes, less the two documents, which the second sends to Django.
+  const words = (text: string | undefined): string[] => text?.trim().split(/\s+/) ?? [];
+  const noOAuth = () =>
+    /^\s*@noOAuth \{\s*\n\s*path (.+)\n\s*not path (.+)\n\s*\}/m.exec(caddyfile ?? "");
+  const caddyPatterns = (): string[] => words(noOAuth()?.[1]);
+  const caddyExcluded = (): string[] => words(noOAuth()?.[2]);
+  const caddyBackend = (): string[] => words(/^\s*@backend path (.+)$/m.exec(caddyfile ?? "")?.[1]);
 
   // Caddy's `path` matcher, for the patterns the Caddyfile uses: not case-sensitive, a pattern ending in
   // `*` is a prefix, and any other is the whole path. A bare `/token` therefore does not cover `/token/x`;
@@ -122,6 +161,14 @@ describe("the other places that answer the same paths", () => {
       "/register",
       "/register/*",
     ]);
+    expect(caddyExcluded()).toEqual(DOCUMENTS.flatMap((document) => [document, `${document}/*`]));
+  });
+
+  it.skipIf(caddyfile === null)("sends the two documents to Django in Caddy's @backend matcher", () => {
+    for (const document of DOCUMENTS) {
+      expect(caddyBackend()).toContain(document);
+      expect(caddyBackend()).toContain(`${document}/*`);
+    }
   });
 
   // The matcher itself, path by path, not only the list: what Caddy 404s must be what this module says is a
@@ -135,6 +182,11 @@ describe("the other places that answer the same paths", () => {
       "/.well-known/openid-configuration",
       "/.well-known/openid-configuration/extra",
       "/.well-known/OAuth-Authorization-Server",
+      "/.well-known/oauth-openid",
+      "/.well-known/oauth-authorization-server-extra",
+      "/.well-known/oauth-protected-resources",
+      "/oauth/authorize",
+      "/api/oauth/token",
       "/authorize",
       "/authorize/x/y",
       "/Authorize/",
@@ -159,7 +211,12 @@ describe("the other places that answer the same paths", () => {
       "/loans/authorize",
       "/assets/register.js",
     ])("Caddy and this module agree about %s", (path) => {
-    expect(caddyMatches(caddyPatterns(), path)).toBe(isOAuthProbe(path));
+    const probe = caddyMatches(caddyPatterns(), path) && !caddyMatches(caddyExcluded(), path);
+    expect(probe).toBe(isOAuthProbe(path));
+    // ...and Caddy sends exactly the documents to Django (the other backend paths are Django's own).
+    expect(caddyMatches(caddyBackend(), path)).toBe(
+      oauthDocumentPath(path) !== null || path.startsWith("/api/"),
+    );
   });
 
   it.skipIf(django === null)("lists in Django's classifier what this module answers", () => {
@@ -168,5 +225,8 @@ describe("the other places that answer the same paths", () => {
     const quoted = (text: string | undefined) => [...(text ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     expect(quoted(starts)).toEqual(["/.well-known/oauth-", "/.well-known/openid-configuration"]);
     expect(quoted(paths)).toEqual(["/authorize", "/token", "/register"]);
+    // The two documents are backend prefixes there, which `classify` checks before the probes.
+    const backend = /BACKEND_PREFIXES = \(([^)]*)\)/.exec(django ?? "")?.[1];
+    for (const document of DOCUMENTS) expect(quoted(backend)).toContain(document);
   });
 });
