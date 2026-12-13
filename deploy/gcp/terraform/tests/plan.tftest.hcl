@@ -18,12 +18,14 @@ mock_provider "google" {
 mock_provider "random" {}
 mock_provider "time" {}
 
-# A dedicated-core tier, so that the shared-core warning (the default tier) does not make every run fail;
-# the run that is about the default tier says so.
+# A dedicated-core tier, so that the shared-core warning (the default tier) does not make every run fail,
+# and a repository ID, so that the warning about leaving it out does not either; the runs that are about
+# those two say so.
 variables {
-  project_id        = "demo-project"
-  github_repository = "example-org/example-repo"
-  database_tier     = "db-custom-1-3840"
+  project_id           = "demo-project"
+  github_repository    = "example-org/example-repo"
+  github_repository_id = "123456789"
+  database_tier        = "db-custom-1-3840"
 }
 
 run "defaults_plan" {
@@ -93,18 +95,18 @@ run "defaults_plan" {
   }
 
   assert {
-    condition     = local.github_attribute_condition == "assertion.repository == \"example-org/example-repo\" && assertion.ref == \"refs/heads/main\" && assertion.environment == \"production\""
-    error_message = "The attribute condition should require the repository, the main branch and the production environment."
+    condition     = local.github_attribute_condition == "assertion.repository == \"example-org/example-repo\" && assertion.repository_id == \"123456789\" && assertion.ref == \"refs/heads/main\" && assertion.environment == \"production\""
+    error_message = "The attribute condition should require the repository, its numeric ID, the main branch and the production environment."
   }
 
   assert {
     condition = (
       google_iam_workload_identity_pool_provider.github.attribute_mapping["attribute.repository"] == "assertion.repository"
+      && google_iam_workload_identity_pool_provider.github.attribute_mapping["attribute.repository_id"] == "assertion.repository_id"
       && google_iam_workload_identity_pool_provider.github.attribute_mapping["attribute.ref"] == "assertion.ref"
       && google_iam_workload_identity_pool_provider.github.attribute_mapping["attribute.environment"] == "assertion.environment"
-      && !contains(keys(google_iam_workload_identity_pool_provider.github.attribute_mapping), "attribute.repository_id")
     )
-    error_message = "Each claim the default condition uses (repository, ref, environment) should be mapped, and the repository ID, which it does not use, should not."
+    error_message = "Each claim the condition uses (repository, repository ID, ref, environment) should be mapped."
   }
 
   assert {
@@ -219,12 +221,34 @@ run "private_service_has_no_public_grant" {
   }
 }
 
+run "a_plan_warns_while_the_repository_id_is_unset" {
+  command = plan
+
+  variables {
+    github_repository_id = null
+  }
+
+  # Optional so that the bootstrap does not depend on the repository existing, but a name can be reused, so
+  # the plan says so every time. Without the ID the condition names the repository only, and the
+  # repository_id claim is not mapped (a token is not refused for a mapping the condition never reads).
+  expect_failures = [check.workload_identity_pins_the_repository_id]
+
+  assert {
+    condition     = local.github_attribute_condition == "assertion.repository == \"example-org/example-repo\" && assertion.ref == \"refs/heads/main\" && assertion.environment == \"production\""
+    error_message = "With no repository ID the condition should be the repository, the main branch and the production environment."
+  }
+
+  assert {
+    condition     = !contains(keys(google_iam_workload_identity_pool_provider.github.attribute_mapping), "attribute.repository_id")
+    error_message = "attribute.repository_id should be mapped only when the condition uses it."
+  }
+}
+
 run "repository_id_and_branch_only" {
   command = plan
 
   variables {
-    github_repository_id = "123456789"
-    github_environment   = null
+    github_environment = null
   }
 
   assert {

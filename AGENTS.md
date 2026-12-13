@@ -1942,7 +1942,8 @@ alike.
   limit: 11 instances pass and 12 are refused), and nothing about what Google accepts. A shared-core database
   tier makes every plan fail in a test unless it expects the warning (`check.database_tier_is_not_shared_core`),
   because a failed `check` block counts as a failure there; the tests use a dedicated-core tier except the one
-  that is about the default.
+  that is about the default. The same goes for a missing repository ID
+  (`check.workload_identity_pins_the_repository_id`): both test files set one, and one run expects the warning.
 - **A data source that waits for `google_project_service` is unknown at plan time.** `data.google_project.this`
   has no `depends_on` on purpose: the project number feeds every address, `ALLOWED_HOSTS` entry and check, and
   the first plan would otherwise leave them all unknown. `cloudresourcemanager` is switched on by hand in the
@@ -2364,11 +2365,21 @@ Recorded so they can be revisited; none contradict section 2.
   tag address too long for a DNS label, an edition the tier cannot use. They are `precondition`s on the resource
   they protect, so a plan fails with the reason.
 - **Workload Identity: repository, branch and environment must all hold.** The provider's attribute condition
-  ANDs the repository (and optionally its numeric ID), `ref == refs/heads/main` and
+  ANDs the repository (and its numeric ID, when `github_repository_id` is set), `ref == refs/heads/main` and
   `environment == production`, rather than accepting either the branch or the environment: an
   environment on another branch would otherwise get through, and the environment is what carries GitHub's
   approval rules. Either can be set to `null`, but not both. The deployer gets `run.developer` (not `admin`,
   which adds `setIamPolicy`) on each resource, and no secret, SQL, storage or scheduler role.
+- **The repository's numeric ID is recommended, not required: a plan warns while it is unset.** A name can be
+  reused (a renamed or deleted repository's old name can be created again, and that repository can push to its
+  own `main` and name the `production` environment, which GitHub creates on first use, satisfying every other
+  part of the condition), but a number cannot. It is a `check "workload_identity_pins_the_repository_id"`, not
+  a required variable, because the ID cannot be asked for before the repository exists and a refusal would
+  block the bootstrap of a project whose repository is still being made; `terraform.tfvars.example` lists it
+  with the required settings (its placeholder fails the digits-only validation, so an unedited copy cannot
+  plan) and the guide has the `gh api` command. The condition does not pin the workflow file
+  (`job_workflow_ref`), so any workflow that lands on `main` can use the environment: that is what branch
+  protection and the environment's required reviewers are for (`deploy/gcp/README.md`, section 11).
 - **The worker schedule is on by default** even though the worker job cannot run the placeholder image: a
   forgotten "paused" flag would silently stop all email, while a few failed executions before the first deploy
   are visible and harmless.

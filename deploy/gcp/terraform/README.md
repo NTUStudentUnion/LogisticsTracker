@@ -235,7 +235,7 @@ full description and a validation that says what is accepted, and this table is 
 | Variable | Type | Default | What it is |
 |---|---|---|---|
 | `github_repository` | `string` | **required** | The GitHub repository whose Actions workflows may deploy, as OWNER/NAME, spelt exactly as GitHub spells it (case matters: it is compared with the repository claim in the workflow's token). |
-| `github_repository_id` | `string` | `null` | Optional hardening: the repository's numeric ID (`gh api repos/OWNER/NAME --jq .id`). |
+| `github_repository_id` | `string` | `null` | The repository's numeric ID (`gh api repos/OWNER/NAME --jq .id`). Strongly recommended, not required: a plan warns while it is null (a name can be reused, an ID cannot). |
 | `github_branch` | `string` | `"main"` | Only workflow runs on this branch may deploy (the token's ref must be refs/heads/BRANCH). |
 | `github_environment` | `string` | `"production"` | Only jobs that declare this GitHub environment (`environment: production` in the workflow) may deploy. |
 | `workload_identity_pool_id` | `string` | `"github"` | The ID of the Workload Identity pool. |
@@ -297,7 +297,13 @@ Google checks the attribute condition on GitHub's signed token before any accoun
 - the job declares the environment `github_environment` (default `production`): the deploy job must say
   `environment: production`, and (as with any workflow using OIDC) `permissions: id-token: write`;
 - and, if you set `github_repository_id`, the repository's numeric ID matches, which stops a different
-  repository that someone later creates under the same name.
+  repository that someone later creates under the same name. **Set it:** without it, a repository that reuses the
+  name (after a rename or a deletion of the real one) that pushes to its own `main` and names the `production`
+  environment (GitHub creates one on first use) satisfies every part of the condition and can act as the deploy
+  account, and so run any image as the application. It stays optional so that the bootstrap does not depend on
+  the repository existing; `terraform plan` warns (`check "workload_identity_pins_the_repository_id"`) on every
+  plan until it is set. The condition does not pin the workflow file either: any workflow that reaches `main`
+  can use the environment, which is what branch protection and the environment's required reviewers guard.
 
 All parts that are set must hold; setting either of `github_branch` and `github_environment` to `null` drops that
 one rule (not both). The environment rule is what lets GitHub's own protections (required reviewers, a
@@ -455,7 +461,8 @@ checks that the defaults plan, that the addresses, `ALLOWED_HOSTS`, environment 
 condition come out as documented, and that each safety check refuses what it is for: too many instances for the
 database, too little memory for the workers, an edition that does not suit the tier, high availability on a
 shared-core tier, a candidate-tag address too long for a DNS label, a malformed repository name, a provider with
-neither branch nor environment, and so on. After changing a provider version, run `$TF providers lock` for the
+neither branch nor environment, and so on, and that the two warnings (a shared-core database, no repository ID) fire.
+After changing a provider version, run `$TF providers lock` for the
 five platforms (`linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`, `windows_amd64`) and commit
 `.terraform.lock.hcl`.
 

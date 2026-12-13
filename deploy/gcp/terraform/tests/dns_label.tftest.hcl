@@ -16,9 +16,10 @@ mock_provider "random" {}
 mock_provider "time" {}
 
 variables {
-  project_id        = "demo-project"
-  github_repository = "example-org/example-repo"
-  database_tier     = "db-custom-1-3840"
+  project_id           = "demo-project"
+  github_repository    = "example-org/example-repo"
+  github_repository_id = "123456789"
+  database_tier        = "db-custom-1-3840"
 }
 
 run "a_tag_address_that_fits_is_accepted" {

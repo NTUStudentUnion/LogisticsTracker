@@ -125,15 +125,23 @@ state bucket private, versioned and readable only by the people who run Terrafor
 ```sh
 cd deploy/gcp/terraform                               # the Terraform commands in sections 1.2 to 1.5 run here
 cp terraform.tfvars.example terraform.tfvars         # git ignores it
-$EDITOR terraform.tfvars                              # at least project_id and github_repository
+$EDITOR terraform.tfvars                              # project_id, github_repository and github_repository_id
 terraform init -backend-config="bucket=$PROJECT_ID-tfstate" -backend-config="prefix=$NAME"
 terraform plan
 terraform apply
 ```
 
-`github_repository` is `OWNER/REPO`. Set `github_repository_id` as well (the repository's numeric ID: `gh api
-repos/OWNER/REPO --jq .id`), which stops a different repository that someone later creates under the same name from
-being trusted. Every other input has a default; `terraform/README.md` lists them, and the ones you are most likely
+`github_repository` is `OWNER/REPO`. Set `github_repository_id` as well; the example file has the line, with a
+placeholder that stops the plan until you replace it. It is the repository's numeric ID:
+
+```sh
+gh api repos/OWNER/REPO --jq .id          # digits, for example 123456789
+```
+
+A name can be reused (if the repository is ever renamed or deleted, someone else can create one with the old name,
+push to its own `main` and name the `production` environment, and so satisfy the rest of the Workload Identity
+condition), but the number cannot. It is optional, so that the bootstrap does not depend on the repository
+existing, and **a plan prints a warning every time until it is set**. Every other input has a default; `terraform/README.md` lists them, and the ones you are most likely
 to change are `region`, `database_tier`, `min_instances` and `max_instances`. **Read the plan's warning about the
 default database tier** (`db-g1-small` is a shared-core machine that is not covered by the Cloud SQL service
 level agreement; section 10).

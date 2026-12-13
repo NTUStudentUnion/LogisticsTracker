@@ -8,6 +8,11 @@
 project_id        = "PROJECT_ID"
 github_repository = "OWNER/NAME" # exactly as GitHub spells it, case included
 
+# Not required, but set it: a plan warns until it is. The repository's numeric ID, which a repository that
+# merely reuses the name (after a rename or a deletion) cannot have. Get it with:
+#   gh api repos/OWNER/NAME --jq .id
+github_repository_id = "REPOSITORY_ID" # digits only: replace this before you plan
+
 # --- Where and what to call it ------------------------------------------------------------------------
 
 # region = "asia-southeast1"
@@ -39,7 +44,7 @@ github_repository = "OWNER/NAME" # exactly as GitHub spells it, case included
 
 # github_branch        = "main"
 # github_environment   = "production"   # the deploy job must say `environment: production`
-# github_repository_id = "123456789"    # optional: `gh api repos/OWNER/NAME --jq .id`
+# (github_repository_id is above, with the required settings)
 
 # --- Safety ----------------------------------------------------------------------------------------------
 

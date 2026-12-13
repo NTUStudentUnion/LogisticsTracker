@@ -47,6 +47,22 @@ locals {
   )
 }
 
+# A repository's name can be reused; its numeric ID cannot. If the repository is renamed or deleted,
+# someone else can create OWNER/NAME again, push a workflow to a main branch, declare
+# `environment: production` (GitHub creates an environment the first time a workflow names it) and satisfy
+# every other part of the condition. They could then act as the deploy account and run any image as the
+# application's runtime account, which reads the database, the secrets and every photo.
+#
+# It is a warning and not a required variable on purpose: the ID cannot be asked for before the repository
+# exists, a refusal here would block the bootstrap of a project whose repository is still being created, and
+# an operator who has thought about it may accept the name alone. A plan prints it every time until it is set.
+check "workload_identity_pins_the_repository_id" {
+  assert {
+    condition     = var.github_repository_id != null
+    error_message = "github_repository_id is not set, so the Workload Identity condition identifies the repository by its name only. A name can be reused: if ${var.github_repository} is ever renamed or deleted, whoever creates a repository with that name can satisfy the rest of the condition (the branch, and the environment, which GitHub creates the first time a workflow names it) and act as the deploy account, and so run any image as the application, which reads the database, the secrets and every photo. Set github_repository_id to the repository's numeric ID: gh api repos/${var.github_repository} --jq .id (README.md, \"What a GitHub workflow must satisfy\")."
+  }
+}
+
 resource "google_iam_workload_identity_pool" "github" {
   workload_identity_pool_id = var.workload_identity_pool_id
   display_name              = "GitHub Actions"

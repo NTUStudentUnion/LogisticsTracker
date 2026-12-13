@@ -685,13 +685,13 @@ variable "github_repository" {
 }
 
 variable "github_repository_id" {
-  description = "Optional hardening: the repository's numeric ID (`gh api repos/OWNER/NAME --jq .id`). A name can be reused: if the repository is renamed or deleted, someone else could create one with the old name. The ID never is, so with it set a repository that merely has the same name is refused. Null leaves the name as the only check."
+  description = "The repository's numeric ID (`gh api repos/OWNER/NAME --jq .id`). Strongly recommended, not required: a plan warns while it is null. A name can be reused: if the repository is renamed or deleted, someone else could create one with the old name, push to its main branch and declare the environment, and then satisfy every other part of the condition. The ID never is reused, so with it set a repository that merely has the same name is refused. Null leaves the name as the only check on which repository it is (it is optional so that the bootstrap does not depend on the repository existing)."
   type        = string
   default     = null
 
   validation {
     condition     = var.github_repository_id == null || can(regex("^[0-9]+$", coalesce(var.github_repository_id, "x")))
-    error_message = "github_repository_id must be digits only."
+    error_message = "github_repository_id must be digits only, for example 123456789. Get it with: gh api repos/OWNER/NAME --jq .id"
   }
 }
 
