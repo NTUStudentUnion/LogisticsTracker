@@ -1,12 +1,20 @@
 name: CI
 
+# The quality gate. It runs on every pull request, by hand, and as the first job of the Deploy workflow
+# (`workflow_call`): a push to main is tested by deploy.yml, which then deploys, so it is not also
+# triggered by `push` here (that would test main twice).
+#
+# It needs no secrets, so callers do not pass any and Deploy does not use `secrets: inherit`.
 on:
-  push:
-    branches: [main]
+  workflow_call:
   pull_request:
+  workflow_dispatch:
 
+# One run per workflow and ref: a newer push cancels the older run's CI. `github.workflow` is the
+# CALLER's name in a reusable workflow ("Deploy" when called from deploy.yml), so the two never share a
+# group. The Deploy workflow's own concurrency (deploy-production) is on its deploy job only.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -16,6 +24,7 @@ jobs:
   backend:
     name: Backend
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17-alpine
@@ -34,8 +43,10 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
@@ -54,12 +65,15 @@ jobs:
   frontend:
     name: Frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: yarn
@@ -84,6 +98,7 @@ jobs:
   contract:
     name: API types match the backend
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17-alpine
@@ -99,12 +114,14 @@ jobs:
       DEBUG: "true"
       DATABASE_URL: postgres://tracker:tracker@localhost:5432/tracker
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: yarn
@@ -122,9 +139,11 @@ jobs:
       - name: Fail if they differ from what is committed
         run: git diff --exit-code -- frontend/src/api/schema.d.ts
 
+  # The Compose stacks: both files must parse, and the production images must build.
   docker:
     name: Docker images build
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       # Placeholders so Compose can read the production file; nothing is started.
       SECRET_KEY: ci-build-only
@@ -132,11 +151,132 @@ jobs:
       PUBLIC_BASE_URL: https://ci.example.test
       ALLOWED_HOSTS: ci.example.test
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
       - name: Compose files are valid
         run: |
           docker compose config -q
           docker compose -f compose.prod.yaml config -q
       - name: Build the production images
         run: docker compose -f compose.prod.yaml build
+
+  # The Cloud Run image (deploy/gcp/Dockerfile): build it, then run it the way Cloud Run does (not root,
+  # read-only root file system, the port in $PORT, a memory limit) against a real PostgreSQL, run the
+  # migrate job's command, and check it with the same smoke test the Deploy workflow runs against the
+  # candidate revision. The build shares its layer cache with the Deploy workflow's, so the image that
+  # is deployed is rebuilt from the layers tested here.
+  image:
+    name: Cloud Run image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: tracker
+          POSTGRES_PASSWORD: tracker
+          POSTGRES_DB: tracker
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U tracker -d tracker"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      IMAGE: logistics-tracker-run:ci
+      # The same settings for the migrate job's command and the web service. Not secrets: a database that
+      # exists for this job only, and a key that signs nothing anyone keeps.
+      DATABASE_URL: postgres://tracker:tracker@127.0.0.1:5432/tracker
+      SECRET_KEY: ci-smoke-test-key-that-protects-nothing-0123456789
+      ALLOWED_HOSTS: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/gcp/Dockerfile
+          load: true
+          tags: ${{ env.IMAGE }}
+          # A plain single-platform image: Cloud Run takes one, and `load` cannot hold an attestation index.
+          provenance: false
+          cache-from: type=gha,scope=cloud-run-image
+          cache-to: type=gha,scope=cloud-run-image,mode=max
+      - name: Migrate (the migrate job's command)
+        run: |
+          docker run --rm --network host --read-only --tmpfs /tmp --user 10001 --memory 1g \
+            -e DATABASE_URL -e SECRET_KEY -e ALLOWED_HOSTS \
+            --entrypoint sh "$IMAGE" -c "python manage.py migrate --noinput && python manage.py seed_defaults"
+      - name: Start the web service (as Cloud Run starts it)
+        run: |
+          docker run -d --name app --network host --read-only --tmpfs /tmp --user 10001 --memory 1g --cpus 1 \
+            -e PORT=8080 -e DATABASE_URL -e SECRET_KEY -e ALLOWED_HOSTS \
+            "$IMAGE"
+      - name: Smoke test
+        run: SMOKE_ALSO_HEALTHZ=1 SMOKE_WAIT_SECONDS=90 sh deploy/gcp/smoke.sh http://127.0.0.1:8080
+      - name: The service's log
+        if: failure()
+        run: docker logs app
+      - name: Stop the service
+        if: always()
+        run: docker rm --force app
+
+  # Terraform for the Google Cloud deployment: formatting, validity against the providers' own schemas,
+  # and the plan-time tests (mock providers: no credentials, nothing created). `-lockfile=readonly` fails
+  # when .terraform.lock.hcl would need to change, so a provider bump cannot be committed without it.
+  infrastructure:
+    name: Terraform
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: deploy/gcp/terraform
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          # Keep equal to the image in AGENTS.md section 6 and the module's README.
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - name: Formatting
+        run: terraform fmt -check -recursive -diff
+      - name: Initialise (no backend, no credentials)
+        run: terraform init -backend=false -input=false -lockfile=readonly
+      - name: Validate
+        run: terraform validate
+      - name: Plan-time tests
+        run: terraform test
+
+  # The workflow files themselves: syntax, expressions, `uses:` inputs and the shell inside `run:`.
+  actionlint:
+    name: Workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+  # The deploy scripts: shellcheck over every shell script, then the release script's control flow
+  # against a fake gcloud (migrate fails => nothing deployed; smoke fails => traffic never moves; ...).
+  shell:
+    name: Shell scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: ShellCheck
+        run: |
+          docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 \
+            deploy/*.sh deploy/gcp/*.sh deploy/gcp/tests/*.sh deploy/gcp/tests/bin/gcloud
+      - name: The release script against a fake gcloud
+        run: sh deploy/gcp/tests/release.test.sh

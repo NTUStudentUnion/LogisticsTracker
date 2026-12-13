@@ -25,6 +25,8 @@ deploy/backup.sh
 deploy/restore.sh
 deploy/Caddyfile
 deploy/gcp/terraform
+deploy/gcp/tests
+deploy/gcp/*.sh
 deploy/gcp/README.md
 
 # Dependencies, caches and build output that must be produced inside the build

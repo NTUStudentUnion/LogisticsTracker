@@ -235,7 +235,9 @@ sh deploy/gcp/tests/release.test.sh                                 # the deploy
 `release.test.sh` needs `sh` and `jq`, and no Google Cloud: on a Windows host run it in a container
 (`MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/repo:ro" -w /repo alpine:3 sh -c 'apk add --no-cache jq >/dev/null
 && sh deploy/gcp/tests/release.test.sh'`). Run shellcheck over **every** script, as CI does:
-`docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 $(git ls-files '*.sh') deploy/gcp/tests/bin/gcloud`.
+`docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 deploy/*.sh deploy/gcp/*.sh deploy/gcp/tests/*.sh
+deploy/gcp/tests/bin/gcloud`; and lint the workflows with `docker run --rm -v "$PWD:/repo" -w /repo
+rhysd/actionlint:1.7.12` (a pinned image; it finds `.github/workflows` from the repository root).
 
 One image runs the web service, the `migrate` job and the `worker` job (the jobs override the command). It
 needs a database and the usual environment (`SECRET_KEY`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `DB_*`); there
@@ -1432,9 +1434,35 @@ are keyed by string) and this table.
   the endpoint with a real key. `src/theme/` tests also read
   `index.css`, `index.html` and `deploy/Caddyfile` from disk (the Caddyfile check is skipped where
   `deploy/` is not mounted, as in the frontend container).
-- CI (`.github/workflows/ci.yml`): backend lint, format, migrations, schema, tests (on PostgreSQL);
-  frontend type-check, lint, format, tests, build; **contract** (regenerated API types must equal the
-  committed file); Docker images build. Run the equivalent locally before committing.
+- CI (`.github/workflows/ci.yml`) is the quality gate and is **reusable**: it runs on `pull_request`, by hand
+  (`workflow_dispatch`) and as the first job of the Deploy workflow (`workflow_call`), and **not** on `push`
+  (`deploy.yml` tests a push to main and then deploys it, so main is not tested twice). It needs no secrets, so
+  callers pass none and nothing uses `secrets: inherit`. Its concurrency group is
+  `ci-${{ github.workflow }}-${{ github.ref }}` (`github.workflow` is the **caller's** name in a reusable
+  workflow), so a newer push cancels the older run's CI and the Deploy workflow's own group never collides with
+  it. Every job has a `timeout-minutes` and every checkout has `persist-credentials: false` (nothing here
+  pushes). Jobs:
+  - `backend`: lint, format, migrations, schema, tests (on PostgreSQL); `frontend`: type-check, lint, format,
+    tests, build; `contract`: regenerated API types must equal the committed file; `docker`: both Compose files
+    parse and the production images build.
+  - `image`: builds the Cloud Run image (`docker/build-push-action`, GitHub Actions layer cache scoped
+    `cloud-run-image`, shared with the Deploy workflow, `provenance: false` so it is one plain image), runs the
+    migrate job's command and then the web service as Cloud Run runs it (`--read-only --tmpfs /tmp --user 10001
+    --memory 1g`, `PORT=8080`, `--network host` to the Postgres service container), and runs
+    `deploy/gcp/smoke.sh` against it (`SMOKE_ALSO_HEALTHZ=1`: this target is not behind Cloud Run's front end).
+  - `infrastructure`: `terraform fmt -check -recursive`, `init -backend=false -lockfile=readonly` (a provider
+    bump that did not update `.terraform.lock.hcl` fails), `validate` and `test`, with `hashicorp/setup-terraform`
+    on the same Terraform version as the image in section 6 (keep them equal by hand: Dependabot cannot update
+    it).
+  - `actionlint`: `rhysd/actionlint` (the pinned Docker image, which bundles shellcheck, so the shell inside
+    `run:` is checked and `${{ }}` holding untrusted text is flagged). It checks `uses:` inputs only for the
+    actions it already knows, **not** for the newest majors, so verify an input against the action's
+    `action.yml` yourself when you add one.
+  - `shell`: shellcheck (pinned `koalaman/shellcheck`, default severity) over `deploy/*.sh`, `deploy/gcp/*.sh`,
+    `deploy/gcp/tests/*.sh` and the fake `deploy/gcp/tests/bin/gcloud`, then `deploy/gcp/tests/release.test.sh`.
+    A new script elsewhere is not covered until it is added to that list.
+
+  Run the equivalent locally before committing (section 6 lists the commands).
 
 ## 13. Deployment
 
