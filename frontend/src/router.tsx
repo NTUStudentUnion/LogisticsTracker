@@ -87,6 +87,11 @@ export const router = createBrowserRouter([
       {
         element: <RequireAuth />,
         children: [
+          // An assistant sends the person here to say what it may do. It has no sidebar: it is one decision.
+          {
+            path: "oauth/authorize",
+            lazy: page(() => import("@/pages/oauth/ConsentPage"), "ConsentPage"),
+          },
           {
             element: <AppShell />,
             children: [
@@ -188,6 +193,10 @@ export const router = createBrowserRouter([
               {
                 path: "settings/profile",
                 lazy: page(() => import("@/pages/settings/ProfilePage"), "ProfilePage"),
+              },
+              {
+                path: "settings/assistant-tutorial",
+                lazy: page(() => import("@/pages/settings/AssistantTutorialPage"), "AssistantTutorialPage"),
               },
               { path: "*", element: <NotFound /> },
             ],

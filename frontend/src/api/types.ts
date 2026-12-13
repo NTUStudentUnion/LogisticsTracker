@@ -35,6 +35,10 @@ export type AccessKeyCreate = S["AccessTokenCreateRequest"];
 export type AccessKeyScope = S["TokenScopeEnum"];
 export type AccessKeyStatus = S["TokenStatusEnum"];
 export type KeyExpiryDays = S["ExpiresInDaysEnum"];
+/** An assistant the person signed in (OAuth), as opposed to one given a key by hand. */
+export type AssistantConnection = S["OAuthConnection"];
+/** What an assistant is asking for on the consent screen, checked by the server. */
+export type AuthorizationDetails = S["AuthorizationDetails"];
 
 export interface Page<T> {
   count: number;

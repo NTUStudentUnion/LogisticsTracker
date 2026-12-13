@@ -32,13 +32,22 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
   readonly fields: Record<string, string>;
+  /** The JSON the API sent, for the few errors that carry more than a message (the consent page's `return_url`). */
+  readonly body?: Record<string, unknown>;
 
-  constructor(status: number, message: string, code?: string, fields: Record<string, string> = {}) {
+  constructor(
+    status: number,
+    message: string,
+    code?: string,
+    fields: Record<string, string> = {},
+    body?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.fields = fields;
+    this.body = body;
   }
 }
 
@@ -47,7 +56,13 @@ function describe(error: unknown, status: number): ApiError {
     const body = error as Record<string, unknown>;
     // Domain errors and permission errors: { detail, code? }
     if (typeof body.detail === "string") {
-      return new ApiError(status, body.detail, typeof body.code === "string" ? body.code : undefined);
+      return new ApiError(
+        status,
+        body.detail,
+        typeof body.code === "string" ? body.code : undefined,
+        {},
+        body,
+      );
     }
     // Validation errors: { field: ["message", ...], non_field_errors: [...] }
     const fields: Record<string, string> = {};

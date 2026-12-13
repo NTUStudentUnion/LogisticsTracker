@@ -107,6 +107,18 @@ export function useAccessKeys() {
   });
 }
 
+/** The assistants the signed-in person has signed in (OAuth) that still work. Never carries a token. */
+export const CONNECTIONS_KEY = ["assistant-connections"] as const;
+
+/** Fetched again every minute, for the same reason as the keys: "last used" changes while the page is open. */
+export function useConnections() {
+  return useQuery({
+    queryKey: CONNECTIONS_KEY,
+    queryFn: () => call(api.GET("/api/v1/me/connections/")),
+    refetchInterval: KEY_LIST_REFRESH_MS,
+  });
+}
+
 /** One item with its photos in order. `enabled` is false for an id that is not a number. */
 export function useItem(id: number) {
   return useQuery({

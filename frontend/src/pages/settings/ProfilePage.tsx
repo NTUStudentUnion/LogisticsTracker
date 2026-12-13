@@ -3,8 +3,8 @@ import { ApiError, api, call } from "@/api/client";
 import { useApiMutation } from "@/api/hooks";
 import { ME_KEY, useAuth } from "@/auth/AuthContext";
 import { Badge, Button, Card, ErrorNote, Field, Input, PageHeader } from "@/components/ui";
-import { AccessKeysCard } from "./AccessKeysCard";
 import { AppearanceCard } from "./AppearanceCard";
+import { AssistantAccessCard } from "./AssistantAccessCard";
 
 export function ProfilePage() {
   const { user } = useAuth();
@@ -79,7 +79,7 @@ export function ProfilePage() {
           </div>
         </Card>
 
-        <AccessKeysCard />
+        <AssistantAccessCard />
       </div>
     </>
   );

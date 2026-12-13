@@ -3,15 +3,14 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { ApiError, api, call } from "@/api/client";
 import { ACCESS_KEYS_KEY, useApiMutation } from "@/api/hooks";
 import type { AccessKey, AccessKeyCreate, AccessKeyScope, KeyExpiryDays } from "@/api/types";
-import { useAuth } from "@/auth/AuthContext";
+import { AccessScopeChoice } from "@/components/AccessScopeChoice";
 import { CopyButton } from "@/components/CopyButton";
-import { Button, ConfirmDialog, ErrorNote, Field, Input, Modal, Notice, Select, cn } from "@/components/ui";
+import { Button, ConfirmDialog, ErrorNote, Field, Input, Modal, Notice, Select } from "@/components/ui";
 import {
   DEFAULT_EXPIRY_DAYS,
   DEFAULT_SCOPE,
   EXPIRY_CHOICES,
   KEY_NAME_MAX_LENGTH,
-  SCOPE_CHOICES,
   claudeCodeCommand,
   curlCommand,
   expiryDate,
@@ -22,9 +21,6 @@ import {
   warnBeforeClosing,
 } from "@/lib/accessKeys";
 import { formatDate } from "@/lib/format";
-
-/** Roles that hold none of these can look but not change anything, so a "read and act" key adds nothing for them. */
-const CHANGING_PERMISSIONS = ["loans.request", "loans.manage", "storage.request", "storage.manage"];
 
 const FORM_ID = "create-key-form";
 
@@ -155,7 +151,7 @@ export function CreateKeyDialog({ onClose }: { onClose: () => void }) {
           />
         </Field>
 
-        <ScopeChoice value={scope} onChange={setScope} />
+        <AccessScopeChoice value={scope} onChange={setScope} name="key-scope" subject="key" />
 
         <Field
           label="Stops working after"
@@ -183,69 +179,6 @@ function shownBesideFields(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   const keys = Object.keys(error.fields);
   return keys.length > 0 && keys.every((key) => key === "name" || key === "expires_in_days");
-}
-
-/** Read only (the default) or read and act, as a radio group with a plain description of each. */
-function ScopeChoice({
-  value,
-  onChange,
-}: {
-  value: AccessKeyScope;
-  onChange: (scope: AccessKeyScope) => void;
-}) {
-  const { canAny } = useAuth();
-  const canChange = canAny(...CHANGING_PERMISSIONS);
-  return (
-    <fieldset>
-      <legend className="mb-1 text-[13px] font-medium text-ink">What the assistant may do</legend>
-      <div className="grid gap-2">
-        {SCOPE_CHOICES.map((choice) => (
-          <label
-            key={choice.value}
-            className={cn(
-              "flex cursor-pointer items-start gap-3 rounded-lg border border-line-strong bg-surface p-3",
-              "hover:bg-surface-hover has-[:checked]:border-brand has-[:checked]:bg-surface-hover",
-            )}
-          >
-            <input
-              type="radio"
-              name="key-scope"
-              value={choice.value}
-              checked={value === choice.value}
-              onChange={() => onChange(choice.value)}
-              className="mt-1 size-4 shrink-0 accent-brand"
-            />
-            <span className="min-w-0">
-              <span className="font-medium">{choice.label}</span>
-              {choice.value === DEFAULT_SCOPE && (
-                <span className="ml-2 text-xs font-normal text-ink-muted">Recommended</span>
-              )}
-              <span className="mt-0.5 block text-[13px] text-ink-muted">{choice.description}</span>
-            </span>
-          </label>
-        ))}
-      </div>
-      {/* Always on the page, so a screen reader announces the warning when it appears as the choice changes. */}
-      <div role="status">
-        {value === "read_write" && (
-          <Notice tone="warning" title="Think before you choose this" className="mt-3">
-            <p>
-              The assistant will be able to make changes as you, and they are real: requests are sent, and
-              people are emailed under the Operations Support Committee’s name.
-              {!canChange &&
-                " Your role cannot change anything in the tracker, so this key could not either."}
-            </p>
-            <p className="mt-2">
-              Names, notes and other text in the tracker were typed by other people, and can try to steer an
-              assistant into doing something you did not ask for. Ask the assistant to tell you what it is
-              about to do, and read each change before it goes ahead. What it reads and writes is shared with
-              the AI service it runs on.
-            </p>
-          </Notice>
-        )}
-      </div>
-    </fieldset>
-  );
 }
 
 /**

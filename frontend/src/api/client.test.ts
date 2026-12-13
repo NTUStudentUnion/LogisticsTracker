@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, UNAUTHORISED_EVENT, postForm } from "./client";
+import { ApiError, UNAUTHORISED_EVENT, call, postForm } from "./client";
 
 /**
  * A stand-in for the browser's `XMLHttpRequest` (the tests run in Node, which has none) that records
@@ -205,5 +205,41 @@ describe("postForm: errors keep the shapes fetch gave them", () => {
   it("a reply with status 0 is also could-not-reach-the-server", async () => {
     const error = await failure(() => FakeXhr.last.reply(0, ""));
     expect(error.status).toBe(0);
+  });
+});
+
+describe("call", () => {
+  /** What `call` throws for a request the API refused, as an `ApiError`. */
+  const refused = async (error: unknown, status = 400): Promise<ApiError> => {
+    try {
+      await call(Promise.resolve({ error, response: new Response(null, { status }) }));
+    } catch (caught) {
+      expect(caught).toBeInstanceOf(ApiError);
+      return caught as ApiError;
+    }
+    throw new Error("call should have thrown");
+  };
+
+  it("keeps the JSON of a domain error, for the few that carry more than a message", async () => {
+    const error = await refused({
+      detail: "That link is out of date.",
+      code: "bad_request",
+      return_url: "https://claude.ai/callback?error=invalid_request",
+    });
+    expect(error.message).toBe("That link is out of date.");
+    expect(error.code).toBe("bad_request");
+    expect(error.body?.return_url).toBe("https://claude.ai/callback?error=invalid_request");
+  });
+
+  it("has no body for a validation error, which keeps its fields instead", async () => {
+    const error = await refused({ name: ["This field is required."] });
+    expect(error.body).toBeUndefined();
+    expect(error.fields.name).toBe("This field is required.");
+  });
+
+  it("returns the data when the request worked", async () => {
+    await expect(call(Promise.resolve({ data: { ok: 1 }, response: new Response("{}") }))).resolves.toEqual({
+      ok: 1,
+    });
   });
 });
