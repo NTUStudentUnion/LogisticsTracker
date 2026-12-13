@@ -4,11 +4,17 @@
 # Commit messages follow the repository's Conventional Commits (AGENTS.md section 5), for example
 # "build(deps): bump the python-minor-patch group ...".
 #
-# Things Dependabot cannot do for us (AGENTS.md section 15): the Terraform version in ci.yml and in the
-# image named in AGENTS.md section 6 are typed by hand, and so is the PostgreSQL image of the CI service
-# containers (it does not read workflow files). It cannot resolve a tag built from an ARG, which is why
-# deploy/gcp/Dockerfile writes its base images out as literal tag@digest lines; backend/ and frontend/
-# (the Compose builds) still use ARG-based tags and may be skipped.
+# What Dependabot cannot read (AGENTS.md section 15): images and tool versions named in a workflow file or in
+# a Markdown file, and a tag built from an ARG. So every tool version has ONE home that it does read, and
+# everything else derives from that home or is checked against it by
+# backend/apps/core/tests/test_tool_pins.py:
+#   - the Terraform CLI, actionlint and ShellCheck: .github/ci-tools/Dockerfile (a docker entry below);
+#   - the PostgreSQL that CI runs: the `db` service of compose.yaml (the docker-compose entry below; CI
+#     starts that service, and compose.prod.yaml must name the same image);
+#   - the Cloud Run image's base images: literal tag@digest FROM lines in deploy/gcp/Dockerfile (an ARG-built
+#     tag cannot be resolved, which is why backend/ and frontend/, the Compose builds, may be skipped).
+# Dependabot itself cannot be run outside GitHub: whether it reads these files as described here has been
+# checked against its published documentation and source, not by a run (AGENTS.md section 12).
 version: 2
 
 updates:
@@ -46,7 +52,26 @@ updates:
       docker-images:
         patterns: ["*"]
 
-  # The images named in the Compose files (PostgreSQL, Mailpit).
+  # The tools CI runs in Docker (.github/ci-tools/Dockerfile: Terraform, actionlint, ShellCheck). A pull
+  # request of its own, apart from the application images above: a new Terraform or linter release is
+  # judged by the checks it fails, and must not hold up (or be held up by) a base image bump.
+  - package-ecosystem: docker
+    directory: /.github/ci-tools
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Asia/Singapore
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      ci-tools:
+        patterns: ["*"]
+
+  # The images named in the Compose files (PostgreSQL, Mailpit). CI starts the dev `db` service, so this is
+  # also the version CI tests against.
   - package-ecosystem: docker-compose
     directory: /
     schedule:

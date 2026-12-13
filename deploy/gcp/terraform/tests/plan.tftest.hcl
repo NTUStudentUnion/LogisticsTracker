@@ -3,7 +3,7 @@
 # README.md says, and that each plan-time safety check refuses what it exists to refuse. It cannot
 # prove that Google accepts any of it (that needs a real project and `terraform apply`).
 #
-#   docker run --rm -v "$PWD:/w" -w /w hashicorp/terraform:1.17.3 test
+#   docker run --rm -v "$PWD:/w" -w /w "$(sh ../../../.github/ci-tools/image.sh terraform)" test
 #
 # (after `terraform init -backend=false`).
 

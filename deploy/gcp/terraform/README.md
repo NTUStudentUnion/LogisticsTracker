@@ -41,7 +41,7 @@ connection to the instance.
 
 1. **A project with billing on.** Use one that holds only this application, which is what the project-level
    `roles/cloudsql.client` grant assumes (Cloud SQL has no per-instance policy to put it on).
-2. **Terraform 1.9 or newer** (the module is checked with 1.17.3), and `gcloud` signed in as someone who may
+2. **Terraform 1.9 or newer** (the module is checked with the version pinned in `.github/ci-tools/Dockerfile`), and `gcloud` signed in as someone who may
    create all of this. On a project of its own, Owner is the usual shortcut. Otherwise that person needs, at
    least, administrator roles for Service Usage, Cloud Run, Cloud SQL, Secret Manager, Cloud Storage, Artifact
    Registry, Cloud Scheduler and Service Accounts, plus `roles/iam.workloadIdentityPoolAdmin` and
@@ -484,7 +484,7 @@ state bucket is not part of the module: delete it by hand if the project is goin
 ## Checks
 
 ```sh
-TF="docker run --rm -v $PWD/deploy/gcp/terraform:/w -w /w hashicorp/terraform:1.17.3"   # from the repository root
+TF="docker run --rm -v $PWD/deploy/gcp/terraform:/w -w /w $(sh .github/ci-tools/image.sh terraform)"   # from the repository root
 $TF fmt -check -recursive
 $TF init -backend=false
 $TF validate

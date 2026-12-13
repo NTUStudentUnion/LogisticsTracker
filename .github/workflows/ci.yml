@@ -25,20 +25,9 @@ jobs:
     name: Backend
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: tracker
-          POSTGRES_PASSWORD: tracker
-          POSTGRES_DB: tracker
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U tracker -d tracker"
-          --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       DEBUG: "true"
-      DATABASE_URL: postgres://tracker:tracker@localhost:5432/tracker
+      DATABASE_URL: postgres://tracker:tracker@127.0.0.1:5432/tracker
     defaults:
       run:
         working-directory: backend
@@ -46,6 +35,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The development stack's own PostgreSQL service, so the version is the one compose.yaml names (which
+      # Dependabot updates) and CI cannot test against a different one. Its defaults (user, password and
+      # database all "tracker", published on 127.0.0.1:5432) are what DATABASE_URL above says.
+      - name: Start PostgreSQL
+        working-directory: .
+        run: docker compose up --detach --wait db
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
@@ -99,24 +94,15 @@ jobs:
     name: API types match the backend
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: tracker
-          POSTGRES_PASSWORD: tracker
-          POSTGRES_DB: tracker
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U tracker -d tracker"
-          --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       DEBUG: "true"
-      DATABASE_URL: postgres://tracker:tracker@localhost:5432/tracker
+      DATABASE_URL: postgres://tracker:tracker@127.0.0.1:5432/tracker
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Start PostgreSQL
+        run: docker compose up --detach --wait db
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
@@ -171,17 +157,6 @@ jobs:
     name: Cloud Run image
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: tracker
-          POSTGRES_PASSWORD: tracker
-          POSTGRES_DB: tracker
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U tracker -d tracker"
-          --health-interval 5s --health-timeout 3s --health-retries 20
     env:
       IMAGE: logistics-tracker-run:ci
       # The same settings for the migrate job's command and the web service. Not secrets: a database that
@@ -193,6 +168,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Start PostgreSQL
+        run: docker compose up --detach --wait db
       - uses: docker/setup-buildx-action@v4
       - name: Build the image
         uses: docker/build-push-action@v7
@@ -238,10 +215,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The version is not typed here: it is the tag of the Terraform image in .github/ci-tools/Dockerfile,
+      # the one place Dependabot updates and the commands in AGENTS.md section 6 also use.
+      - name: Read the pinned Terraform version
+        id: terraform
+        working-directory: .
+        run: echo "version=$(sh .github/ci-tools/image.sh --tag terraform)" >> "$GITHUB_OUTPUT"
       - uses: hashicorp/setup-terraform@v4
         with:
-          # Keep equal to the image in AGENTS.md section 6 and the module's README.
-          terraform_version: 1.17.3
+          terraform_version: ${{ steps.terraform.outputs.version }}
           terraform_wrapper: false
       - name: Formatting
         run: terraform fmt -check -recursive -diff
@@ -261,8 +243,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The image is the one in .github/ci-tools/Dockerfile (see there for why).
       - name: actionlint
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+        run: docker run --rm -v "$PWD:/repo" -w /repo "$(sh .github/ci-tools/image.sh actionlint)" -color
 
   # The deploy scripts: shellcheck over every shell script, then the release script's control flow
   # against a fake gcloud (migrate fails => nothing deployed; smoke fails => traffic never moves; ...).
@@ -276,7 +259,7 @@ jobs:
           persist-credentials: false
       - name: ShellCheck
         run: |
-          docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 \
-            deploy/*.sh deploy/gcp/*.sh deploy/gcp/tests/*.sh deploy/gcp/tests/bin/gcloud
+          docker run --rm -v "$PWD:/mnt" -w /mnt "$(sh .github/ci-tools/image.sh shellcheck)" \
+            .github/ci-tools/*.sh deploy/*.sh deploy/gcp/*.sh deploy/gcp/tests/*.sh deploy/gcp/tests/bin/gcloud
       - name: The release script against a fake gcloud
         run: sh deploy/gcp/tests/release.test.sh

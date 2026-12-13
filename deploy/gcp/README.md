@@ -73,7 +73,7 @@ used here exists in that version's `--help`, and nothing was run against a real 
 - A Google Cloud project that holds only this application, with billing linked. (The runtime account's
   `roles/cloudsql.client` is granted on the whole project, which is why the project should be its own.)
 - On your machine: `gcloud` (signed in as someone who may create all of this; on a project of its own, Owner is
-  the usual shortcut), Terraform 1.9 or newer (the module is checked with 1.17.3), and `git`. `gh` (GitHub's
+  the usual shortcut), Terraform 1.9 or newer (the module is checked with the version pinned in `.github/ci-tools/Dockerfile`), and `git`. `gh` (GitHub's
   command-line tool) is optional and saves some clicking.
 - Administrator rights on the GitHub repository (to set variables and, if you want them, environment rules) and an
   Entra ID administrator (to create the app registration; section 1.5).
@@ -879,7 +879,10 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   by `actionlint` and checked against each action's `action.yml`, but none has run on GitHub: the first CI run, the
   `id-token` request and the exchange for Google credentials, the `production` environment's rules, the path
   filter, and the first Dependabot pull requests (including whether it can read the Dockerfile's digest-pinned
-  base images, and how it groups its updates) are unobserved.
+  base images and the tool versions in `.github/ci-tools/Dockerfile`, and how it groups its updates) are
+  unobserved; the pinned Terraform, actionlint and ShellCheck versions are read from that file by the workflow,
+  and CI starts the development stack's PostgreSQL rather than a service container, none of which has run on
+  GitHub either.
 - **Every command in sections 3, 5, 8 and 9 that changes something in Google**: the job executions with `--args`
   (the `sh -c` and `python` commands are the job definitions' own, tested only in Docker), `gcloud sql backups
   restore` (including that the database user's password and the backup configuration come back as described, and

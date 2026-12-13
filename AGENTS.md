@@ -80,7 +80,7 @@ that person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's
 | Package managers | `uv` (backend, `uv.lock`), **Yarn classic 1.x** (frontend, `yarn.lock`) |
 | Packaging | Docker everywhere: dev and production Compose stacks, multi-stage Dockerfiles, and one application image for Cloud Run (`deploy/gcp/Dockerfile`: Django serves the SPA) |
 | Infrastructure (Google Cloud) | Terraform (`deploy/gcp/terraform/`, providers `google`, `random` and `time`, versions pinned in `.terraform.lock.hcl`): Cloud Run service and jobs, Cloud SQL for PostgreSQL, Cloud Storage, Secret Manager, Artifact Registry, Cloud Scheduler, Workload Identity Federation. An operator applies it by hand (`terraform apply`); the pipeline never runs Terraform. The operations guide is `deploy/gcp/README.md` |
-| CI and deployment | GitHub Actions: `ci.yml` (the reusable quality gate) and `deploy.yml` (every push to `main`: CI, build and push the image, then `deploy/gcp/release.sh`). Google Cloud trusts the workflow through Workload Identity Federation (no key, no secret), narrowed to this repository, the `main` branch and the `production` environment; Dependabot keeps the dependencies current |
+| CI and deployment | GitHub Actions: `ci.yml` (the reusable quality gate) and `deploy.yml` (every push to `main`: CI, build and push the image, then `deploy/gcp/release.sh`). Google Cloud trusts the workflow through Workload Identity Federation (no key, no secret), narrowed to this repository, the `main` branch and the `production` environment; Dependabot keeps the dependencies current, and the versions of the tools CI runs (Terraform, actionlint, ShellCheck) are written once, in `.github/ci-tools/Dockerfile`, where it can read them |
 
 ## 4. Repository layout
 
@@ -107,6 +107,9 @@ deploy/gcp/terraform/  Terraform for the Google Cloud deployment (one file per c
                        frontend/ keep their own for the Compose builds
 .github/workflows/     `ci.yml` (the reusable quality gate) and `deploy.yml` (CI, then deploy to Google Cloud
                        on every push to main)
+.github/ci-tools/      `Dockerfile` (one `FROM image:tag AS name` line per CI tool: the one place their versions
+                       are written, read by Dependabot) and `image.sh` (prints a tool's image or tag for the
+                       workflows and the guides); section 6, "Tool versions"
 .github/dependabot.yml weekly, grouped dependency updates: Actions, Docker, Terraform, npm (frontend), uv (backend)
 docs/mcp.md            the people's guide to AI assistant access (keys, clients, prompts, safety, limits)
 docs/reference/        the original spreadsheet, kept for reference
@@ -246,9 +249,10 @@ sh deploy/gcp/tests/release.test.sh                                 # the deploy
 `release.test.sh` needs `sh` and `jq`, and no Google Cloud: on a Windows host run it in a container
 (`MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/repo:ro" -w /repo alpine:3 sh -c 'apk add --no-cache jq >/dev/null
 && sh deploy/gcp/tests/release.test.sh'`). Run shellcheck over **every** script, as CI does:
-`docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 deploy/*.sh deploy/gcp/*.sh deploy/gcp/tests/*.sh
-deploy/gcp/tests/bin/gcloud`; and lint the workflows with `docker run --rm -v "$PWD:/repo" -w /repo
-rhysd/actionlint:1.7.12` (a pinned image; it finds `.github/workflows` from the repository root).
+`docker run --rm -v "$PWD:/mnt" -w /mnt "$(sh .github/ci-tools/image.sh shellcheck)" .github/ci-tools/*.sh deploy/*.sh
+deploy/gcp/*.sh deploy/gcp/tests/*.sh deploy/gcp/tests/bin/gcloud`; and lint the workflows with `docker run --rm -v
+"$PWD:/repo" -w /repo "$(sh .github/ci-tools/image.sh actionlint)"` (it finds `.github/workflows` from the repository
+root). The images are the pinned ones: see "Tool versions" below for where, and why, they are not typed here.
 
 One image runs the web service, the `migrate` job and the `worker` job (the jobs override the command). It
 needs a database and the usual environment (`SECRET_KEY`, `PUBLIC_BASE_URL`, `ALLOWED_HOSTS`, `DB_*`); there
@@ -267,10 +271,12 @@ socket, and `--network none` on the app proves nothing else is used.
 ### Terraform (`deploy/gcp/terraform/`)
 
 There is no Terraform on the host; run the pinned image against the directory (set `MSYS_NO_PATHCONV=1` under
-Git Bash, as for the other `docker` commands). `init -backend=false` needs no state bucket and no credentials:
+Git Bash, as for the other `docker` commands). `init -backend=false` needs no state bucket and no credentials.
+The image is read from `.github/ci-tools/Dockerfile` (see "Tool versions" below), so run this from the repository
+root:
 
 ```sh
-TF="docker run --rm -v $PWD/deploy/gcp/terraform:/w -w /w hashicorp/terraform:1.17.3"
+TF="docker run --rm -v $PWD/deploy/gcp/terraform:/w -w /w $(sh .github/ci-tools/image.sh terraform)"
 $TF fmt -check -recursive      # drop -check to fix
 $TF init -backend=false        # downloads the providers into .terraform/ (git-ignored)
 $TF validate
@@ -285,6 +291,30 @@ either can go without a Google Cloud project: **nothing here has been planned or
 project**. `deploy/gcp/terraform/README.md` documents the module (inputs, outputs, the IAM table, bootstrap). Never
 commit `terraform.tfvars`, state, a plan or `.terraform/` (all git-ignored); `terraform.tfvars.example` and
 `.terraform.lock.hcl` are committed.
+
+### Tool versions (CI and the commands above)
+
+Dependabot updates what it can parse: literal `FROM image:tag` lines in a Dockerfile, the `image:` of a Compose
+service, GitHub Actions `uses:`, Terraform providers, npm and uv. It does **not** read an image named in a
+workflow (`docker run`, a `services:` or `container:` key; its documentation lists `docker://` actions as
+unsupported and says nothing of the others) and it cannot read a version typed in a Markdown file. So each tool
+version has **one home that it does read**, and everything else derives from that home or is checked against it:
+
+| Tool | Home (what Dependabot reads) | Who uses it |
+|---|---|---|
+| Terraform CLI, actionlint, ShellCheck | `.github/ci-tools/Dockerfile`: one `FROM <image>:<tag> AS <name>` line each (its own `docker` entry in `dependabot.yml`, its own pull request, commit prefix `ci(deps)`) | `sh .github/ci-tools/image.sh NAME` prints the image (`--tag` prints just the tag). `ci.yml` runs actionlint and ShellCheck with it and hands the tag to `hashicorp/setup-terraform`; the commands in this file and the guides use it too |
+| PostgreSQL that CI tests against | the `db` service of `compose.yaml` (the `docker-compose` entry; `compose.prod.yaml` must name the same image) | the `backend`, `contract` and `image` jobs run `docker compose up --detach --wait db` instead of a `services:` container, so CI tests the version development runs |
+| Terraform's lower bound | `required_version` in `deploy/gcp/terraform/versions.tf` (a range, not a pin) | the pinned Terraform must satisfy it; the guides say "Terraform 1.9 or newer", which must be what it says |
+
+`backend/apps/core/tests/test_tool_pins.py` enforces this: the tracked file pins exactly the tools that are used,
+each with a literal tag; no workflow or document types `hashicorp/terraform:...`, `rhysd/actionlint:...` or
+`koalaman/shellcheck:...`; no workflow names an image by hand (a heuristic over `docker run` lines and
+`image:`/`container:` keys); the two Compose files name one PostgreSQL and the CI jobs that need a database
+start it; the pinned Terraform satisfies `required_version` and the guides' "or newer" matches it; and
+`dependabot.yml` has an entry for every directory that holds a Dockerfile and for the Compose files. **To add a
+tool:** add a `FROM` line to `.github/ci-tools/Dockerfile`, use it through `image.sh`, and add its name to
+`EXPECTED_TOOLS` in that test. Floating major tags in one-off commands in these guides (`alpine:3`,
+`python:3.13-slim`, `caddy:2-alpine`) are not pins: nothing in CI or in a release runs them.
 
 ## 7. Backend architecture
 
@@ -1573,36 +1603,46 @@ are keyed by string) and this table.
   pushes). Jobs:
   - `backend`: lint, format, migrations, schema, tests (on PostgreSQL); `frontend`: type-check, lint, format,
     tests, build; `contract`: regenerated API types must equal the committed file; `docker`: both Compose files
-    parse and the production images build.
+    parse and the production images build. The jobs that need a database (`backend`, `contract`, `image`) start
+    the **`db` service of `compose.yaml`** with `docker compose up --detach --wait db` (its healthcheck is what
+    `--wait` waits for) rather than a `services:` container, so the PostgreSQL version has one home that
+    Dependabot updates (section 6, "Tool versions"); `DATABASE_URL` is `postgres://tracker:tracker@127.0.0.1:5432/
+    tracker`, which is what that service publishes, and a test compares the two.
   - `image`: builds the Cloud Run image (`docker/build-push-action`, GitHub Actions layer cache scoped
     `cloud-run-image`, shared with the Deploy workflow, `provenance: false` so it is one plain image), runs the
     migrate job's command and then the web service as Cloud Run runs it (`--read-only --tmpfs /tmp --user 10001
-    --memory 1g`, `PORT=8080`, `--network host` to the Postgres service container), and runs
+    --memory 1g`, `PORT=8080`, `--network host` to that PostgreSQL), and runs
     `deploy/gcp/smoke.sh` against it (`SMOKE_ALSO_HEALTHZ=1`: this target is not behind Cloud Run's front end).
   - `infrastructure`: `terraform fmt -check -recursive`, `init -backend=false -lockfile=readonly` (a provider
     bump that did not update `.terraform.lock.hcl` fails), `validate` and `test`, with `hashicorp/setup-terraform`
-    on the same Terraform version as the image in section 6 (keep them equal by hand: Dependabot cannot update
-    it).
-  - `actionlint`: `rhysd/actionlint` (the pinned Docker image, which bundles shellcheck, so the shell inside
-    `run:` is checked and `${{ }}` holding untrusted text is flagged). It checks `uses:` inputs only for the
+    on the tag that `image.sh --tag terraform` reads from `.github/ci-tools/Dockerfile`, the same Terraform as the
+    image the commands in section 6 run (neither a workflow nor a guide types a version).
+  - `actionlint`: the actionlint image from `.github/ci-tools/Dockerfile` (which bundles shellcheck, so the shell
+    inside `run:` is checked and `${{ }}` holding untrusted text is flagged). It checks `uses:` inputs only for the
     actions it already knows, **not** for the newest majors, so verify an input against the action's
     `action.yml` yourself when you add one.
-  - `shell`: shellcheck (pinned `koalaman/shellcheck`, default severity) over `deploy/*.sh`, `deploy/gcp/*.sh`,
-    `deploy/gcp/tests/*.sh` and the fake `deploy/gcp/tests/bin/gcloud`, then `deploy/gcp/tests/release.test.sh`.
-    A new script elsewhere is not covered until it is added to that list.
+  - `shell`: shellcheck (the image from `.github/ci-tools/Dockerfile`, default severity) over
+    `.github/ci-tools/*.sh`, `deploy/*.sh`, `deploy/gcp/*.sh`, `deploy/gcp/tests/*.sh` and the fake
+    `deploy/gcp/tests/bin/gcloud`, then `deploy/gcp/tests/release.test.sh`. A new script elsewhere is not covered
+    until it is added to that list.
 
   Run the equivalent locally before committing (section 6 lists the commands).
-- Dependabot (`.github/dependabot.yml`, validated against SchemaStore's `dependabot-2.0` schema): six update
+- Dependabot (`.github/dependabot.yml`, validated against SchemaStore's `dependabot-2.0` schema): seven update
   blocks, each weekly (Monday, 07:00 Singapore time) and grouped into one pull request with a small open-PR
-  limit: `github-actions` (`/`), `docker` (`/backend`, `/frontend`, `/deploy/gcp`: every Dockerfile),
-  `docker-compose` (`/`), `terraform` (`/deploy/gcp/terraform`), `npm` (`/frontend`, minor and patch grouped,
-  TypeScript major **and** minor ignored because of the `~5.9` pin) and `uv` (`/backend`, minor and patch
-  grouped). Commit messages use the repository's Conventional Commits (`ci(deps):`, `build(docker):`,
-  `build(deploy):`, `build(deps):`). CI runs on every Dependabot pull request; nothing merges itself. The
-  schema check only proves the file is well-formed: **Dependabot itself has not been run here**, so whether it
-  reads the literal `tag@sha256:digest` `FROM` lines of `deploy/gcp/Dockerfile` (and skips the `ARG`-built tags
-  of the two Compose Dockerfiles), the Terraform lock file (with all five platforms' hashes) and `uv.lock` as
-  hoped is unverified; a pull request that breaks CI is how it will show.
+  limit: `github-actions` (`/`), `docker` (`/backend`, `/frontend`, `/deploy/gcp`: the application Dockerfiles),
+  a second `docker` block for `/.github/ci-tools` (the tool versions, section 6 "Tool versions": its own pull
+  request, so a Terraform or linter release is judged apart from a base image), `docker-compose` (`/`),
+  `terraform` (`/deploy/gcp/terraform`), `npm` (`/frontend`, minor and patch grouped, TypeScript major **and**
+  minor ignored because of the `~5.9` pin) and `uv` (`/backend`, minor and patch grouped). Commit messages use
+  the repository's Conventional Commits (`ci(deps):`, `build(docker):`, `build(deploy):`, `build(deps):`). CI runs
+  on every Dependabot pull request; nothing merges itself. The schema check only proves the file is well-formed,
+  and `test_tool_pins.py` proves it names every directory with a Dockerfile and the Compose files: **Dependabot
+  itself cannot be run outside GitHub**. What it reads was checked against its documentation and its published
+  source (dependabot-core: the `docker` ecosystem parses `FROM image:tag [@sha256:digest] [AS name]` lines and
+  does not parse `COPY --from=`; the `docker-compose` ecosystem matches `compose.yaml` and `compose.prod.yaml` by
+  name; the `github-actions` ecosystem skips `docker://` references), but whether it reads the literal
+  `tag@sha256:digest` `FROM` lines of `deploy/gcp/Dockerfile`, the new tool file, the Terraform lock file (with all
+  five platforms' hashes) and `uv.lock` as hoped is unverified; a pull request that breaks CI is how it will show.
 
 ## 13. Deployment
 
@@ -2599,9 +2639,8 @@ Recorded so they can be revisited; none contradict section 2.
   docker pull request a week for the whole repository), which was judged right for the one image that ships
   without a person looking. `backend/Dockerfile` and `frontend/Dockerfile` keep their `ARG` version tags: they
   are the Compose builds (the self-hosted route and development), which nothing deploys automatically and
-  which this work was told to leave as they were. `postgres:17-alpine` in the CI service containers also
-  floats (Dependabot does not read workflow files); it is a test database, not something that ships. The
-  `uv` image is pinned by version (`0.13.14`), not by digest.
+  which this work was told to leave as they were. The `uv` image is pinned by version (`0.13.14`), not by
+  digest.
 - **The deploy job skips when unconfigured, with a notice job to say so**, rather than failing: the workflow can
   be merged before the Google Cloud side exists, a forgotten variable is then a red run (not a silent skip), and
   the summary says which of the two it is.
@@ -2620,8 +2659,22 @@ Recorded so they can be revisited; none contradict section 2.
   action documents its ID tokens as lasting ten minutes (a release can take longer, so `release.sh` would make
   one per smoke test, and the deploy account would need to be allowed to make tokens for itself), and a private
   service has no way for people to reach it without something such as Identity-Aware Proxy in front.
-- **The Terraform version is typed in two places** (`ci.yml` and the image in section 6): neither Dependabot nor a
-  test links them. Change both together when the version moves.
+- **Tool versions have one home that Dependabot reads, and nothing else types them.** The Terraform version used
+  to be typed in `ci.yml` and in the image of the guides' commands, with actionlint and ShellCheck pinned inside
+  workflow `run:` lines and the CI PostgreSQL in `services:` keys: none of which Dependabot reads (its
+  documentation says `docker://` references are unsupported and is silent on `services:` and `container:`), so
+  each stayed where it was put while everything else moved. The alternatives weighed: (a) leave them hand-pinned
+  and add a reminder (it is the status quo that drifted); (b) point a Dependabot `docker` entry at
+  `.github/workflows/` (its source scans any YAML for `image:` keys, as it does for Kubernetes manifests, but the
+  documentation does not promise it for workflows, so it could stop at any release); (c) a Dockerfile of `FROM ... AS tool` lines, which is the documented `docker` ecosystem
+  case. (c) was built: `.github/ci-tools/Dockerfile`, with `image.sh` to print an image or a tag from it (a
+  Dockerfile is not something a workflow can read, and `docker build --target` would build a pointless image
+  just to find a name). It has its own Dependabot entry and pull request so that a Terraform minor is judged by
+  the Terraform checks, not bundled with a Python base image. PostgreSQL could not use that file (a `services:`
+  image cannot be a variable), so CI starts the development stack's `db` service instead: the version is
+  `compose.yaml`'s, which the `docker-compose` entry already updates, and development, CI and (by the test)
+  production name one image. A Terraform bump still has to satisfy `required_version`, which is a range: the test
+  fails the Dependabot pull request if it does not. `test_tool_pins.py` is what keeps all of this true.
 - **A stale re-run is not blocked.** Re-running an old workflow run redeploys that run's commit. A guard (refuse
   a commit that is not newer than what is serving) would need the currently serving commit and an ancestry check,
   and a docs-only commit to main after the run must not make it refuse; it was left out as more machinery than an
