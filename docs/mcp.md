@@ -351,7 +351,8 @@ than is stored or skip a step, and a refused step changes nothing. It tells the 
   characters.
 - **Speed:** by default 120 requests a minute for each key (a batch counts one per message), then the
   server answers `429` and says how many seconds to wait. The limit is counted separately in each of the
-  API's workers (production runs three), so a key can reach a few times that; it is there to stop a looping
+  API's worker processes (the Compose stack runs three; the Google Cloud one runs two per instance, and
+  there can be several instances), so a key can reach a few times that; it is there to stop a looping
   assistant, not to meter use. Reading and changing share the one allowance: there is no lower limit for
   changes, so it does not slow a key that has been stolen or steered (see
   [Keeping it safe](#keeping-it-safe)). If the cache that holds the counts is unavailable, the limit is

@@ -760,7 +760,7 @@ All of these are what the code and Google's documentation predict; none was obse
 | Symptom | Likely cause | What to do |
 |---|---|---|
 | The Deploy run says "Deployment is not set up". | `GCP_PROJECT_ID` is not a repository variable. | Section 1.3. |
-| "These repository variables are not set: ..." | One of the nine is missing. | `terraform output -raw github_repository_variables`. |
+| "These repository variables are not set: ..." | One of the eight required ones is missing (`GCP_CANDIDATE_TAG` is optional). | `terraform output -raw github_repository_variables`. |
 | The *Authenticate to Google Cloud* step is refused. | The token does not meet the provider's attribute condition: another repository, a branch other than `main`, or a job without `environment: production`. | `terraform output workload_identity_attribute_condition`; check `github_repository`, `github_branch`, `github_environment`. |
 | The release stops at the migrate job. | A migration failed. | Read `gcloud run jobs logs read "$NAME-migrate" --region "$REGION"`. The previous revision still serves. Fix forward, push again. |
 | The candidate's smoke test fails with `400`. | The candidate's host name is not in `ALLOWED_HOSTS`: `GCP_CANDIDATE_TAG` differs from Terraform's `candidate_tag`, the service `name` is too long for the address, or `gcloud` reports a different form of the tag address. | Compare `terraform output allowed_hosts` with the address in the log. |
