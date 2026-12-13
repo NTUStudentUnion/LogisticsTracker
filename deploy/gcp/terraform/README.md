@@ -3,9 +3,10 @@
 This directory builds the whole Google Cloud side of LogisticsTracker in one project: the Cloud Run service
 and its two jobs, the Cloud SQL database, the private photo bucket, Secret Manager, Artifact Registry, the
 Cloud Scheduler job that runs the worker, and the Workload Identity Federation that lets GitHub Actions deploy
-without a key. It is the infrastructure only. The application image is built and rolled out by the deploy
-pipeline (a later step), and the full operations guide (first deployment, upgrades, rollbacks, restores) is
-written separately; this file documents the module: its inputs, its outputs, who may do what, and how to run it.
+without a key. It is the infrastructure only. The application image is built and rolled out by the Deploy
+workflow (`.github/workflows/deploy.yml`, `deploy/gcp/release.sh`), and the operations guide (first deployment in
+order, releases, rollbacks, one-off commands, break-glass, restores, teardown) is [`../README.md`](../README.md);
+this file documents the module: its inputs, its outputs, who may do what, and how to run it.
 
 **Nothing here has been planned or applied against a real Google Cloud project.** It has been checked by
 `terraform validate` against the provider's schemas and by `terraform test` against mock providers (see
@@ -82,6 +83,9 @@ To keep those two lines out of your shell history, put them in `backend.hcl` (gi
 
 ## First apply
 
+(The order of the whole first deployment, including Microsoft and the first deploy, is in
+[`../README.md`](../README.md), section 1; these are the Terraform steps in it.)
+
 1. `terraform plan`, then `terraform apply`. Expect the first apply to take a while: creating the Cloud SQL
    instance alone takes several minutes. There is a deliberate 60-second pause after the runtime account's
    grants, because Cloud Run may refuse to create a revision that references a secret in the seconds before
@@ -98,9 +102,11 @@ To keep those two lines out of your shell history, put them in `backend.hcl` (gi
    Actions, Variables (or save them to a file and run `gh variable set --env-file FILE`). They are variables,
    not secrets: none is a credential.
 4. Register the Microsoft redirect URI (`terraform output microsoft_redirect_uri`) on the Entra app
-   registration, put the tenant and client IDs in `terraform.tfvars` (`microsoft_tenant_id`,
-   `microsoft_client_id`, `email_from_address`, `initial_admin_email`) and apply again.
-5. Put the client secret into Secret Manager (below), then run the Deploy workflow.
+   registration and put the client secret into Secret Manager (below).
+5. Put the tenant and client IDs in `terraform.tfvars` (`microsoft_tenant_id`, `microsoft_client_id`,
+   `email_from_address`, `initial_admin_email`), set `microsoft_secret_placeholder = false` (the real value now
+   exists) and apply again. `initial_admin_email` must be set before the first deploy: the migrate job reads it.
+6. Run the Deploy workflow.
 
 ### The Microsoft client secret
 
@@ -113,8 +119,8 @@ printf '%s' 'THE-CLIENT-SECRET-VALUE' | gcloud secrets versions add logistics-tr
 ```
 
 (`terraform output secret_ids` prints the name. The command puts the value in your shell history: write it to
-a file and use `--data-file=FILE` instead if that matters, then delete the file.) Cloud Run refuses to start a revision whose secret has no versions, so Terraform also stores a
-**placeholder** as version 1 (`microsoft_secret_placeholder = true`, the default). It is not a credential. Once
+a file and use `--data-file=FILE` instead if that matters, then delete the file.) Cloud Run refuses to start a
+revision whose secret has no versions, so Terraform also stores a **placeholder** as version 1 (`microsoft_secret_placeholder = true`, the default). It is not a credential. Once
 the real value is added as version 2, set `microsoft_secret_placeholder = false` and apply, so that Terraform
 removes the placeholder and can never put it back as the newest version. **Do not set it to false before the
 real value exists**: the secret would have no version and new instances would not start.

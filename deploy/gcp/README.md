@@ -1,0 +1,776 @@
+# Running LogisticsTracker on Google Cloud
+
+The operations guide for the Google Cloud deployment: how to set it up the first time, how a release works,
+how to roll back, look at logs, run a one-off command, get back in when nobody can sign in, restore from a
+backup and tear it all down. The Compose deployment on a server of your own is a different route, described in
+[`../README.md`](../README.md); use that one if you have a host and would rather run Docker than pay for Google
+Cloud services. The two run the same code and the same database layout, and nothing here changes how Compose
+works.
+
+Where the other documents sit:
+
+| Document | What it is for |
+|---|---|
+| This file | Operating the deployment: first set-up, releases, rollbacks, restores, break-glass, teardown. |
+| [`terraform/README.md`](terraform/README.md) | The Terraform module: every input and output, who may do what, the database and photo details. This guide refers to it rather than repeating it. |
+| [`../../AGENTS.md`](../../AGENTS.md) | The engineering record: why it was built this way (sections 7, 13 and 15). |
+| [`../README.md`](../README.md) | Compose, Microsoft Entra ID and the first administrator in detail, and AI assistant access keys (section 7). |
+
+**Read "What has not been verified" (the last section) before you rely on any of this.** The Terraform module,
+the pipeline and every Google command below have been checked as far as they can be without a Google Cloud
+project, and nothing has been applied to one.
+
+## What you get
+
+```
+people ──► Cloud Run service (one container: Django serves the API and the built web app)
+               ├──► Cloud SQL for PostgreSQL        (through Cloud Run's built-in connector)
+               ├──► Cloud Storage bucket            (equipment photos, private)
+               └──► Secret Manager                  (SECRET_KEY, the database password, the Microsoft client secret)
+
+Cloud Scheduler (every minute) ──► Cloud Run job "worker"  (one pass: reminders, the digest, sending email)
+Cloud Run job "migrate"            (run by the pipeline before every release)
+GitHub Actions ──► Workload Identity Federation ──► deploy account ──► Artifact Registry, the service and the jobs
+```
+
+There is one application image. The service, the `migrate` job and the `worker` job all run it; the jobs only
+override the command. Everything is named from one setting, `name` (default `logistics-tracker`), so with the
+defaults the service is `logistics-tracker`, the jobs `logistics-tracker-migrate` and `logistics-tracker-worker`,
+the database instance `logistics-tracker-db` and the secrets `logistics-tracker-secret-key`,
+`logistics-tracker-database-password` and `logistics-tracker-microsoft-client-secret`.
+
+**Who owns what.** It matters, because the two halves must not undo each other:
+
+| Owner | What | Changed by |
+|---|---|---|
+| Terraform | How things run: memory, CPU, instance counts, environment variables, secrets, the database, the bucket, the accounts and their roles, the schedule. | `terraform apply`, by a person. |
+| The deploy pipeline | Which image runs, and which revision takes traffic. | A push to `main` (the Deploy workflow), or you, to roll back. |
+
+Terraform ignores the image and the traffic, so an apply never reverts a deploy or a rollback; the pipeline
+changes nothing else, so a deploy never reverts a setting. The one consequence to remember: a setting changed with
+Terraform makes a new revision that takes **no traffic** until the Deploy workflow next runs (traffic is pinned to
+a named revision). After changing the service's settings, run the Deploy workflow.
+
+## Commands in this guide
+
+The commands assume these three shell variables, set once in the shell you work in. Use the same values you give
+Terraform (`project_id`, `region`, `name`):
+
+```sh
+PROJECT_ID=your-project-id
+REGION=asia-southeast1
+NAME=logistics-tracker
+```
+
+`OWNER/REPO` stands for the GitHub repository (`github_repository`), written without any real name. Commands are
+for a POSIX shell (Linux, macOS, Git Bash, Cloud Shell). They were checked against `gcloud` 595.0.0: every flag
+used here exists in that version's `--help`, and nothing was run against a real project.
+
+## 1. First deployment
+
+### What you need
+
+- A Google Cloud project that holds only this application, with billing linked. (The runtime account's
+  `roles/cloudsql.client` is granted on the whole project, which is why the project should be its own.)
+- On your machine: `gcloud` (signed in as someone who may create all of this; on a project of its own, Owner is
+  the usual shortcut), Terraform 1.9 or newer (the module is checked with 1.17.3), and `git`. `gh` (GitHub's
+  command-line tool) is optional and saves some clicking.
+- Administrator rights on the GitHub repository (to set variables and, if you want them, environment rules) and an
+  Entra ID administrator (to create the app registration; section 1.5).
+- The repository on GitHub with its default branch `main`. Nothing deploys from a pull request, another branch or
+  a fork.
+
+### The order, and why
+
+The order matters. Doing it as listed means nothing is created twice, nothing fails for a reason you could not have
+known, and nobody can sign in to a half-built site:
+
+1. Bootstrap the project and a place for Terraform's state.
+2. `terraform apply` with a placeholder image. This creates everything and prints the addresses you need next.
+3. Give GitHub the repository variables Terraform printed.
+4. Register the sign-in address with Microsoft, and put Microsoft's client secret into Secret Manager.
+5. `terraform apply` again with the Microsoft settings and the first administrator's email. The email has to be in
+   place **before** the first deploy, because the `migrate` job reads it when it creates the first administrator.
+6. Run the Deploy workflow. The first real image is built, migrated, tested and put live.
+7. Sign in as the first administrator.
+
+### 1.1 Bootstrap
+
+Two things cannot be made by the module, because Terraform needs them before it can start. Do both once, by hand.
+
+```sh
+gcloud auth login
+gcloud config set project "$PROJECT_ID"
+gcloud auth application-default login        # the credentials Terraform uses
+
+# (a new project) create it, then link billing; or do both in the console
+# gcloud projects create "$PROJECT_ID"
+# gcloud billing projects link "$PROJECT_ID" --billing-account=BILLING_ACCOUNT_ID
+
+# 1. The APIs Terraform needs in order to enable the others and to read the project
+gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleapis.com \
+  iam.googleapis.com --project "$PROJECT_ID"
+
+# 2. A bucket for Terraform's state: private, and versioned so an old state can be recovered
+gcloud storage buckets create "gs://$PROJECT_ID-tfstate" --project "$PROJECT_ID" --location "$REGION" \
+  --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update "gs://$PROJECT_ID-tfstate" --versioning
+```
+
+**The state holds secrets.** The generated `SECRET_KEY` and the database password are in it in plain text. Keep the
+state bucket private, versioned and readable only by the people who run Terraform; never put it in the photo bucket.
+
+### 1.2 First apply
+
+```sh
+cd deploy/gcp/terraform
+cp terraform.tfvars.example terraform.tfvars         # git ignores it
+$EDITOR terraform.tfvars                              # at least project_id and github_repository
+terraform init -backend-config="bucket=$PROJECT_ID-tfstate" -backend-config="prefix=$NAME"
+terraform plan
+terraform apply
+```
+
+`github_repository` is `OWNER/REPO`. Set `github_repository_id` as well (the repository's numeric ID: `gh api
+repos/OWNER/REPO --jq .id`), which stops a different repository that someone later creates under the same name from
+being trusted. Every other input has a default; `terraform/README.md` lists them, and the ones you are most likely
+to change are `region`, `database_tier`, `min_instances` and `max_instances`. **Read the plan's warning about the
+default database tier** (`db-g1-small` is a shared-core machine that is not covered by the Cloud SQL service
+level agreement; section 10).
+
+Expect the first apply to take a while: creating the Cloud SQL instance alone takes several minutes, and there is a
+deliberate 60-second pause after the runtime account's grants. When it finishes:
+
+- The service and both jobs exist and run Google's "hello" container (`placeholder_image`). The service's address
+  shows Google's placeholder page until the first deploy replaces it.
+- **Cloud Scheduler starts the worker job every minute, and every execution fails until the first deploy**,
+  because the placeholder image cannot run it. That is expected and harmless. (To avoid the noise set
+  `worker_schedule_enabled = false` for this first apply and back to `true` after the first deploy; the default is
+  `true` because forgetting to turn it back on would mean no email is ever sent.)
+- Nobody can sign in yet: Microsoft is not set up.
+
+Keep the output close:
+
+```sh
+terraform output -raw github_repository_variables     # step 1.3
+terraform output -raw microsoft_redirect_uri          # step 1.4
+terraform output service_url
+```
+
+### 1.3 The GitHub repository variables
+
+The Deploy workflow reads nine **repository variables** (Settings, Secrets and variables, Actions, Variables tab).
+They are variables, not secrets: none is a credential. Terraform prints them all, one `NAME=value` per line:
+
+```sh
+VARS=$(mktemp) && terraform output -raw github_repository_variables > "$VARS" \
+  && gh variable set --env-file "$VARS" -R OWNER/REPO; rm -f "$VARS"
+```
+
+(or paste the lines into the web page one by one; the `mktemp` line suits Linux, macOS and Cloud Shell, and a
+native Windows `gh` cannot read a Git Bash `/tmp` path). They must be **repository** variables, not environment
+variables: the workflow's `if:` conditions read them before any environment is chosen.
+
+| Variable | What it is | Used for |
+|---|---|---|
+| `GCP_PROJECT_ID` | The project ID. | Everything. **While it is unset the deploy job is skipped**, not failed, and the run's summary says why. |
+| `GCP_REGION` | The region of Cloud Run and Artifact Registry. | `gcloud` calls and the image address. |
+| `GCP_WORKLOAD_IDENTITY_PROVIDER` | The full name of the Workload Identity provider (`projects/NUMBER/locations/global/workloadIdentityPools/github/providers/github-actions`). | How GitHub proves who it is to Google. |
+| `GCP_SERVICE_ACCOUNT` | The deploy service account's email (`NAME-deploy@PROJECT_ID.iam.gserviceaccount.com`). | The account the workflow acts as. |
+| `GCP_ARTIFACT_REPOSITORY` | The Artifact Registry repository's ID (not its path): equal to `name`. | The image is `REGION-docker.pkg.dev/PROJECT_ID/GCP_ARTIFACT_REPOSITORY/app:COMMIT_SHA`. |
+| `GCP_SERVICE` | The Cloud Run service's name. | What the release script updates. |
+| `GCP_MIGRATE_JOB` | The migrate job's name. | Run before every release. |
+| `GCP_WORKER_JOB` | The worker job's name. | Pointed at the new image last. |
+| `GCP_CANDIDATE_TAG` | The traffic tag the new revision gets for its smoke test (default `candidate`). | Must equal Terraform's `candidate_tag`: the tag's address is in `ALLOWED_HOSTS`, and Django answers any other host name with `400`. |
+
+Then, optionally, protect the deploy. The workflow's deploy job declares the environment `production`, and the
+Workload Identity provider only accepts a token from a job that does. GitHub creates the environment on the first
+run if it does not exist; create it first (Settings, Environments) if you want **required reviewers** on it, so a
+person has to approve each deploy, or a rule that only `main` may deploy to it. Also protect `main` itself with
+required reviews and the CI checks (section 11 says why this is the real gate).
+
+### 1.4 Microsoft sign-in
+
+Sign-in and email use one Entra app registration. Sections 2 and 3 of [`../README.md`](../README.md) walk through it
+(single tenant, the `Mail.Send` application permission and restricting it to one mailbox). Here the differences are
+the address and where the secret goes.
+
+1. **Register the redirect URI.** On the app registration, Authentication, add a **Web** platform with the exact
+   value of `terraform output -raw microsoft_redirect_uri` (the public address plus `/api/auth/microsoft/callback`).
+   Microsoft refuses sign-in from an address that is not listed. Register it again if `public_base_url` or
+   `custom_domain` ever changes.
+2. **Put the client secret into Secret Manager.** Create a client secret on the app registration and copy its
+   **value** (not the *Secret ID*), which Microsoft shows once:
+
+   ```sh
+   printf '%s' 'THE-CLIENT-SECRET-VALUE' | gcloud secrets versions add "$NAME-microsoft-client-secret" \
+     --data-file=- --project "$PROJECT_ID"
+   ```
+
+   That line puts the value in your shell history. To avoid it, write the value to a file outside the repository,
+   use `--data-file=THAT-FILE`, and delete the file. The value never goes into Terraform, its state or git.
+3. Note the secret's **expiry date**. Sign-in and email stop working the day it expires (section 8 says what to
+   do), so put a reminder in a calendar.
+
+### 1.5 Second apply: Microsoft and the first administrator
+
+Add to `terraform.tfvars`:
+
+```hcl
+microsoft_tenant_id          = "DIRECTORY-TENANT-ID"
+microsoft_client_id          = "APPLICATION-CLIENT-ID"
+email_from_address           = "logistics@your-domain"     # a real mailbox in your tenant
+initial_admin_email          = "first.admin@your-domain"   # who may sign in first
+microsoft_secret_placeholder = false                        # only now that the real value exists
+```
+
+then `terraform apply`. About the last line: Cloud Run cannot start a revision whose secret has no versions, so
+Terraform stored a harmless placeholder as version 1. Now that the real value is version 2, setting this to `false`
+removes the placeholder so Terraform can never put it back as the newest version. **Never set it to `false` before
+the real value exists.**
+
+The environment change creates a new revision of the placeholder service, which is fine: nothing has been deployed
+yet, so nothing is pinned.
+
+### 1.6 First deploy
+
+Run the Deploy workflow: push any commit to `main`, or Actions, Deploy, *Run workflow* on `main`, or
+`gh workflow run deploy.yml --ref main -R OWNER/REPO`. It runs CI, builds the image, pushes it to Artifact
+Registry, then runs the release described in section 2. This is the first time the `migrate` job really runs: it
+applies the migrations, adds the default roles and lists, and invites `initial_admin_email` as the first
+administrator. When it finishes, the service's address (the *Deploy to Google Cloud* job's environment link, or
+`terraform output service_url`) shows the application, and the worker job's executions start to succeed.
+
+### 1.7 Sign in
+
+Open the address and choose *Sign in with Microsoft* with the account named in `initial_admin_email`. Then invite
+everyone else under *Users*, as in section 3 of [`../README.md`](../README.md). Check that things work:
+
+```sh
+sh deploy/gcp/smoke.sh "$(terraform -chdir=deploy/gcp/terraform output -raw service_url)"    # 9 checks; from the repository root
+gcloud run jobs executions list --job "$NAME-worker" --region "$REGION" --limit 5             # recent ones should be succeeded
+```
+
+Then use the app to make something that sends an email, and look at *Email outbox* (administrators): a message
+that went out is `sent`, one that did not shows its last error.
+
+## 2. Releasing
+
+**Every push to `main` is tested and deployed.** The Deploy workflow (`.github/workflows/deploy.yml`) calls the CI
+workflow, and when CI passes it builds the image, tags it with the full commit SHA, pushes it, and runs
+`deploy/gcp/release.sh IMAGE`. A push that changes only Markdown files, `docs/` or the Dependabot file starts
+nothing at all. One deploy runs at a time and a running one is never cancelled (a half-cancelled migration or
+traffic move is the dangerous case); a newer push waits its turn.
+
+`release.sh` is the whole release, in order, and each step says what a failure leaves behind:
+
+| Step | If it fails |
+|---|---|
+| 1. Read which revisions serve traffic now. | Nothing was changed. |
+| 2. Run the `migrate` job on the new image, and wait. | No new revision exists; the previous one keeps serving. Migrations that ran stay applied, which is safe because every migration is written to work under the previous release (section 7 of `../../AGENTS.md`). |
+| 3. Create the new revision with **no traffic** and a tag (`candidate`). | The previous revision keeps serving. |
+| 4. Smoke-test the candidate at its tag's address (`smoke.sh`, 9 checks). | Traffic never moved. The candidate stays tagged and untouched, so you can look at it. |
+| 5. Move 100% of the traffic to it. | The script puts traffic back on the previous revision. |
+| 6. Smoke-test the live address. | **Traffic is moved back to the previous revision automatically.** |
+| 7. Point the worker job at the new image. | The new revision already serves; only the worker lags until the next deploy, and the run is red so you notice. |
+
+The run's summary page lists the image, the revision, the live address and what happened to traffic. The previous
+revision therefore keeps serving unless the new one passed its tests at both addresses.
+
+**Run it again** with *Re-run failed jobs* in Actions, or `gh workflow run deploy.yml --ref main -R OWNER/REPO`.
+
+**Changing a Terraform setting.** Edit `terraform.tfvars`, `terraform plan`, `terraform apply`, then run the Deploy
+workflow, so that a revision carrying the new setting takes traffic (a deploy makes its new revision from the
+service's current settings, which include Terraform's change; see "What has not been verified"). A change to the
+database, the bucket or the accounts needs no deploy. Never change a service's memory or environment with `gcloud`:
+Terraform would revert it at its next apply.
+
+**Deploying by hand**, if GitHub is unavailable. It does the same as the workflow, from your machine, as an account
+that may update the service and the jobs (Owner on the project will do). It needs Docker, `gcloud`, `jq` and
+`curl`:
+
+```sh
+gcloud auth configure-docker "$REGION-docker.pkg.dev"
+IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$NAME/app:$(git rev-parse HEAD)"     # GCP_ARTIFACT_REPOSITORY is $NAME
+docker build -f deploy/gcp/Dockerfile -t "$IMAGE" .                              # from the repository root
+docker push "$IMAGE"
+GCP_PROJECT_ID=$PROJECT_ID GCP_REGION=$REGION GCP_SERVICE=$NAME GCP_MIGRATE_JOB=$NAME-migrate \
+  GCP_WORKER_JOB=$NAME-worker GCP_CANDIDATE_TAG=candidate sh deploy/gcp/release.sh "$IMAGE"
+```
+
+(Run it only from a commit that has passed CI. `release.sh` exits 0 when done, 1 when a step failed and 2 for bad
+settings.)
+
+## 3. Rolling back
+
+If a release is live and wrong, move traffic back to a revision that was good. Traffic moves at once and Cloud Run
+does not run its health checks again, so check the revision is one that really worked.
+
+```sh
+gcloud run revisions list --service "$NAME" --region "$REGION" --limit 10        # newest first
+gcloud run services describe "$NAME" --region "$REGION" --format='yaml(status.traffic)'   # who serves now
+gcloud run services update-traffic "$NAME" --to-revisions=REVISION_NAME=100 --region "$REGION" --project "$PROJECT_ID"
+```
+
+`release.sh` prints this exact command (with the previous revision filled in) when it rolls back by itself. To go
+forward again, `gcloud run services update-traffic "$NAME" --to-latest ...` or simply deploy.
+
+Four things to know:
+
+- **The next push deploys forward again**, possibly the same broken code. Revert the commit on `main` (or fix it)
+  before anything else is pushed, or the rollback lasts only until then.
+- **The database does not roll back**, and need not: every migration is written to work under the release before
+  it (add first, remove in a later release), so the previous code runs on the new schema. A migration that was not
+  written that way is a bug, and the test `test_migration_safety.py` exists to stop it reaching `main`. If a
+  release's data change is itself the problem, that is a restore (section 9), not a rollback.
+- **The worker job still runs the new image.** If the problem is in the worker, or the new code must not run at
+  all, point it back too: `gcloud run jobs update "$NAME-worker" --image OLD_IMAGE --region "$REGION"`. The image
+  of any commit is `$REGION-docker.pkg.dev/$PROJECT_ID/$NAME/app:FULL_COMMIT_SHA`. Artifact Registry keeps the 20
+  newest images whatever their age, and deletes untagged ones after 7 days and anything else after 90 days; a
+  revision whose image has been cleaned away cannot start new instances, so roll back to a recent one.
+- A rollback is not a setting change: Terraform will not undo it.
+
+## 4. Looking at it
+
+**Is it up?** `curl -s https://ADDRESS/api/health` answers `200` with a small JSON body when the application can
+reach the database. (Use `/api/health`, not `/healthz`: Cloud Run reserves some paths that end in `z`.)
+
+**Revisions and traffic**
+
+```sh
+gcloud run revisions list --service "$NAME" --region "$REGION" --limit 10
+gcloud run services describe "$NAME" --region "$REGION"
+```
+
+**Logs.** The application writes to standard output and Cloud Run collects it (the gunicorn access log has the
+method, path and status, and leaves the query string out; the worker logs one line per pass).
+
+```sh
+gcloud run services logs read "$NAME" --region "$REGION" --limit 100
+gcloud run services logs read "$NAME" --region "$REGION" --freshness 1h --log-filter='severity>=ERROR'
+gcloud run jobs logs read "$NAME-worker" --region "$REGION" --limit 50
+gcloud run jobs logs read "$NAME-migrate" --region "$REGION" --limit 100 --order asc
+```
+
+or `gcloud logging read 'resource.type=cloud_run_revision AND resource.labels.service_name='"$NAME" --project
+"$PROJECT_ID" --limit 50`; for a job, `resource.type=cloud_run_job` and `resource.labels.job_name`. Google documents
+the label that names the execution as `labels.execution_name`. Logs are kept for Cloud Logging's retention period
+(see the project's `_Default` log bucket), not for ever.
+
+**Jobs**
+
+```sh
+gcloud run jobs executions list --job "$NAME-worker" --region "$REGION" --limit 10
+gcloud run jobs executions describe EXECUTION_NAME --region "$REGION"
+```
+
+The worker should show a new execution every minute and nearly all `succeeded`. A run of failures means it is
+broken (section 12); a missing run means the Scheduler job is paused or disabled
+(`gcloud scheduler jobs describe "$NAME-worker" --location "$REGION"`).
+
+**Not set up by Terraform, and worth adding**: an uptime check on `/api/health`, an alert on failed worker
+executions, and a billing budget with an alert. Nobody is told when the site is down unless you add these.
+
+## 5. One-off commands
+
+There is no shell on Cloud Run. A management command runs as a **Cloud Run job execution**: start one of the two
+existing jobs with different arguments. The image's entry point is the application, so an execution is
+`python manage.py <command>`; the container's command is part of the job, so only its **arguments** can be replaced
+for one run (`--args`).
+
+| Job | Its command | Use it for |
+|---|---|---|
+| `NAME-worker` | `python` | Any command: `--args=manage.py,COMMAND,...`. |
+| `NAME-migrate` | `sh -c` | Re-running `migrate` and `seed_defaults` (the job's own arguments), or a command given as one string. |
+
+```sh
+# migrations and the seed step, as the pipeline runs them
+gcloud run jobs execute "$NAME-migrate" --region "$REGION" --wait
+
+# what the migration state is
+gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait --args=manage.py,showmigrations
+
+# stray photo files that no row refers to: list first, and read the list before deleting anything
+gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait --args=manage.py,prune_item_images,--dry-run
+
+# a Python statement: the statement has commas, so choose another separator for the list with ^#^
+gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait \
+  '--args=^#^manage.py#shell#-c#from apps.accounts.models import User; print(User.objects.count())'
+```
+
+Read the output with the job's logs (section 4). A few rules:
+
+- **`gcloud` has one way to put commas in a list value**: start the value with `^X^`, where `X` is a character that
+  does not appear in your values, and separate the items with it (`^#^a#b,c` is two items, `a` and `b,c`). A
+  Python statement with a comma, or an argument with a space, needs it, and the whole `--args=...` quoted. In
+  PowerShell and `cmd.exe` the caret is itself an escape character and needs more of them (Google's `gcloud topic
+  escaping` page); use Cloud Shell or Git Bash if that gets awkward.
+- **`--update-env-vars KEY=VALUE`** sets variables for this execution only.
+- An execution has the job's task timeout (300 seconds for the worker job, 900 for the migrate job); add
+  `--task-timeout=900s` for a longer one. It is **not retried** (`max_retries` is 0), and it may run at the same
+  time as a scheduled worker pass, which is safe: passes are written to overlap.
+- Nothing you pass is secret. The arguments and variables are recorded with the execution, and Cloud Audit Logs may
+  keep them, so never put a password or a key in them unless section 8 says so and you accept what it says.
+- Whoever may do this may run **any** Django code against the production database. It is a production access
+  right; give it as carefully as the database itself (section 11).
+
+**Connecting to the database yourself** (to look, never as a habit): the Cloud SQL Auth Proxy, authorised by your
+own Google account, which needs `roles/cloudsql.client` and `roles/secretmanager.secretAccessor` (Owner has both).
+The database has a public address with no authorised networks, so nothing reaches it any other way.
+
+```sh
+cloud-sql-proxy --port 5432 "$PROJECT_ID:$REGION:$NAME-db"      # in one terminal; leave it running
+PGPASSWORD=$(gcloud secrets versions access latest --secret "$NAME-database-password" --project "$PROJECT_ID") \
+  psql "host=127.0.0.1 port=5432 dbname=logistics user=logistics_app sslmode=disable"    # in another
+```
+
+(`sslmode=disable` is about the short hop to the proxy on your own machine; the proxy encrypts the rest. The
+names `logistics` and `logistics_app` are the module's `database_name` and `database_user`. Do not use `gcloud sql
+connect`: it is meant for authorised networks, which this instance deliberately has none of.)
+
+## 6. Settings and secrets
+
+Every setting the application reads on Cloud Run is an environment variable that Terraform sets, listed in
+`terraform/cloud_run.tf` (`local.plain_env`) and described in `../../.env.example`. To change one, change the
+Terraform input and apply (section 2). The inputs that most often change:
+
+| To do this | Set (in `terraform.tfvars`) |
+|---|---|
+| Fewer cold starts | `min_instances = 1` (costs one idle instance; section 10) |
+| More capacity | `max_instances`, within the database tier's connection limit (the plan refuses a number the tier cannot carry) |
+| A bigger database | `database_tier` (for example `db-custom-1-3840`); Cloud SQL restarts for a few minutes |
+| Switch AI assistant access off | `mcp_enabled = false`, then apply and deploy |
+| Sender name and mailbox | `email_from_name`, `email_from_address` |
+| The first administrator | `initial_admin_email` (only matters while no active administrator exists) |
+
+**Rotating a secret** is in `terraform/README.md`, "Rotating a secret". The short version: the Microsoft client
+secret is a new version added with `gcloud secrets versions add` (section 1.4); `SECRET_KEY` and the database password
+are `terraform apply -replace=random_password.secret_key` / `random_password.database`, each followed by the
+Deploy workflow. Secrets are read when an instance starts (the `latest` version), so a new value reaches a running
+service only when its instances are replaced, which a deploy does.
+
+## 7. Sizing: connections and memory
+
+Raising `max_instances`, `gunicorn_workers` or `gunicorn_threads` raises the number of database connections the
+service may hold, and the plan refuses a combination the tier cannot carry:
+
+    max_instances x (workers x threads) + 2 (the jobs) + 10 (headroom)  must not exceed  max_connections
+
+With the defaults (2 workers x 4 threads) that is at most 1 instance on `db-f1-micro`, 4 on the default
+`db-g1-small` and 11 on a 3.75 GB tier; `terraform/README.md`, "Database connections", has the table. Memory is
+the same kind of limit: each worker may decode one photo at a time, up to about 425 MB at the 40-megapixel limit,
+so `memory` (default `2Gi`, at least `1Gi`) and `gunicorn_workers` move together and the plan checks that too. A big
+upload on a small instance is the usual cause of a `503` from an instance that ran out of memory. Cloud SQL's
+maintenance window (Sundays 19:00 UTC by default) restarts the database for about a minute; requests during it
+fail and then recover.
+
+## 8. If nobody can sign in
+
+People have no passwords. A broken Microsoft setup locks everyone out, administrators included. In rising order of
+force; stop at the first that fits.
+
+**The Microsoft client secret expired or is wrong.** Create a new secret on the app registration and add it as a
+new version (section 1.4, step 2). The service reads `latest` when an instance starts, so it reaches users once
+instances are replaced: run the Deploy workflow (a new secret version does not make a new revision by itself, so
+Cloud Run will not replace instances on its own; if GitHub is unavailable, deploy by hand, section 2). Then disable
+the old version: `gcloud secrets versions disable VERSION --secret "$NAME-microsoft-client-secret"`.
+
+**No administrator can sign in, or there is none.** The migrate job creates the first administrator from
+`initial_admin_email`, but only while no **active** administrator exists, and it does so only for an email that is
+new or has a role that is not Admin. Two jobs fix every other case, with no password and nothing opened to the
+internet (run them as in section 5):
+
+```sh
+# See who exists
+gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait \
+  '--args=^#^manage.py#shell#-c#from apps.accounts.models import User; print(list(User.objects.values_list("email", "is_active", "role__name", "microsoft_oid")))'
+
+# Reactivate a person and let them bind to a Microsoft account again (a recreated Microsoft account has a new id)
+gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait \
+  '--args=^#^manage.py#shell#-c#from apps.accounts.models import User; print(User.objects.filter(email__iexact="person@your-domain").update(is_active=True, microsoft_oid=None))'
+```
+
+(`microsoft_oid=None` is "invitation pending": the next successful sign-in with that email binds it afresh.)
+To make a **new** person the administrator, set `initial_admin_email` to them, `terraform apply`, and run the
+migrate job (`gcloud run jobs execute "$NAME-migrate" --region "$REGION" --wait`); this works only while the
+previous administrators are all inactive. Note that it does **not** reactivate a person who is already an
+Administrator but switched off: the output still says "Initial administrator: ..." and nothing changes; use the
+second command for that.
+
+**Last resort: the Django admin and a password.** This is the one route that gives a person a password, and it
+exposes a login page to the internet while it is on. Use it only when Microsoft itself cannot be fixed quickly and
+people must keep working. A session from it also works in the application itself.
+
+1. In `terraform.tfvars` set `enable_django_admin = true`, `terraform apply`, and run the Deploy workflow, so a
+   revision with `ENABLE_ADMIN=true` takes traffic. The admin is then at `https://ADDRESS/django-admin/`.
+2. Create a temporary administrator with a long one-time password (it is recorded with the execution, see
+   section 5, so it must be disposable and never one you use anywhere else):
+
+   ```sh
+   PASSWORD=$(openssl rand -hex 24); echo "$PASSWORD"          # copy it now
+   gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait \
+     --update-env-vars "DJANGO_SUPERUSER_PASSWORD=$PASSWORD" \
+     --args=manage.py,createsuperuser,--noinput,--email,you@your-domain,--display_name,Break-glass
+   ```
+
+3. Sign in at `/django-admin/` with that email and password, and do what must be done (invite people, edit a user).
+4. **Afterwards**, switch the account off (`update(is_active=False)` as above), set `enable_django_admin = false`,
+   apply, and deploy. Delete the execution if you like (`gcloud run jobs executions delete EXECUTION_NAME --region
+   "$REGION"`); it is not a guarantee that the password is gone from Google's audit logs, which is why it must be
+   one-time.
+
+**A leaked AI assistant access key.** The owner revokes it on their Profile page. If they cannot, an operator
+revokes every active key of a person with a job:
+
+```sh
+gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait \
+  '--args=^#^manage.py#shell#-c#from apps.accounts import services; from apps.accounts.models import AccessToken; print([services.revoke_token(t, t.user) for t in AccessToken.objects.filter(user__email__iexact="person@your-domain", revoked_at__isnull=True)])'
+```
+
+Deactivating the person cuts their keys off too, but reactivating them revives every key that has not expired or
+been revoked. To switch the whole endpoint off, `mcp_enabled = false`, apply, deploy. Section 7 of
+[`../README.md`](../README.md) has the rest of the guidance (what a stolen key can do).
+
+## 9. Backups and restores
+
+**What is backed up, and where.**
+
+| What | Protected by | Kept for |
+|---|---|---|
+| The database | Cloud SQL automated backups, daily in a window that opens at 18:00 UTC (`database_backup_start_time`; 02:00 in Singapore), and point-in-time recovery from the write-ahead log. | 14 backups (`database_retained_backups`); 7 days of log (`database_pitr_retention_days`). When the instance is deleted, a final backup is kept 30 days and the existing automated ones are kept too. |
+| Equipment photos | Object versioning on the photo bucket: a deleted or overwritten photo is kept as a noncurrent version. Cloud Storage's own soft delete (7 days by default) is on top. | Noncurrent versions for 30 days (`photo_noncurrent_retention_days`). |
+| Terraform's state | The state bucket's versioning. | Until you delete it. |
+| The generated secrets | They are in Terraform's state, and Secret Manager keeps versions. | |
+
+`deploy/backup.sh` and `deploy/restore.sh` are for the Compose deployment only. They do not touch Cloud SQL or
+Cloud Storage.
+
+**What these do not protect against.** Versioning does not survive someone deleting the bucket or the project, or
+disabling versioning (an account with `roles/storage.admin` can), and the Cloud SQL backups belong to the same
+project as the instance. There is no copy in another project or region. If the photos or the database matter that
+much, add a scheduled copy to a second project; Terraform does not build one. A database restore is also not
+selective: it returns **all** of the database to the chosen moment.
+
+**Before a risky release** (a large migration, say), take a backup you can name:
+
+```sh
+gcloud sql backups create --instance "$NAME-db" --description "before RELEASE-NAME" --project "$PROJECT_ID"
+gcloud sql backups list --instance "$NAME-db" --project "$PROJECT_ID"
+```
+
+**Restoring the database to a backup.** This **overwrites all the data** on the instance with the backup's, and
+the instance is unavailable while it runs (some minutes). The site is down for that time, so tell people.
+
+```sh
+# 1. Keep today's state too, in case the restore turns out to be the wrong move
+gcloud sql backups create --instance "$NAME-db" --description "before restoring BACKUP_ID" --project "$PROJECT_ID"
+# 2. Stop the worker from mailing people from a database that is about to change
+gcloud scheduler jobs pause "$NAME-worker" --location "$REGION" --project "$PROJECT_ID"
+# 3. Restore (asks to confirm)
+gcloud sql backups restore BACKUP_ID --restore-instance "$NAME-db" --project "$PROJECT_ID"
+# 4. The restored schema may be older than the code: apply any missing migrations
+gcloud run jobs execute "$NAME-migrate" --region "$REGION" --wait
+# 5. Put the Scheduler job and the backup settings back as Terraform has them
+cd deploy/gcp/terraform && terraform apply
+```
+
+Why step 5: Google documents that restoring resets the instance's backup configuration to the defaults, and
+Terraform re-applies its own; the same apply sets the Scheduler job back to running. If the application cannot
+reach the database after a restore, the database user's password may have gone back to the one in the backup;
+`terraform apply -replace=google_sql_user.app` sets it to the current secret (not tried). A backup of an **older
+release's** schema restores an older schema, and step 4 brings it forward.
+
+**Restoring to a moment in time** (point-in-time recovery, for example "just before the bad import at 10:42"). It
+always makes a **new** instance; it never rewinds the live one:
+
+```sh
+gcloud sql instances clone "$NAME-db" "$NAME-db-recovered" --point-in-time '2026-12-14T02:41:00.000Z' --project "$PROJECT_ID"
+```
+
+The time is UTC, in RFC 3339, and must be inside the retention window. Connect to the clone with the Auth Proxy
+(section 5, using its own connection name) and look. To bring the whole database to that moment, back the clone up
+and restore that backup onto the live instance, which is the procedure above with `--backup-instance`:
+
+```sh
+gcloud sql backups create --instance "$NAME-db-recovered" --project "$PROJECT_ID"
+gcloud sql backups list --instance "$NAME-db-recovered" --project "$PROJECT_ID"
+gcloud sql backups restore BACKUP_ID --restore-instance "$NAME-db" --backup-instance "$NAME-db-recovered" --project "$PROJECT_ID"
+```
+
+To bring back only some rows, copy them out of the clone with `pg_dump` and `psql` instead. Delete the clone when
+you finish (`gcloud sql instances delete "$NAME-db-recovered"`; if it refuses because deletion protection came
+with the copy, `gcloud sql instances patch "$NAME-db-recovered" --no-deletion-protection` first). It costs
+money until you do. Google limits how many restores an instance may take in a short period (three in 30
+minutes, at the time of writing), so do not try them in a hurry.
+
+**Restoring photos.** A photo the application deleted is kept as a noncurrent version for 30 days:
+
+```sh
+gcloud storage ls --all-versions "gs://$PROJECT_ID-$NAME-photos/items/ITEM_ID/"      # default bucket name; see terraform output photo_bucket
+gcloud storage cp "gs://BUCKET/items/ITEM_ID/FILE#GENERATION" "gs://BUCKET/items/ITEM_ID/FILE"
+```
+
+A deleted photo's database row is gone too, so the restored file reaches the application only if the row is
+restored from a database backup. On its own it is an orphan that `prune_item_images` would delete.
+
+**Keeping the database and the photos in step.** They are separate, and a restore of one does not touch the other.
+After restoring the database to an earlier time, a photo uploaded since then is a file with no row (an orphan,
+harmless; `prune_item_images --dry-run` lists it), and a photo deleted since then is a row whose file may be
+missing (it is listed and will not load; delete it in the application and upload it again, or restore the file
+from its noncurrent version).
+
+## 10. Cold starts and cost
+
+**Cold starts.** At `min_instances = 0` (the default) nothing runs when nobody is using the site, and the first
+request after a quiet spell waits while Cloud Run starts an instance, Django starts, and the database connection is
+made: several seconds, with extra start-up CPU on (`startup_cpu_boost`). The start-up probe allows two minutes.
+`min_instances = 1` removes the wait for the price of one instance's idle time. For a site used a few times an
+hour by a committee, the default is the right one; consider `1` if people complain, or while an event makes the
+site busy. The worker is a job, not an instance, so it is not affected by this.
+
+**What costs money while nobody is using it** (the figures change; use Google's pricing calculator for the
+current ones, none is written here):
+
+- **The Cloud SQL instance** runs all the time and is nearly all of the bill. It is the cheapest tier by default:
+  shared-core, no service level agreement, enough for a few dozen people. For a site people depend on, use
+  `db-custom-1-3840` or larger (`database_tier`), and think about `database_availability_type = "REGIONAL"`
+  (a standby in another zone, about twice the price). Its disk, its backups and its point-in-time logs are charged too.
+- **Cloud Run instances kept warm** (`min_instances` above 0), and CPU or memory used while requests are served.
+- **The photo bucket's storage**, including the noncurrent versions it keeps for 30 days.
+- **Secret Manager** (three secrets) and **Artifact Registry** storage (the cleanup policies keep it small).
+- **Cloud Scheduler**'s one job, normally inside its free allowance, and **network traffic out** of Google Cloud.
+
+Set a billing budget with an alert on the project; Terraform does not create one.
+
+## 11. Security notes
+
+- **The service is public.** `allUsers` has `roles/run.invoker`, because the application signs people in itself
+  (Microsoft, invite-only) and refuses every API call without a session. Apart from the sign-in endpoints, the web
+  app's own files and `/api/health`, the only endpoint that answers without a session is the AI assistant endpoint
+  `/api/mcp`, and that answers only to a personal access key. To close
+  the service to the internet, set `allow_public_access = false` and give the people who need it `roles/run.invoker`
+  (the smoke test then needs an identity token in `SMOKE_HEADER`). An organisation policy that limits sharing to
+  your own domain refuses `allUsers`; `allow_public_access = false` is the way through.
+- **No keys anywhere.** GitHub reaches Google through Workload Identity Federation: a short-lived token, accepted
+  only for this repository, the `main` branch and the `production` environment (`terraform output
+  workload_identity_attribute_condition` prints the exact condition). No service account key exists, and the
+  pipeline has no secrets, only variables. The photo bucket and the database take the runtime account's identity
+  (Application Default Credentials and the Cloud SQL connector), not keys.
+- **Whoever can deploy can run code as the application.** A push to `main` that passes CI becomes the running
+  application, which can read the database password, `SECRET_KEY`, the Microsoft secret and every photo. So the
+  real gate on production is **who may merge to `main`** (use branch protection with required reviews and CI),
+  and, if you want a second person, required reviewers on the `production` environment. The deploy account itself
+  is narrow: it cannot read a secret, cannot change who may call the service, and may act only as the runtime
+  account. The same goes for anyone who may run a job with other arguments (section 5): treat that as database access.
+- **The worker's trigger is narrower still.** The Scheduler account holds `roles/run.invoker` on the worker job,
+  which allows starting it but not overriding its arguments, so it cannot be made to run anything else.
+- **The database has a public address but no authorised networks**, so no connection from the internet is
+  possible; it takes TLS only (`ENCRYPTED_ONLY`) and is reached through a connector that checks IAM. Deletion
+  protection is on, in Terraform and in Cloud SQL itself.
+- **Photos are private** in every way Cloud Storage can say so (uniform access, public access prevention enforced,
+  no CORS), and only the runtime account can read them. Browsers never see the bucket; the application serves each
+  photo after checking the person's permission.
+- **The state bucket holds secrets** (section 1.1). Restrict it to the people who run Terraform.
+- **Cookies and headers.** Production runs with `DEBUG=false`, HTTPS-only cookies and the same security headers as
+  the Compose deployment's Caddy. The Django admin is off unless `enable_django_admin` is set.
+- **AI assistant keys.** Section 7 of [`../README.md`](../README.md) and `../../docs/mcp.md` cover what a key can do.
+  On Cloud Run the per-key rate limit (`MCP_RATE_LIMIT_PER_MINUTE`, 120 by default) is counted in each gunicorn
+  worker's own memory, so the real ceiling is about that figure times two workers times the number of running
+  instances. It is a brake, not a quota. A shared cache would make it exact; none is deployed.
+
+## 12. Troubleshooting
+
+All of these are what the code and Google's documentation predict; none was observed on a real project.
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| The Deploy run says "Deployment is not set up". | `GCP_PROJECT_ID` is not a repository variable. | Section 1.3. |
+| "These repository variables are not set: ..." | One of the nine is missing. | `terraform output -raw github_repository_variables`. |
+| The *Authenticate to Google Cloud* step is refused. | The token does not meet the provider's attribute condition: another repository, a branch other than `main`, or a job without `environment: production`. | `terraform output workload_identity_attribute_condition`; check `github_repository`, `github_branch`, `github_environment`. |
+| The release stops at the migrate job. | A migration failed. | Read `gcloud run jobs logs read "$NAME-migrate" --region "$REGION"`. The previous revision still serves. Fix forward, push again. |
+| The candidate's smoke test fails with `400`. | The candidate's host name is not in `ALLOWED_HOSTS`: `GCP_CANDIDATE_TAG` differs from Terraform's `candidate_tag`, the service `name` is too long for the address, or `gcloud` reports a different form of the tag address. | Compare `terraform output allowed_hosts` with the address in the log. |
+| The candidate's smoke test fails with `503`, `504` or times out. | The new revision cannot start: it cannot reach the database, `DB_PASSWORD` does not match, or a secret has no usable version or the runtime account cannot read it. | `gcloud run services logs read "$NAME" --region "$REGION" --limit 100`; section 6 on secrets. |
+| The service shows Google's "hello" page. | No real deploy has finished yet. | Run the Deploy workflow. |
+| Every worker execution fails. | Before the first deploy, expected. After it, the job failed: read its log. | `gcloud run jobs executions list --job "$NAME-worker" --region "$REGION"`, then the logs. |
+| Microsoft says the redirect URI does not match (AADSTS50011). | The Entra app registration lacks the exact address, or the site is reached at a different address. | Register `terraform output -raw microsoft_redirect_uri`; set `custom_domain` if you use another domain. |
+| Microsoft says the client secret is invalid (AADSTS7000215). | The secret's *Secret ID* was stored instead of its *value*, or it expired. | Section 8, first case. |
+| Sign-in succeeds at Microsoft and the application says you are not invited. | The email is not in *Users*. | Invite it (as an administrator), or section 8. |
+| Sign-in looks fine and drops you back at the sign-in page, or a form fails with `403`. | The address in the browser is not `PUBLIC_BASE_URL` (a custom domain without `custom_domain` set). | Set `custom_domain` (or `public_base_url`), apply and deploy. |
+| No email arrives. | The worker is failing or paused, `email_from_address` or the `Mail.Send` permission is wrong. | *Email outbox* in the application shows each message's last error; check the worker's executions. |
+| A photo upload fails with `403` or `Permission denied`. | The runtime account cannot reach the bucket, or `MEDIA_BACKEND` is not `gcs`. | Terraform sets both; look for drift, `terraform plan`. |
+| Big uploads get a `503`. | The instance ran out of memory. | Raise `memory` (section 7), apply, deploy. |
+| `FATAL: remaining connection slots are reserved ...` in the logs. | More connections than the database tier allows. | Lower `max_instances` or raise `database_tier`; the plan normally refuses this. |
+| A change to a setting did nothing. | The new revision takes no traffic until a deploy. | Run the Deploy workflow (section 2). |
+
+## 13. Custom domain
+
+Set `custom_domain` to make the application treat a domain as its own address: it becomes `PUBLIC_BASE_URL`, joins
+`ALLOWED_HOSTS` and `CSRF_TRUSTED_ORIGINS`, and the run.app address keeps working. That alone creates nothing, which
+is right when something else answers for the domain. To have Cloud Run answer for it, also set
+`create_domain_mapping = true`, after verifying the domain for the account that runs Terraform, create the DNS
+records in `terraform output dns_records`, and wait for the certificate (up to an hour).
+
+Cloud Run documents domain mapping as a **preview** feature, available in some regions only, with extra latency and
+none of the load balancer's features. For a production site a global external Application Load Balancer with a
+serverless network endpoint group in front of the service is the supported route; the module does not build it.
+If you do, set `public_base_url` to its address. Either way the Microsoft redirect URI changes: register the new one
+(`terraform output -raw microsoft_redirect_uri`) **before** people use the new address, and renew the old
+registration only when you retire it.
+
+## 14. Teardown
+
+Deletion protection stops a careless `terraform destroy`, and the photo bucket cannot be destroyed while it holds
+objects. To remove everything, deliberately:
+
+1. `deletion_protection = false` in `terraform.tfvars`, then `terraform apply` (it unlocks the Cloud SQL instance, the
+   service and the jobs).
+2. If you mean to lose the photos, empty the bucket, including its old versions:
+   `gcloud storage rm --recursive --all-versions "gs://BUCKET/**"`.
+3. `terraform destroy`.
+
+Cloud SQL keeps a final backup for 30 days and the automated backups that existed, so a deleted database can still
+be restored into a new instance in that time. The enabled APIs stay on. The state bucket is not part of the
+module: delete it by hand if the project goes too. Names are not free again at once: a Cloud SQL instance name
+cannot be reused for about a week, and a Workload Identity pool or provider ID not for 30 days. Remove the GitHub
+repository variables and the Entra redirect URI as well.
+
+## What has not been verified
+
+None of this has met a real Google Cloud project. Be careful on the first real run, and expect to correct this
+guide from what you see.
+
+**What was checked.** The image built (`docker build -f deploy/gcp/Dockerfile .`) and run as Cloud Run runs it
+(read-only file system, `/tmp` in memory, uid 10001) against a throwaway PostgreSQL (the unix-socket form that
+Cloud SQL uses was checked earlier: `../../AGENTS.md`, section 13), `smoke.sh` against it (10 checks with
+`SMOKE_ALSO_HEALTHZ`), the migrate and worker jobs' exact commands,
+`createsuperuser --noinput` and the `shell -c` statements in section 8, the break-glass toggle (the admin answers
+`200` with `ENABLE_ADMIN=true` and `404` without), the release script's control flow against a fake `gcloud`
+(`deploy/gcp/tests/release.test.sh`), the workflows with `actionlint`, the shell scripts with `shellcheck`, and the
+Terraform with `fmt`, `validate` and `terraform test` against mock providers. Every `gcloud` flag in this guide was
+found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was accepted by its argument parser.
+
+**What was not**, and what to watch:
+
+- **Terraform against Google.** No `plan` or `apply` has run, so a field Google rejects, an API not yet enabled, a
+  quota or an organisation policy is unknown. The first apply will find them; `terraform/README.md` lists the
+  specific doubts (the Cloud Run probes' `Host`, `connector_enforcement = REQUIRED`, `final_backup_config` and
+  point-in-time recovery on a shared-core tier, IAM propagation inside the 60-second pause).
+- **The pipeline against Google**: Workload Identity Federation with GitHub end to end, whether `roles/run.developer`
+  is enough for every command the release runs, and the traffic mechanics: that `--no-traffic` with a tag really
+  leaves traffic where it was once it is pinned, that `update-traffic --to-revisions` moves it, and that a Deploy
+  run after a Terraform setting change makes (or finds) a revision that carries the new setting, also when it is
+  run again on a commit that is already deployed.
+- **Which address `gcloud` reports for a tagged revision.** Terraform puts the predictable one
+  (`TAG---NAME-PROJECTNUMBER.REGION.run.app`) in `ALLOWED_HOSTS`; Google says the deterministic address is the one it
+  shows first, but a longer name that does not fit the 63-character limit has none, and the check is made at
+  plan time only for the tag.
+- **Every command in sections 3, 5, 8 and 9 that changes something in Google**: the job executions with `--args`
+  (the `sh -c` and `python` commands are the job definitions' own, tested only in Docker), `gcloud sql backups
+  restore` (including that the database user's password and the backup configuration come back as described, and
+  `--backup-instance` from a point-in-time clone), `gcloud sql instances clone --point-in-time` on a shared-core
+  tier, restoring a noncurrent photo, the Auth Proxy against an instance with a public address and no authorised
+  networks, and an execution's password override being kept where section 8 says.
+- **Cold-start time, memory and cost** on Cloud Run: the memory arithmetic was measured in Docker (about 840 MB at
+  the worst case in a 1 GiB container), and "several seconds" for a cold start is an estimate, not a measurement.
+- **The Entra side**: the redirect URI, the secret and `Mail.Send` have only been exercised in development.
+- **No monitoring or alerting exists** (section 4), and no load balancer, custom-domain mapping or second region.
