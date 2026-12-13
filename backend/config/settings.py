@@ -4,11 +4,13 @@ All deployment-specific values come from environment variables (see `.env.exampl
 repository root). Nothing secret has a usable default outside DEBUG.
 """
 
+import os
 from pathlib import Path
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
+from config.database import conn_max_age, database_config
 from config.media import media_storage
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -113,10 +115,14 @@ TEMPLATES = [
     },
 ]
 
-DATABASES = {
-    "default": env.db("DATABASE_URL", default="postgres://tracker:tracker@db:5432/tracker"),
-}
-DATABASES["default"]["CONN_MAX_AGE"] = 60
+# Either DATABASE_URL (Compose, dev) or the DB_* variables (Cloud SQL through Cloud Run's unix
+# socket): see config/database.py. Never both.
+DATABASES = {"default": database_config(os.environ)}
+# Connections are reused between requests for DB_CONN_MAX_AGE seconds (default 60), and checked
+# before reuse, so one that went stale while an instance had no CPU (Cloud Run) or after a database
+# restart is replaced instead of failing a request. With gunicorn's threads each thread holds its
+# own connection, so an API instance holds at most workers x threads (deploy/gcp/gunicorn.conf.py).
+DATABASES["default"]["CONN_MAX_AGE"] = conn_max_age(os.environ)
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 # Every request is one transaction: audit rows and queued emails commit (or roll back) together
 # with the change they describe.

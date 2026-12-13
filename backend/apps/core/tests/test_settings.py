@@ -89,3 +89,57 @@ def test_the_spa_middleware_comes_straight_after_common_middleware():
     assert middleware.index(SPA) == middleware.index(COMMON) + 1
     # ...and so before the CSRF check, which a POST to a page must not reach.
     assert middleware.index(SPA) < middleware.index("django.middleware.csrf.CsrfViewMiddleware")
+
+
+def test_database_url_is_still_how_compose_says_where_the_database_is():
+    result = read_settings(
+        "s.DATABASES['default']",
+        DATABASE_URL="postgres://u:p@db.internal:5432/tracker",
+    )
+    assert result.returncode == 0, result.stderr
+    database = json.loads(result.stdout)
+    assert (database["HOST"], database["NAME"], database["USER"]) == (
+        "db.internal",
+        "tracker",
+        "u",
+    )
+    assert database["CONN_MAX_AGE"] == 60
+    assert database["CONN_HEALTH_CHECKS"] is True
+    assert database["ATOMIC_REQUESTS"] is True
+
+
+def test_the_cloud_sql_socket_is_set_with_separate_variables():
+    result = read_settings(
+        "s.DATABASES['default']",
+        DATABASE_URL="",
+        DB_HOST="/cloudsql/p:r:i",
+        DB_NAME="tracker",
+        DB_USER="app",
+        DB_PASSWORD="a/b?c#d%",
+        DB_CONN_MAX_AGE="30",
+    )
+    assert result.returncode == 0, result.stderr
+    database = json.loads(result.stdout)
+    assert database["HOST"] == "/cloudsql/p:r:i"
+    assert database["PASSWORD"] == "a/b?c#d%"
+    assert database["CONN_MAX_AGE"] == 30
+    assert database["CONN_HEALTH_CHECKS"] is True
+    assert database["ATOMIC_REQUESTS"] is True
+
+
+def test_both_ways_of_naming_the_database_stop_start_up():
+    result = read_settings(
+        "1",
+        DATABASE_URL="postgres://u:p@h/db",
+        DB_HOST="/cloudsql/p:r:i",
+        DB_NAME="tracker",
+        DB_USER="app",
+    )
+    assert result.returncode != 0
+    assert "not both" in result.stderr
+
+
+def test_a_bad_connection_age_stops_start_up():
+    result = read_settings("1", DB_CONN_MAX_AGE="soon")
+    assert result.returncode != 0
+    assert "DB_CONN_MAX_AGE" in result.stderr

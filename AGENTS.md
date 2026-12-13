@@ -308,6 +308,25 @@ start-up.
   -w /repo/backend -e DEBUG=true -e DATABASE_URL=postgres://tracker:tracker@db:5432/tracker
   logistics-tracker-api pytest apps/core/tests/test_spa.py -q -p no:cacheprovider`.
 
+### Where the database is (`config/database.py`)
+
+Two ways to say it, and **exactly one** may be used (both, or half of the second, stops start-up):
+
+| Form | Variables | Used by |
+|---|---|---|
+| URL | `DATABASE_URL` (`postgres://user:password@host:5432/name`; blank counts as unset; the default is the dev stack's) | both Compose stacks, the dev stack, CI, the image build's `collectstatic` |
+| Parts | `DB_HOST`, `DB_NAME`, `DB_USER` (all required together), `DB_PASSWORD` (taken exactly as given, no URL encoding), `DB_PORT` (optional) | Cloud Run with Cloud SQL |
+
+For Cloud SQL `DB_HOST` is the **directory** of the unix socket Cloud Run mounts when the instance is attached,
+`/cloudsql/PROJECT:REGION:INSTANCE`; libpq adds the file name `.s.PGSQL.5432` itself, so a value that already
+ends in the socket file is refused with a message saying so. The parts form also sets a `connect_timeout` of 10
+seconds, so a database that is down fails a request quickly instead of holding it until Cloud Run's timeout.
+`DB_CONN_MAX_AGE` (default 60) is how long a connection is reused; `CONN_HEALTH_CHECKS` is always on, so a
+connection that went stale while an instance had no CPU (Cloud Run only gives CPU during a request) or after a
+database restart is replaced before use. With gunicorn's threads each thread holds a connection, so an instance
+holds at most `workers x threads` of them: the arithmetic against Cloud SQL's `max_connections` is in
+`deploy/gcp/gunicorn.conf.py`. `apps/core/tests/test_database_config.py` and `test_settings.py` cover the parsing.
+
 ### Equipment photos (`apps/inventory`)
 
 | File | Role |
@@ -1724,6 +1743,12 @@ Recorded so they can be revisited; none contradict section 2.
 - **A missing `/assets/` or `/brand/` file is a `404`**, where Caddy's `try_files {path} /index.html` would answer
   HTML with a year-long `immutable` header (a tab left open across a release asking for a retired hashed
   chunk would be told to cache an HTML page as JavaScript for a year). Everything else unknown is the shell.
+- **Cloud SQL is named with separate `DB_*` variables, not a URL.** Cloud Run injects a secret as a whole
+  environment variable and cannot splice it into another one, so a `DATABASE_URL` would have to be assembled
+  elsewhere with the password percent-encoded and then live in a plain value that a log line or an error report
+  could print. Separate variables keep the password a secret and out of anything shaped like a URL, and need no
+  encoding. Compose is untouched (`DATABASE_URL` still works exactly as before); setting both is an error, because
+  silently preferring one would be a guess about which database a deployment uses.
 - **An unknown API path is Django's HTML 404, not JSON.** Checked while building this (it was said to be JSON): it
   never was, and nothing depends on it, so it was left alone. The rule that matters is that it is a 404 and not
   the shell.
