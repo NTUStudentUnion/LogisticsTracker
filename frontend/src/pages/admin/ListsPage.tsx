@@ -19,6 +19,7 @@ import {
   Td,
   Th,
 } from "@/components/ui";
+import { DIVISIONS, divisionLabel } from "@/lib/divisions";
 import { useUrlState } from "@/lib/urlState";
 
 const SECTIONS = ["committees", "locations", "conditions"] as const;
@@ -141,6 +142,8 @@ const fieldError = (error: unknown, field: string) =>
 // --- Committees ----------------------------------------------------------------------------------
 function CommitteeDialog({ row, close }: { row: Committee | null; close: () => void }) {
   const [name, setName] = useState(row?.name ?? "");
+  const [fullName, setFullName] = useState(row?.full_name ?? "");
+  const [division, setDivision] = useState<string>(row?.division ?? "");
   const [isOperations, setIsOperations] = useState(row?.is_operations ?? false);
   const [isDefaultOwner, setIsDefaultOwner] = useState(row?.is_default_owner ?? false);
   const [isActive, setIsActive] = useState(row?.is_active ?? true);
@@ -148,6 +151,8 @@ function CommitteeDialog({ row, close }: { row: Committee | null; close: () => v
     () => {
       const body = {
         name,
+        full_name: fullName,
+        division: division as Committee["division"],
         is_operations: isOperations,
         is_default_owner: isDefaultOwner,
         is_active: isActive,
@@ -173,6 +178,27 @@ function CommitteeDialog({ row, close }: { row: Committee | null; close: () => v
         error={fieldError(save.error, "name")}
       >
         <Input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
+      </Field>
+      <Field
+        label="Full name"
+        hint="For example Wellbeing Initiatives Committee. Pickers show this first, and the short name beside it."
+        error={fieldError(save.error, "full_name")}
+      >
+        <Input value={fullName} onChange={(event) => setFullName(event.target.value)} maxLength={120} />
+      </Field>
+      <Field
+        label="Division"
+        hint="Groups the committee in pickers, as on the union's website. Leave it empty for the union as a whole."
+        error={fieldError(save.error, "division")}
+      >
+        <Select value={division} onChange={(event) => setDivision(event.target.value)}>
+          <option value="">No division</option>
+          {DIVISIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </Select>
       </Field>
       <Checkbox
         label="Runs the store room"
@@ -327,6 +353,11 @@ export function ListsPage() {
           noun="committee"
           query={committees}
           columns={[
+            { head: "Full name", cell: (row: Committee) => row.full_name || "–" },
+            {
+              head: "Division",
+              cell: (row: Committee) => (row.division ? divisionLabel(row.division) : "–"),
+            },
             {
               head: "Notes",
               cell: (row: Committee) =>
