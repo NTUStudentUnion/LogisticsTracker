@@ -214,6 +214,22 @@
   }
 }
 
+/* A step of the connector tutorial arriving: it answers the person pressing Next or Back, and nothing else
+   on the page moves by itself. The reduced-motion rule below shortens it to nothing. */
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.step-in {
+  animation: step-in 220ms ease-out;
+}
+
 /* Applied by src/theme/applyTheme.ts for the instant the theme flips, so that colours that have a
    hover transition do not fade between themes: the change is immediate, never animated. */
 .theme-switching,

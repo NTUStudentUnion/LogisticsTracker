@@ -1,37 +1,74 @@
 import { describe, expect, it } from "vitest";
 import { TUTORIAL_PATH } from "./assistantAccess";
-import { TUTORIAL_STEPS, TUTORIAL_TROUBLESHOOTING, screenshotUrl } from "./tutorial";
+import {
+  CONNECTOR_NAME,
+  STEP_PARAM,
+  TUTORIAL_STEPS,
+  TUTORIAL_TROUBLESHOOTING,
+  screenshotUrl,
+  stepIndex,
+  stepValue,
+} from "./tutorial";
 
 describe("the tutorial's steps", () => {
-  it("has a heading and some words for every step, and no two steps share a heading", () => {
+  it("has a heading, a progress name, some words and something to look at in every step", () => {
     for (const step of TUTORIAL_STEPS) {
       expect(step.title.trim().length).toBeGreaterThan(0);
+      expect(step.short.trim().length).toBeGreaterThan(0);
+      expect(step.short.length).toBeLessThanOrEqual(16);
       expect(step.body.length).toBeGreaterThan(0);
       for (const paragraph of step.body) expect(paragraph.trim().length).toBeGreaterThan(0);
+      expect(step.visuals.length).toBeGreaterThan(0);
     }
-    expect(new Set(TUTORIAL_STEPS.map((step) => step.title)).size).toBe(TUTORIAL_STEPS.length);
   });
 
-  it("puts the connector address in exactly one step, as a placeholder the page fills", () => {
-    const withAddress = TUTORIAL_STEPS.filter((step) => step.body.includes("{address}"));
-    expect(withAddress).toHaveLength(1);
-    // The address is never typed into the words: it is this site's own, and only the page knows it.
+  it("keeps each step short enough to read at a glance", () => {
     for (const step of TUTORIAL_STEPS) {
-      for (const paragraph of step.body) expect(paragraph).not.toMatch(/https?:\/\/[^\s]*\/api\/mcp/);
+      expect(step.body.length).toBeLessThanOrEqual(3);
+      expect(step.body.join(" ").length).toBeLessThan(450);
+    }
+  });
+
+  it("never repeats a heading or a progress name", () => {
+    expect(new Set(TUTORIAL_STEPS.map((step) => step.title)).size).toBe(TUTORIAL_STEPS.length);
+    expect(new Set(TUTORIAL_STEPS.map((step) => step.short)).size).toBe(TUTORIAL_STEPS.length);
+  });
+
+  it("shows the two things to copy in exactly one step, and never types the address into the words", () => {
+    const withFields = TUTORIAL_STEPS.filter((step) =>
+      step.visuals.some((visual) => visual.kind === "fields"),
+    );
+    expect(withFields).toHaveLength(1);
+    expect(CONNECTOR_NAME.trim()).not.toBe("");
+    // The address is this site's own, and only the page knows it.
+    for (const step of TUTORIAL_STEPS) {
+      for (const paragraph of step.body) expect(paragraph).not.toMatch(/https?:\/\/\S*\/api\/mcp/);
+    }
+  });
+
+  it("gives the path to click as at least two things, the last being the goal", () => {
+    for (const step of TUTORIAL_STEPS) {
+      for (const visual of step.visuals) {
+        if (visual.kind === "trail") expect(visual.items.length).toBeGreaterThanOrEqual(2);
+      }
     }
   });
 
   it("describes every screenshot for a screen reader and gives it a caption", () => {
     for (const step of TUTORIAL_STEPS) {
-      if (!step.screenshot) continue;
-      expect(step.screenshot.file).toMatch(/^[a-z0-9-]+\.png$/);
-      expect(step.screenshot.alt.length).toBeGreaterThan(20);
-      expect(step.screenshot.caption.length).toBeGreaterThan(10);
+      for (const visual of step.visuals) {
+        if (visual.kind !== "screenshot") continue;
+        expect(visual.file).toMatch(/^[a-z0-9-]+\.png$/);
+        expect(visual.alt.length).toBeGreaterThan(20);
+        expect(visual.caption.length).toBeGreaterThan(10);
+      }
     }
   });
 
   it("never gives two steps the same screenshot", () => {
-    const files = TUTORIAL_STEPS.flatMap((step) => (step.screenshot ? [step.screenshot.file] : []));
+    const files = TUTORIAL_STEPS.flatMap((step) =>
+      step.visuals.flatMap((visual) => (visual.kind === "screenshot" ? [visual.file] : [])),
+    );
     expect(new Set(files).size).toBe(files.length);
   });
 
@@ -58,6 +95,34 @@ describe("the troubleshooting list", () => {
   });
 });
 
+describe("stepIndex and stepValue", () => {
+  it("uses the step parameter, counted from 1", () => {
+    expect(STEP_PARAM).toBe("step");
+    expect(stepIndex("1", 4)).toBe(0);
+    expect(stepIndex("3", 4)).toBe(2);
+    expect(stepIndex("4", 4)).toBe(3);
+  });
+
+  it("starts at the first step when there is none, or it is not a step", () => {
+    for (const value of [null, "", "0", "5", "-1", "2.5", "two", "1e1", " 2", "99999"]) {
+      expect(stepIndex(value, 4)).toBe(0);
+    }
+  });
+
+  it("writes the first step without a parameter, so its address stays clean", () => {
+    expect(stepValue(0)).toBeUndefined();
+    expect(stepValue(-1)).toBeUndefined();
+    expect(stepValue(1)).toBe("2");
+    expect(stepValue(3)).toBe("4");
+  });
+
+  it("round-trips every step", () => {
+    for (let index = 0; index < TUTORIAL_STEPS.length; index += 1) {
+      expect(stepIndex(stepValue(index) ?? null)).toBe(index);
+    }
+  });
+});
+
 describe("screenshotUrl", () => {
   const images = {
     "../assets/tutorial/consent-screen.png": "/assets/consent-screen-abc123.png",
@@ -68,7 +133,7 @@ describe("screenshotUrl", () => {
     expect(screenshotUrl("consent-screen.png", images)).toBe("/assets/consent-screen-abc123.png");
   });
 
-  it("is null while the file is not there, so the step shows its words alone", () => {
+  it("is null while the file is not there, so the step shows without it", () => {
     expect(screenshotUrl("claude-add-connector.png", images)).toBeNull();
   });
 

@@ -1,75 +1,98 @@
-// The tutorial for connecting Claude: its steps as data, so the page stays layout only and a test can hold
-// the wording to the rules (no step without words, every screenshot named and described, the connector
-// address never typed into a step). Screenshots live in src/assets/tutorial/ and are found by file name; a
-// step whose screenshot is not there yet simply shows its words.
+// The tutorial for connecting Claude, one step at a time: the steps as data, so the page stays layout only
+// and a test can hold the wording to the rules (every step has words and a visual, every screenshot is named
+// and described, the connector address is never typed into a step). Screenshots live in src/assets/tutorial/
+// and are found by file name; a screenshot that is not there yet simply is not shown.
+
+/** What a step shows beside its words. */
+export type TutorialVisual =
+  /** Where to click in someone else's app, as a path: "Settings > Connectors > Add custom connector". */
+  | { kind: "trail"; items: readonly string[] }
+  /** The two things Claude's form asks for, ready to copy: a name, and this site's connector address. */
+  | { kind: "fields" }
+  /** A screenshot in src/assets/tutorial/, and what it shows. */
+  | { kind: "screenshot"; file: string; alt: string; caption: string };
 
 export interface TutorialStep {
-  /** A short heading, in the imperative: what the person does. */
+  /** What the person does, as a short instruction: the step's heading. */
   title: string;
-  /** Plain words; may use the `{address}` placeholder, which the page fills with this site's own address. */
-  body: string[];
-  /** The screenshot for the step, if there is one: the file in src/assets/tutorial/ and what it shows. */
-  screenshot?: { file: string; alt: string; caption: string };
+  /** The same step in two or three words, for the progress bar. */
+  short: string;
+  /** Plain sentences, a few at most. */
+  body: readonly string[];
+  /** Shown beside the words, in this order. */
+  visuals: readonly TutorialVisual[];
 }
+
+/** The name Claude's form asks for. People can type another; this is the one that will be recognised later. */
+export const CONNECTOR_NAME = "Store Room Logistics";
 
 export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     title: "Open Claude’s connector settings",
+    short: "Open settings",
     body: [
-      "In Claude, open Settings, then Connectors. Choose Add custom connector. (If you use Claude through an organisation, an owner of that organisation may need to add it for you.)",
+      "In Claude, go to Settings, then Connectors, and choose Add custom connector.",
+      "If you use Claude through an organisation, an owner of that organisation may need to add it for you.",
     ],
-    screenshot: {
-      file: "claude-add-connector.png",
-      alt: "Claude’s Add custom connector box, with a name and an address filled in.",
-      caption: "Claude’s Add custom connector box. Its layout may change; the idea stays the same.",
-    },
+    visuals: [{ kind: "trail", items: ["Settings", "Connectors", "Add custom connector"] }],
   },
   {
     title: "Paste the connector address",
+    short: "Paste address",
     body: [
-      "Give it a name you will recognise, such as Store Room Logistics, and paste this address into the address box:",
-      "{address}",
-      "Then choose Add. You do not need to open Advanced settings: leave the client ID and secret empty.",
+      "Copy the name and the address below into Claude’s form, then choose Add.",
+      "Leave Advanced settings empty: Claude finds out how to sign in by itself.",
+    ],
+    visuals: [
+      { kind: "fields" },
+      {
+        kind: "screenshot",
+        file: "claude-add-connector.png",
+        alt: "Claude’s Add custom connector box, with a name and an address filled in.",
+        caption: "Claude’s Add custom connector box. Its layout may change; the two fields stay the same.",
+      },
     ],
   },
   {
-    title: "Connect, and sign in here",
+    title: "Connect, then choose what Claude may do",
+    short: "Connect",
     body: [
-      "Back on the connector, choose Connect. Claude opens this site in a new window. If you are not signed in, sign in with your Microsoft account as you normally do.",
+      "Choose Connect on the new connector. Claude opens this site, and asks you to sign in with Microsoft if you are not already.",
+      "Then you decide. Read only is chosen for you: Claude can look things up and cannot change anything. Read and act lets it do what your role allows, and every change is real. Choose Allow when you are happy.",
+    ],
+    visuals: [
+      {
+        kind: "screenshot",
+        file: "consent-screen.png",
+        alt: "The sign-in screen for an assistant, with Read only chosen, and Cancel and Allow buttons.",
+        caption: "What you see when Claude asks to connect. Read only is chosen for you.",
+      },
     ],
   },
   {
-    title: "Choose what Claude may do",
+    title: "Try it",
+    short: "Try it",
     body: [
-      "This is the one decision that matters. Read only is chosen for you: Claude can look things up, and cannot change anything. Read and act lets it do what your role allows, such as requesting loans and storage, and every change is real.",
-      "Choose Allow. Claude takes you back, and the connector now says it is connected.",
+      "Back in Claude, ask something such as “What equipment is available this week?”. Changes Claude makes in the tracker are recorded under your name and marked “via MCP”.",
+      "Your profile page lists what is connected, when it was last used, and a Disconnect button. A connection ends after 90 days, or when you disconnect it. Sign in again to carry on.",
     ],
-    screenshot: {
-      file: "consent-screen.png",
-      alt: "The sign-in screen for an assistant, with Read only chosen, and Cancel and Allow buttons.",
-      caption: "The screen you see when Claude asks to connect. Read only is chosen for you.",
-    },
-  },
-  {
-    title: "Try it, and see who is connected",
-    body: [
-      "Ask Claude something such as “What equipment is available this week?” or “Who am I in the tracker?”. Changes it makes in the tracker are recorded under your name and marked “via MCP”.",
-      "Your profile page lists the assistants that are connected, when each was last used, and a Disconnect button. A connection ends after 90 days or when you disconnect it; sign in again to carry on.",
+    visuals: [
+      {
+        kind: "screenshot",
+        file: "connected-assistants.png",
+        alt: "The profile page's list of connected assistants, showing Claude with Read only access.",
+        caption: "Your profile page, with Claude connected.",
+      },
     ],
-    screenshot: {
-      file: "connected-assistants.png",
-      alt: "The AI assistant access card on the profile page, listing Claude as connected with Read only access.",
-      caption: "Your profile page, with Claude connected. Disconnect it here at any time.",
-    },
   },
 ];
 
-/** Where the tutorial's help ends: what to try when it does not work. Each is a question and its answer. */
+/** What to try when it does not work. Each is a question and its answer. */
 export const TUTORIAL_TROUBLESHOOTING: readonly { question: string; answer: string }[] = [
   {
     question: "Claude says it could not connect",
     answer:
-      "Check that the address is exactly the one above, including the /api/mcp at the end, and that it begins with https. A development copy of the tracker that only runs on one computer cannot be reached by Claude.",
+      "Check that the address is exactly the one in step 2, including the /api/mcp at the end, and that it begins with https. A development copy of the tracker that only runs on one computer cannot be reached by Claude.",
   },
   {
     question: "The sign-in screen says the request cannot go ahead",
@@ -87,6 +110,25 @@ export const TUTORIAL_TROUBLESHOOTING: readonly { question: string; answer: stri
       "Claude Code, editors and scripts use an access key instead. Make one under “Use an access key instead” on your profile page.",
   },
 ];
+
+// --- Which step is showing -----------------------------------------------------------------------------
+
+/** The query parameter that holds the step (counted from 1). The first step has none, so its address is clean. */
+export const STEP_PARAM = "step";
+
+/** The 0-based index for the `step` in the address: the first step for anything that is not a step. */
+export function stepIndex(value: string | null, count: number = TUTORIAL_STEPS.length): number {
+  if (value === null || !/^\d{1,3}$/.test(value)) return 0;
+  const number = Number(value);
+  return number >= 1 && number <= count ? number - 1 : 0;
+}
+
+/** The value for the address: undefined for the first step, otherwise its number counted from 1. */
+export function stepValue(index: number): string | undefined {
+  return index <= 0 ? undefined : String(index + 1);
+}
+
+// --- Screenshots ---------------------------------------------------------------------------------------
 
 const IMAGES = import.meta.glob("../assets/tutorial/*.png", {
   eager: true,

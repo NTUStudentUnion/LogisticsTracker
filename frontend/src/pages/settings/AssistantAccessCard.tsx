@@ -31,8 +31,8 @@ import { useFocusRescue } from "./focus";
 
 /**
  * The Profile page's "AI assistant access": a few plain words, the easy way to connect Claude (an address to
- * paste and a tutorial with screenshots), the assistants that are connected, and, folded away, the access
- * keys for assistants that cannot sign in. Anyone signed in may use it; there is no permission to hold.
+ * paste and a step-by-step tutorial), the access keys for assistants that cannot sign in (folded away), and
+ * the assistants that are connected. Anyone signed in may use it; there is no permission to hold.
  */
 export function AssistantAccessCard() {
   const headingId = useId();
@@ -53,8 +53,8 @@ export function AssistantAccessCard() {
           </p>
         </div>
         <ConnectClaude />
-        <Connections />
         <MoreWays />
+        <Connections />
       </section>
     </Card>
   );
@@ -105,7 +105,7 @@ function ConnectClaude() {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <LinkButton to={TUTORIAL_PATH}>View tutorial (with screenshots)</LinkButton>
+        <LinkButton to={TUTORIAL_PATH}>View tutorial</LinkButton>
         <a
           href={CLAUDE_CONNECTORS_URL}
           target="_blank"
