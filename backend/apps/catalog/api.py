@@ -8,18 +8,36 @@ from .models import Committee, Condition, Location
 READ_ANY = ()  # any signed-in user may read the lists
 
 
+def _other_committees(instance):
+    others = Committee.objects.all()
+    return others.exclude(pk=instance.pk) if instance else others
+
+
 class CommitteeSerializer(serializers.ModelSerializer):
     class Meta:
         model = Committee
-        fields = ["id", "name", "is_operations", "is_default_owner", "is_active"]
+        fields = [
+            "id",
+            "name",
+            "full_name",
+            "division",
+            "is_operations",
+            "is_default_owner",
+            "is_active",
+        ]
 
     def validate_name(self, value):
         value = value.strip()
-        clash = Committee.objects.filter(name__iexact=value)
-        if self.instance:
-            clash = clash.exclude(pk=self.instance.pk)
-        if clash.exists():
+        if _other_committees(self.instance).filter(name__iexact=value).exists():
             raise serializers.ValidationError("A committee with this name already exists.")
+        return value
+
+    def validate_full_name(self, value):
+        value = value.strip()
+        # Pickers show the full name beside the short one, so two committees may not answer to one
+        # name (a short name that is another's full name would make the picker ambiguous).
+        if value and _other_committees(self.instance).filter(full_name__iexact=value).exists():
+            raise serializers.ValidationError("A committee with this full name already exists.")
         return value
 
     @transaction.atomic
@@ -80,7 +98,16 @@ class CommitteeViewSet(_ListViewSet):
     queryset = Committee.objects.all()
     serializer_class = CommitteeSerializer
     audit_entity = "committee"
-    audit_fields = ("name", "is_operations", "is_default_owner", "is_active")
+    audit_fields = (
+        "name",
+        "full_name",
+        "division",
+        "is_operations",
+        "is_default_owner",
+        "is_active",
+    )
+    filterset_fields = ["is_active", "division"]
+    search_fields = ["name", "full_name"]
 
 
 class LocationViewSet(_ListViewSet):

@@ -14,9 +14,11 @@ from .services import (
 
 
 class CommitteeRefSerializer(serializers.ModelSerializer):
+    """What a person's own committees carry: enough for a picker to name and group them."""
+
     class Meta:
         model = Committee
-        fields = ["id", "name"]
+        fields = ["id", "name", "full_name", "division"]
 
 
 class RoleRefSerializer(serializers.ModelSerializer):

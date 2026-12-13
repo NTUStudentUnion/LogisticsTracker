@@ -3,6 +3,7 @@
 import pytest
 
 from apps.catalog.models import Committee, Condition, Location
+from apps.catalog.seed import COMMITTEES
 from apps.mcp import registry
 from apps.mcp.protocol import INVALID_PARAMS, ProtocolError
 
@@ -48,13 +49,24 @@ def test_each_row_equals_the_rest_row(name, rest_path, member, make_server, call
 def test_the_seeded_lists_come_back_whole_in_one_page(member, make_server, call):
     server = make_server(member)
     committees = call(server, "list_committees")
-    assert committees["limit"] == 50 and committees["total"] == Committee.objects.count() == 18
-    assert len(committees["items"]) == 18 and committees["has_more"] is False
+    seeded = len(COMMITTEES)
+    assert committees["limit"] == 50 and committees["total"] == Committee.objects.count() == seeded
+    assert len(committees["items"]) == seeded and committees["has_more"] is False
     assert [row["name"] for row in committees["items"]] == sorted(
         row["name"] for row in committees["items"]
     )
     assert any(row["is_operations"] and row["name"] == "OSC" for row in committees["items"])
     assert sum(row["is_default_owner"] for row in committees["items"]) == 1
+
+
+def test_a_committee_row_carries_its_full_name_and_division(member, make_server, call):
+    """An assistant is asked for "the Operations Support Committee", and only the id will do."""
+    rows = {row["name"]: row for row in call(make_server(member), "list_committees")["items"]}
+    assert rows["OSC"]["full_name"] == "Operations Support Committee"
+    assert rows["OSC"]["division"] == "secretariat"
+    assert rows["STUDENTS UNION"]["division"] == ""
+    description = registry.get("list_committees").description
+    assert "full_name" in description and "division" in description
 
 
 def test_conditions_say_what_they_do_to_the_stock_and_come_in_the_lists_order(
@@ -93,9 +105,11 @@ def test_a_list_can_be_paged_like_any_other(member, make_server, call):
     server = make_server(member)
     first = call(server, "list_committees", limit=5)
     second = call(server, "list_committees", limit=5, page=2)
-    assert len(first["items"]) == 5 and first["has_more"] is True and first["total"] == 18
+    total = Committee.objects.count()
+    assert len(first["items"]) == 5 and first["has_more"] is True and first["total"] == total
     assert not {row["id"] for row in first["items"]} & {row["id"] for row in second["items"]}
-    assert call(server, "list_committees", limit=5, page=4)["has_more"] is False
+    last_page = -(-total // 5)
+    assert call(server, "list_committees", limit=5, page=last_page)["has_more"] is False
 
 
 @pytest.mark.parametrize(

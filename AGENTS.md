@@ -1313,7 +1313,7 @@ is on the Profile page, not a page of its own, because a key is part of *you* (i
 | `Role` | `name`, `permissions` (list of codes), `grants_all`, `is_system`. System roles cannot be renamed or deleted. |
 | `User` | email (unique, case-insensitive), `role`, `committees`, `microsoft_oid` (null until first sign-in, which is what "invitation pending" means), `is_active`, `theme` (`system` default, `light` or `dark`: the person's colour scheme, saved on the account so it follows them between devices; the user edits it through `/api/v1/me/`, administrators cannot, and it is not audited). No passwords except the break-glass superuser. |
 | `AccessToken` | A person's personal access token for an AI assistant: `user` (cascade), `name` (at most 60), `token_hash` (SHA-256 hex, unique; the token itself is never stored), `prefix` (eight non-secret characters for display), `scope` (`read` or `read_write`), `expires_at` (required, 30/90/365 days out), `created_at`, `last_used_at` (touched at most once a minute), `revoked_at` (soft revoke; rows are kept). Its status is derived: revoked, else expired, else active. Created and revoked only through `apps.accounts.services`. See section 7. |
-| `Committee` / `Location` / `Condition` | Named, `is_active`; never deleted (history refers to them). `Condition.stock_effect` is `none`, `damaged` or `lost`. |
+| `Committee` / `Location` / `Condition` | Named, `is_active`; never deleted (history refers to them). `Condition.stock_effect` is `none`, `damaged` or `lost`. A `Committee`'s `name` is its short name as used on the floor (`OSC`, unique ignoring capitals, and what lists, emails and the audit log show); `full_name` (optional, at most 120 characters, unique ignoring capitals when set) is the name in full (`Operations Support Committee`) and is what a picker leads with, falling back to `name` when blank; `division` is one of the union's five divisions (`policy`, `finance`, `student_activities`, `communications`, `secretariat`, the `Division` choices in `apps/catalog/models.py`) or blank for the union as a whole, and is the category a picker groups by. See section 15, "Committees have a full name and a division". |
 | `Item` | `owner` (committee), `location`, `owned_qty`, `damaged_qty`, `is_active`. Edits that contradict current loans are refused. Has up to 8 `ItemImage`s. |
 | `ItemImage` | One photo of an item: `item` (cascade), `token` (uuid, unique; the stored keys are derived from it), `caption` (at most 120 characters), `position` (0, 1, 2, ... without gaps; unique per item, deferred; position 0 is the cover), `width` and `height` of the full-size image, `uploaded_by`. The bytes are two WebP files in the media storage, not in the database. Created, reordered and deleted only through `apps.inventory.services`. |
 | `Loan` | reference `LN-00001`, `committee`, contact, `needed_from`, `due_date`, status (`requested`, `approved`, `rejected`, `cancelled`, `on_loan`, `partly_returned`, `returned`). |
@@ -2225,6 +2225,27 @@ Recorded so they can be revisited; none contradict section 2.
   lightbox's open photo is local state,
   not part of the URL. Item thumbnails are hidden in the loan picker on a phone, where the name needs
   the room.
+- **Committees have a full name and a division** (the owner asked for pickers that show a committee's full name and
+  group by the divisions on ntususg.org/excos). Both are new columns on `Committee`, not a rename: `name`
+  stays the short name (`OSC`) because it is what history, emails, the audit log, the spreadsheet and the
+  assistant tools already show, and it is unique and referred to everywhere; `full_name` is added beside it
+  and a picker leads with it. The five divisions are fixed `Division` choices, not a table: the union has
+  had the same five for years and a change is a rare, deliberate event (a code edit and a migration, which
+  `test_migration_safety.py` will ask a person to look at, because changing `choices` is an `AlterField`).
+  Both columns are `NOT NULL` with a `db_default` of the empty string, so the previous release, which does
+  not know them, can still create a committee while a deploy is in flight (section 7, migrations). The
+  committees that already exist are filled **once, by migration `0003`** and not by the seed: `seed_defaults`
+  runs on every deploy, so a seed that filled blanks would silently put back a full name or division an
+  administrator had cleared on purpose, where a migration runs once and only ever fills what is still blank.
+  The seed creates a missing committee with all of it and never touches one that exists. The names and
+  divisions are the union's own, read from the "Ussociates" page of ntususg.org on 13 Dec 2026; where the
+  page disagrees with itself (its heading says "Human Resources Committee", its text and the EXCOs page say
+  "Human Resource Committee") the text and the page the owner pointed at won. That page also lists
+  the Public Relations Committee (PRC) and the Orientation Liaison Committee (OLC), which the spreadsheet did
+  not, so the seed now creates them (twenty committees in all, the nineteen on the page and the union
+  itself). The union itself (`STUDENTS UNION`, the default owner) belongs to no division. The assistant's
+  `list_committees` returns both fields, because a person says "the Operations Support Committee" and only
+  the id will do.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.
 - The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather

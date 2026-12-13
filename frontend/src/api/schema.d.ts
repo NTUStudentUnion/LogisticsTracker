@@ -1050,28 +1050,80 @@ export interface components {
             microsoft_enabled: boolean;
             dev_login_enabled: boolean;
         };
+        /** @enum {unknown} */
+        BlankEnum: "";
         Committee: {
             readonly id: number;
             /** @description Short name as used on the floor, e.g. WIC. */
             name: string;
+            /** @description The committee's full name, shown in drop-downs. Blank means the short name. */
+            full_name?: string;
+            /**
+             * @description The division the committee belongs to. Blank for the union as a whole.
+             *
+             *     * `policy` - Policy
+             *     * `finance` - Finance
+             *     * `student_activities` - Student Activities
+             *     * `communications` - Communications
+             *     * `secretariat` - Secretariat
+             */
+            division?: components["schemas"]["DivisionEnum"] | components["schemas"]["BlankEnum"];
             /** @description The committee that runs the store room (OSC). Informational. */
             is_operations?: boolean;
             /** @description Pre-selected as the owner when adding union-owned equipment. */
             is_default_owner?: boolean;
             is_active?: boolean;
         };
+        /** @description What a person's own committees carry: enough for a picker to name and group them. */
         CommitteeRef: {
             readonly id: number;
             /** @description Short name as used on the floor, e.g. WIC. */
             name: string;
+            /** @description The committee's full name, shown in drop-downs. Blank means the short name. */
+            full_name?: string;
+            /**
+             * @description The division the committee belongs to. Blank for the union as a whole.
+             *
+             *     * `policy` - Policy
+             *     * `finance` - Finance
+             *     * `student_activities` - Student Activities
+             *     * `communications` - Communications
+             *     * `secretariat` - Secretariat
+             */
+            division?: components["schemas"]["DivisionEnum"] | components["schemas"]["BlankEnum"];
         };
+        /** @description What a person's own committees carry: enough for a picker to name and group them. */
         CommitteeRefRequest: {
             /** @description Short name as used on the floor, e.g. WIC. */
             name: string;
+            /** @description The committee's full name, shown in drop-downs. Blank means the short name. */
+            full_name?: string;
+            /**
+             * @description The division the committee belongs to. Blank for the union as a whole.
+             *
+             *     * `policy` - Policy
+             *     * `finance` - Finance
+             *     * `student_activities` - Student Activities
+             *     * `communications` - Communications
+             *     * `secretariat` - Secretariat
+             */
+            division?: components["schemas"]["DivisionEnum"] | components["schemas"]["BlankEnum"];
         };
         CommitteeRequest: {
             /** @description Short name as used on the floor, e.g. WIC. */
             name: string;
+            /** @description The committee's full name, shown in drop-downs. Blank means the short name. */
+            full_name?: string;
+            /**
+             * @description The division the committee belongs to. Blank for the union as a whole.
+             *
+             *     * `policy` - Policy
+             *     * `finance` - Finance
+             *     * `student_activities` - Student Activities
+             *     * `communications` - Communications
+             *     * `secretariat` - Secretariat
+             */
+            division?: components["schemas"]["DivisionEnum"] | components["schemas"]["BlankEnum"];
             /** @description The committee that runs the store room (OSC). Informational. */
             is_operations?: boolean;
             /** @description Pre-selected as the owner when adding union-owned equipment. */
@@ -1107,6 +1159,15 @@ export interface components {
          * @enum {string}
          */
         DirectionEnum: "put_in" | "took_out";
+        /**
+         * @description * `policy` - Policy
+         *     * `finance` - Finance
+         *     * `student_activities` - Student Activities
+         *     * `communications` - Communications
+         *     * `secretariat` - Secretariat
+         * @enum {string}
+         */
+        DivisionEnum: "policy" | "finance" | "student_activities" | "communications" | "secretariat";
         EmailMessage: {
             readonly id: number;
             /** Format: email */
@@ -1538,6 +1599,18 @@ export interface components {
         PatchedCommitteeRequest: {
             /** @description Short name as used on the floor, e.g. WIC. */
             name?: string;
+            /** @description The committee's full name, shown in drop-downs. Blank means the short name. */
+            full_name?: string;
+            /**
+             * @description The division the committee belongs to. Blank for the union as a whole.
+             *
+             *     * `policy` - Policy
+             *     * `finance` - Finance
+             *     * `student_activities` - Student Activities
+             *     * `communications` - Communications
+             *     * `secretariat` - Secretariat
+             */
+            division?: components["schemas"]["DivisionEnum"] | components["schemas"]["BlankEnum"];
             /** @description The committee that runs the store room (OSC). Informational. */
             is_operations?: boolean;
             /** @description Pre-selected as the owner when adding union-owned equipment. */
@@ -2055,6 +2128,16 @@ export interface operations {
     committees_list: {
         parameters: {
             query?: {
+                /**
+                 * @description The division the committee belongs to. Blank for the union as a whole.
+                 *
+                 *     * `policy` - Policy
+                 *     * `finance` - Finance
+                 *     * `student_activities` - Student Activities
+                 *     * `communications` - Communications
+                 *     * `secretariat` - Secretariat
+                 */
+                division?: "communications" | "finance" | "policy" | "secretariat" | "student_activities";
                 is_active?: boolean;
                 /** @description Which field to use when ordering the results. */
                 ordering?: string;

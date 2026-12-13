@@ -68,7 +68,7 @@ def test_committee_scope(make_user):
     scoped = scope_to_committees(member, qs, view_all="loans.view_all", committee_field="pk")
     assert list(scoped) == [wic]
     everything = scope_to_committees(staff, qs, view_all="loans.view_all", committee_field="pk")
-    assert everything.count() == 18
+    assert everything.count() == Committee.objects.count() > 1
 
     assert can_act_for_committee(member, wic.id, manage="loans.manage")
     other = Committee.objects.exclude(pk=wic.pk).first()

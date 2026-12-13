@@ -270,7 +270,7 @@ your committees unless your role sees them all):
 | `list_loans`, `get_loan` | Loans and requests, or one loan in full (by number or by `LN-00001`) |
 | `list_storage_entries`, `get_storage_entry`, `list_stored_items` | The storage ledger, one entry, and what each committee has in the store room now |
 | `get_dashboard_summary` | The overview the web app opens on |
-| `list_committees`, `list_locations`, `list_conditions` | The reference lists |
+| `list_committees`, `list_locations`, `list_conditions` | The reference lists. A committee comes with its short name (OSC), its full name (Operations Support Committee) and its division, so you can ask for it by either |
 
 **Do the steps** (needs a *Read and act* key **and** the same permission the web app asks for):
 

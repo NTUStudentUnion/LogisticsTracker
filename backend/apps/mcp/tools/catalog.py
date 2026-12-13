@@ -45,10 +45,13 @@ def _list(model, serializer, arguments: dict[str, Any]) -> dict[str, Any]:
     title="List the committees",
     description=(
         "Lists the union's committees. Committees borrow equipment, own it and keep things in "
-        "storage, and the other tools ask for a committee by the id shown here. is_operations "
-        "marks the Operations Support Committee, which runs the store room; is_default_owner marks "
-        "the committee that owns union equipment by default. Switched-off committees are left out "
-        "unless include_inactive is true."
+        "storage, and the other tools ask for a committee by the id shown here. name is the short "
+        "name people use (OSC) and full_name the committee's full name (Operations Support "
+        "Committee; blank when none was set); division is the division it belongs to (policy, "
+        "finance, student_activities, communications or secretariat; blank for the union as a "
+        "whole). is_operations marks the Operations Support Committee, which runs the store "
+        "room; is_default_owner marks the committee that owns union equipment by default. "
+        "Switched-off committees are left out unless include_inactive is true."
     ),
     input_schema=_list_schema("committees"),
     permissions=ANY,

@@ -150,6 +150,15 @@ def test_me_exposes_permissions_and_committees(make_user, api_client):
 
 
 @pytest.mark.django_db
+def test_my_committees_carry_what_a_picker_needs_to_name_and_group_them(make_user, api_client):
+    """A member's committee list is their only picker options, so it needs the full name too."""
+    user = make_user("w@example.com", committees=["WIC"])
+    [committee] = api_client(user).get("/api/auth/me").json()["committees"]
+    assert committee["full_name"] == "Wellbeing Initiatives Committee"
+    assert committee["division"] == "policy"
+
+
+@pytest.mark.django_db
 def test_me_carries_the_saved_theme_for_the_spa(make_user, api_client):
     user = make_user("w@example.com")
     assert api_client(user).get("/api/auth/me").json()["theme"] == "system"

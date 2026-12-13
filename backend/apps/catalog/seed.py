@@ -1,27 +1,40 @@
 """Default reference data, taken from the spreadsheet's `Lists` tab. Idempotent."""
 
-from .models import Committee, Condition, Location
+from .models import Committee, Condition, Division, Location
 
-# (name, is_operations, is_default_owner)
+# (short name, full name, division, is_operations, is_default_owner)
+#
+# Full names and divisions are the union's own, from ntususg.org (the "Ussociates" page lists each
+# committee under its division, and the "EXCOs" page the divisions). The short names are the
+# spreadsheet's. PRC and OLC are on that page but were not in the spreadsheet. STUDENTS UNION is the
+# union itself, owner of equipment no committee owns, so it sits in no division.
 COMMITTEES = [
-    ("CC", False, False),
-    ("CLO", False, False),
-    ("EC", False, False),
-    ("FSO", False, False),
-    ("HRC", False, False),
-    ("ITC", False, False),
-    ("MODE", False, False),
-    ("NTUFEST", False, False),
-    ("OHC", False, False),
-    ("OSC", True, False),
-    ("RPC", False, False),
-    ("SIC", False, False),
-    ("STUDENTS UNION", False, True),
-    ("UOC", False, False),
-    ("U-SHOP", False, False),
-    ("USO", False, False),
-    ("WIC", False, False),
-    ("WW", False, False),
+    ("CC", "Communications Committee", Division.COMMUNICATIONS, False, False),
+    ("CLO", "Corporate Liaison Office", Division.FINANCE, False, False),
+    ("EC", "Editorial Committee", Division.COMMUNICATIONS, False, False),
+    ("FSO", "Finance Strategy Office", Division.FINANCE, False, False),
+    ("HRC", "Human Resource Committee", Division.SECRETARIAT, False, False),
+    ("ITC", "Information and Technology Committee", Division.SECRETARIAT, False, False),
+    (
+        "MODE",
+        "Ministerial Open Discussion and Events Committee",
+        Division.STUDENT_ACTIVITIES,
+        False,
+        False,
+    ),
+    ("NTUFEST", "NTU Fest Committee", Division.STUDENT_ACTIVITIES, False, False),
+    ("OHC", "Open House Committee", Division.STUDENT_ACTIVITIES, False, False),
+    ("OLC", "Orientation Liaison Committee", Division.STUDENT_ACTIVITIES, False, False),
+    ("OSC", "Operations Support Committee", Division.SECRETARIAT, True, False),
+    ("PRC", "Public Relations Committee", Division.COMMUNICATIONS, False, False),
+    ("RPC", "Research and Policy Committee", Division.POLICY, False, False),
+    ("SIC", "Student Integration Committee", Division.STUDENT_ACTIVITIES, False, False),
+    ("STUDENTS UNION", "NTU Students' Union", "", False, True),
+    ("UOC", "Union Orientation Committee", Division.STUDENT_ACTIVITIES, False, False),
+    ("U-SHOP", "U-Shop Committee", Division.FINANCE, False, False),
+    ("USO", "Union Strategy Office", Division.SECRETARIAT, False, False),
+    ("WIC", "Wellbeing Initiatives Committee", Division.POLICY, False, False),
+    ("WW", "Welcome Week Committee", Division.STUDENT_ACTIVITIES, False, False),
 ]
 
 LOCATIONS = [
@@ -44,11 +57,16 @@ CONDITIONS = [
 
 
 def seed_catalog() -> None:
-    for name, is_operations, is_default_owner in COMMITTEES:
+    # `get_or_create` with `defaults` only fills in a committee that does not exist yet. A committee
+    # that does (including its full name and division, which an administrator may have edited, or
+    # cleared on purpose) is never touched, so a deploy never undoes an edit.
+    for name, full_name, division, is_operations, is_default_owner in COMMITTEES:
         Committee.objects.get_or_create(
             name__iexact=name,
             defaults={
                 "name": name,
+                "full_name": full_name,
+                "division": division,
                 "is_operations": is_operations,
                 "is_default_owner": is_default_owner,
             },
