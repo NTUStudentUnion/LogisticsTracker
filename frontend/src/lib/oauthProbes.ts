@@ -5,9 +5,11 @@
 //
 // Three places answer these paths and must agree: Caddy in production (`deploy/Caddyfile`, `@noOAuth`),
 // Django when it serves the app itself on Cloud Run (`apps/core/spa.py`, `classify`), and the Vite dev
-// server, which uses this module (`vite.config.ts`). It is pure so a test can hold it to Django's rules,
-// which are the widest of the three: matched without regard to capitals, after percent-decoding, and for
-// the three endpoint paths also with anything beneath them (`/token/x`).
+// server, which uses this module (`vite.config.ts`). All three answer the same set: matched without
+// regard to capitals, after percent-decoding, and for the three endpoint paths also with anything beneath
+// them (`/token/x`, which Caddy lists as `/token/*` beside the bare `/token`, because its `path` matcher
+// takes a bare path exactly). This module is pure so a test can hold it to the other two: it reads the
+// Caddyfile's matcher and Django's lists and compares them, path by path.
 
 /** Prefixes: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, ... */
 const PREFIXES = ["/.well-known/oauth-", "/.well-known/openid-configuration"] as const;

@@ -93,21 +93,73 @@ describe("the other places that answer the same paths", () => {
   const caddyfile = read("../../../deploy/Caddyfile");
   const django = read("../../../backend/apps/core/spa.py");
 
-  it.skipIf(caddyfile === null)("names in Caddy's @noOAuth matcher what this module answers", () => {
-    const matcher = /@noOAuth path (.+)/
+  const caddyPatterns = (): string[] =>
+    /^\s*@noOAuth path (.+)$/m
       .exec(caddyfile ?? "")?.[1]
       .trim()
-      .split(/\s+/);
-    expect(matcher).toEqual([
+      .split(/\s+/) ?? [];
+
+  // Caddy's `path` matcher, for the patterns the Caddyfile uses: not case-sensitive, a pattern ending in
+  // `*` is a prefix, and any other is the whole path. A bare `/token` therefore does not cover `/token/x`;
+  // `/token/*` has to be listed as well. (Checked against a real Caddy: see AGENTS.md, section 13.)
+  const caddyMatches = (patterns: string[], path: string): boolean => {
+    const lowered = path.toLowerCase();
+    return patterns.some((pattern) =>
+      pattern.endsWith("*")
+        ? lowered.startsWith(pattern.slice(0, -1).toLowerCase())
+        : lowered === pattern.toLowerCase(),
+    );
+  };
+
+  it.skipIf(caddyfile === null)("names in Caddy's @noOAuth matcher what this module answers", () => {
+    expect(caddyPatterns()).toEqual([
       "/.well-known/oauth-*",
       "/.well-known/openid-configuration*",
       "/authorize",
+      "/authorize/*",
       "/token",
+      "/token/*",
       "/register",
+      "/register/*",
     ]);
-    for (const entry of matcher ?? []) {
-      expect(isOAuthProbe(entry.replace("*", ""))).toBe(true);
-    }
+  });
+
+  // The matcher itself, path by path, not only the list: what Caddy 404s must be what this module says is a
+  // probe, including everything beneath an endpoint path, and the look-alikes must stay with the app.
+  it
+    .skipIf(caddyfile === null)
+    .each([
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/api/mcp",
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/openid-configuration",
+      "/.well-known/openid-configuration/extra",
+      "/.well-known/OAuth-Authorization-Server",
+      "/authorize",
+      "/authorize/x/y",
+      "/Authorize/",
+      "/token",
+      "/token/",
+      "/token/x",
+      "/TOKEN/x",
+      "/register",
+      "/register/x",
+      "/Register/a/b",
+      "/",
+      "/loans/42",
+      "/api/mcp",
+      "/api/token",
+      "/.well-known/security.txt",
+      "/.well-known/oauth",
+      "/authorized",
+      "/tokens",
+      "/registers",
+      "/tokenize",
+      "/loans/token",
+      "/loans/authorize",
+      "/assets/register.js",
+    ])("Caddy and this module agree about %s", (path) => {
+    expect(caddyMatches(caddyPatterns(), path)).toBe(isOAuthProbe(path));
   });
 
   it.skipIf(django === null)("lists in Django's classifier what this module answers", () => {

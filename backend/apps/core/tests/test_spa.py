@@ -15,6 +15,8 @@ from apps.core.spa import (
     BACKEND,
     BACKEND_PREFIXES,
     NO_OAUTH,
+    NO_OAUTH_PATHS,
+    NO_OAUTH_STARTS,
     SPA,
     Asset,
     SpaSite,
@@ -300,6 +302,9 @@ class TestWhatIsNotTheSpa:
             "/token",
             "/register",
             "/token/refresh",
+            "/authorize/x/y",
+            "/register/x",
+            "/TOKEN/x",
         ],
     )
     def test_the_oauth_probe_paths_are_a_bare_404_for_every_method(self, spa_client, path):
@@ -492,6 +497,78 @@ class TestWellFormed:
     )
     def test_the_rest(self, path):
         assert not is_well_formed(path)
+
+
+def caddy_path_matches(patterns: list[str], path: str) -> bool:
+    """Caddy's `path` matcher for the patterns this file uses: not case-sensitive, a pattern that
+    ends in `*` is a prefix, and any other is the whole path."""
+    lowered = path.lower()
+    return any(
+        lowered.startswith(pattern[:-1].lower())
+        if pattern.endswith("*")
+        else lowered == pattern.lower()
+        for pattern in patterns
+    )
+
+
+class TestTheOAuthPathsInTheCaddyfile:
+    """Caddy (the Compose production stack) and Django (Cloud Run) must answer the same set of OAuth
+    probe paths with a bare 404. Caddy's `path` matches a bare path exactly, so each endpoint has to
+    be listed twice (`/token` and `/token/*`) to cover what is beneath it, as Django does."""
+
+    @staticmethod
+    def caddy_patterns() -> list[str]:
+        if not CADDYFILE.exists():
+            pytest.skip("deploy/ is not mounted here (the dev api container)")
+        found = re.search(r"^\s*@noOAuth path (.+)$", CADDYFILE.read_text("utf-8"), re.M)
+        assert found, "no @noOAuth matcher in deploy/Caddyfile"
+        return found.group(1).split()
+
+    def test_the_matcher_lists_exactly_what_django_answers(self):
+        expected = [prefix + "*" for prefix in NO_OAUTH_STARTS]
+        for endpoint in NO_OAUTH_PATHS:
+            expected += [endpoint, endpoint + "/*"]
+        assert sorted(self.caddy_patterns()) == sorted(expected)
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            # What both answer with a 404 ...
+            "/.well-known/oauth-authorization-server",
+            "/.well-known/oauth-protected-resource/api/mcp",
+            "/.well-known/OAuth-Authorization-Server",
+            "/.well-known/openid-configuration",
+            "/.well-known/openid-configuration/extra",
+            "/authorize",
+            "/authorize/x/y",
+            "/Authorize/",
+            "/token",
+            "/token/",
+            "/token/refresh",
+            "/TOKEN/x",
+            "/register",
+            "/register/x",
+            "/Register/a/b",
+            # ... and what both leave to the app or to Django.
+            "/",
+            "/loans/42",
+            "/.well-known/security.txt",
+            "/.well-known/oauth",
+            "/.well-known/openid",
+            "/authorized",
+            "/tokens",
+            "/registers",
+            "/tokenize",
+            "/loans/token",
+            "/loans/authorize",
+            "/assets/register.js",
+            "/api/token",
+            "/api/token/x",
+            "/api/mcp",
+        ],
+    )
+    def test_both_answer_the_same_paths(self, path):
+        assert caddy_path_matches(self.caddy_patterns(), path) == (classify(path) == NO_OAUTH)
 
 
 class TestTheContentSecurityPolicy:

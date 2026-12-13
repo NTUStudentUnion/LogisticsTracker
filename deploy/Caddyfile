@@ -45,7 +45,11 @@
 	# paths where OAuth metadata and the default OAuth endpoints would live, and the single-page-app
 	# fallback below would answer every one of them with index.html and a 200, which looks like broken
 	# metadata and ends in a baffling error. A plain 404 says "there is no OAuth here".
-	@noOAuth path /.well-known/oauth-* /.well-known/openid-configuration* /authorize /token /register
+	# The two /.well-known entries are prefixes. Each endpoint is listed twice, bare and with a path
+	# beneath it (`/token` and `/token/*`, which does not match `/tokens`), because Caddy's `path`
+	# matches a bare path exactly. Django (apps/core/spa.py) and the Vite dev server answer the same
+	# set, and tests hold the three to it.
+	@noOAuth path /.well-known/oauth-* /.well-known/openid-configuration* /authorize /authorize/* /token /token/* /register /register/*
 	handle @noOAuth {
 		respond 404
 	}

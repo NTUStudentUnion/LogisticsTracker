@@ -301,8 +301,10 @@ container, no Entra app registration and no Caddy route:
   1 MB request-body limit applies to it as to any route except the photo upload; the API also enforces 1 MiB.
 - Nothing about it is OAuth. A client is given a key to send as a header, so a hosted connector screen
   that only offers "sign in" cannot use it. After a `401`, such clients probe `/authorize`, `/token`,
-  `/register` and `/.well-known/oauth-*`; `deploy/Caddyfile` answers those with a plain `404` instead of the
-  app's `index.html`. Leave that block in place if you edit the Caddyfile.
+  `/register` (and any path beneath those three, such as `/token/x`) and `/.well-known/oauth-*`;
+  `deploy/Caddyfile` answers those with a plain `404` instead of the app's `index.html`. Leave that block in
+  place if you edit the Caddyfile (it lists each of the three twice, `/token` and `/token/*`, because Caddy's
+  `path` takes a bare path exactly).
 - The key is checked by the API. Only a hash of it is stored, so a backup or a database dump holds no
   usable key.
 

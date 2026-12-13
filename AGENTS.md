@@ -414,7 +414,7 @@ start-up.
 | Path (matched case-insensitively) | Answer |
 |---|---|
 | `/api` (including `/api/health` and `/api/live`), `/static`, `/django-admin`, `/healthz`, and anything beneath | Django, untouched. An unknown API path is still Django's own 404 (**HTML, not JSON**: that is how it already was, and it is not index.html), and `/api/v1/loans` still redirects to the slash form |
-| `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` | A bare `404` for every method, as Caddy answers, so an MCP client probing for OAuth is told there is none (`docs/mcp.md` relies on it). The Vite dev server answers the same paths the same way (the `noOAuthProbes` plugin in `frontend/vite.config.ts`, with the matching in `frontend/src/lib/oauthProbes.ts`; its test reads the Caddyfile and this module and fails if the lists drift), so the development address the Profile page offers (`http://localhost:5173/api/mcp`) behaves like production for an assistant that probes. Django's rule is the widest of the three (a path beneath `/token`, `/register` or `/authorize` is a 404 as well, and a percent-encoded spelling is decoded first), and the Vite function follows it |
+| `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` | A bare `404` for every method, as Caddy answers, so an MCP client probing for OAuth is told there is none (`docs/mcp.md` relies on it). **All three places that answer these paths answer the same set**: a path beneath `/token`, `/register` or `/authorize` is a 404 as well (`/token/x`; `/tokens` and `/authorized` are not), capitals do not matter, and a percent-encoded spelling is decoded first. Caddy's `path` matcher takes a bare path exactly, so `deploy/Caddyfile` lists each endpoint twice (`/token` and `/token/*`); it used to list only the bare path, so on the Compose production stack `/token/x` fell through to the shell with a `200` while Django and Vite answered `404`. The Vite dev server (the `noOAuthProbes` plugin in `frontend/vite.config.ts`, matching in `frontend/src/lib/oauthProbes.ts`) behaves the same, so the development address the Profile page offers (`http://localhost:5173/api/mcp`) behaves like production for an assistant that probes. Three tests hold them together: `test_spa.py` (`TestTheOAuthPathsInTheCaddyfile`: the Caddyfile's `@noOAuth` list equals `NO_OAUTH_STARTS` and `NO_OAUTH_PATHS`, and Caddy's matching of sample paths equals `classify`) and `oauthProbes.test.ts` (the same two checks against the Caddyfile, plus Django's lists) |
 | a malformed path: `..` or `.` segment, `//`, a backslash, a control character or NUL | `404` |
 | any method but `GET` and `HEAD` | `405`, `Allow: GET, HEAD` |
 | a missing file under `/assets/` or `/brand/` | `404`, never the shell |
@@ -1921,13 +1921,18 @@ refuses it with its own `413 file_too_large`.
 section 7, is the operator's guide). It needs no route of its own in Caddy: it is under the existing `/api/*`
 proxy, Caddy passes `Authorization` through, and Caddy's 1 MB body limit applies to it as to any non-upload
 route (the view enforces its own 1 MiB as well). Caddy does answer the paths an OAuth-minded MCP client probes
-after a `401` (`/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`,
-`/register`) with a plain `404`, because this server has no OAuth and the single-page-app fallback would
-otherwise answer each with `index.html` and a `200` (the Vite dev server does the same, see section 7, so the
-development address behaves like production). All of it was checked through the repository's
+after a `401` (`/.well-known/oauth-*`, `/.well-known/openid-configuration*`, and `/authorize`, `/token` and
+`/register` **with anything beneath them**: `/token/x` too, `/tokens` not) with a plain `404`, because this
+server has no OAuth and the single-page-app fallback would otherwise answer each with `index.html` and a `200`
+(the Vite dev server and Django's SPA middleware do the same, see section 7, so the development address and
+Cloud Run behave like production). All of it was checked through the repository's
 `Caddyfile` in a throwaway `caddy:2-alpine` container on the Compose network: a signed call, the
 trailing-slash path (no redirect), a `405` for `GET`, Caddy's own `413` for 1.5 MB, a chunked body reaching
-the view as `411`.
+the view as `411`. The OAuth paths were checked the same way, in front of a stand-in upstream, **before and after**
+widening the matcher: `/token/`, `/token/x`, `/register/x`, `/authorize/x/y`, `/Token/x` and `/%74oken/x` were the
+shell with a `200` and are now `404` (as are `POST` and `HEAD`), while `/tokens`, `/authorized`, `/registers`,
+`/tokenize`, `/loans/token` and the app's own routes are still the shell, and `/api/...` (also `/api/token/x`),
+`/healthz` and `/static/...` are still proxied.
 
 `compose.prod.yaml` (and `compose.yaml`) pass `MCP_ENABLED` and `MCP_RATE_LIMIT_PER_MINUTE` through, and
 `.env.example` documents them (on Cloud Run they are Terraform's `mcp_enabled` and `mcp_rate_limit_per_minute`,
@@ -2304,7 +2309,9 @@ Recorded so they can be revisited; none contradict section 2.
   do, which the model can read and a `403` header cannot). This is a stated limit, not an oversight: a
   hosted connector UI that only speaks OAuth cannot use this endpoint. So that such a client fails cleanly
   rather than parsing the single-page app as metadata, `deploy/Caddyfile` answers the OAuth discovery paths
-  with a `404` (see section 13).
+  and the three default endpoints, with anything beneath them, with a `404` (see section 13). Caddy, Django and
+  Vite answer the same set (section 7), because a client that probes `/token/x` should not be told something
+  different by the stack it happens to meet.
 - The `Origin` rule is "absent is fine, present must be ours". The spec only requires the `403`; what is
   ours is `PUBLIC_BASE_URL` plus `CSRF_TRUSTED_ORIGINS` (one list an operator already maintains for the web
   app) plus loopback only under `DEBUG`, so production cannot be opened to localhost by accident. A

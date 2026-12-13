@@ -14,8 +14,10 @@ has already been checked against `ALLOWED_HOSTS` and a POST never reaches the CS
    to the slash form. A new backend route must live under one of those prefixes (a test walks the
    URL configuration to make sure it does).
 2. The OAuth probe paths Caddy answers with a bare 404 (`/.well-known/oauth-*`, `/authorize`, ...)
-   get the same 404. This server does no OAuth; an MCP client that probes for it must be told so
-   rather than be handed `index.html` with a 200 (see `docs/mcp.md`).
+   get the same 404, and so does anything beneath `/authorize`, `/token` and `/register` (Caddy
+   lists each as `/token` and `/token/*`). This server does no OAuth; an MCP client that probes for
+   it must be told so rather than be handed `index.html` with a 200 (see `docs/mcp.md`). A test
+   holds the Caddyfile's list to the constants below.
 3. Everything else is the SPA. A malformed path (`..`, `//`, a backslash, a control character) is a
    404. Any method but GET and HEAD is a 405. A file that is in the dist directory is served; any
    other path is `index.html` with a 200, so client-side routes and reloads work.
@@ -66,7 +68,8 @@ logger = logging.getLogger(__name__)
 # prefix itself and everything beneath it.
 BACKEND_PREFIXES = ("/api", "/static", "/django-admin", "/healthz")
 # Paths answered with a bare 404 because there is no OAuth here (see the module docstring). The
-# first two are prefixes (Caddy's `/.well-known/oauth-*`), the rest a path and anything beneath it.
+# first two are prefixes (Caddy's `/.well-known/oauth-*`), the rest a path and anything beneath it
+# (Caddy's `/token` and `/token/*`; `/tokens` is not it).
 NO_OAUTH_STARTS = ("/.well-known/oauth-", "/.well-known/openid-configuration")
 NO_OAUTH_PATHS = ("/authorize", "/token", "/register")
 # Directories of real files: a missing one is a 404, never the SPA shell.
