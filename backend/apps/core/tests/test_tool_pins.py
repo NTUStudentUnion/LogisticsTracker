@@ -220,7 +220,7 @@ def test_workflows_type_no_image_of_their_own():
 
 def test_the_guesses_that_find_images_work():
     # The scanner above is a heuristic: show what it flags and what it leaves alone.
-    assert literal_images("        image: postgres:17-alpine") == ["postgres:17-alpine"]
+    assert literal_images("        image: postgres:18-alpine") == ["postgres:18-alpine"]
     assert literal_images("docker run --rm -w /repo rhysd/actionlint:1.7.12 -color") == [
         "rhysd/actionlint:1.7.12"
     ]

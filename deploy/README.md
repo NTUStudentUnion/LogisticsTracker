@@ -247,6 +247,9 @@ git pull
 docker compose -f compose.prod.yaml up -d --build
 ```
 
+**The release that moves PostgreSQL from 17 to 18 needs a dump and a restore**: read "Moving from PostgreSQL 17 to 18" at the end
+of this section before running the command above.
+
 Migrations run automatically before the new API starts. The first upgrade that includes equipment
 photos creates the `media` volume by itself; there is nothing to set up. Take a backup first if the
 release notes mention a migration. To roll back, check out the previous version and run the same command; if a
@@ -269,6 +272,31 @@ release should not meet this window. The rule is in `AGENTS.md`, section 7. It m
 where the `migrate` job always runs while the previous revision is serving and a rollback puts old code on the
 new schema ([`gcp/README.md`](gcp/README.md), sections 2 and 3); nothing has been deployed there yet, so nobody
 has met this window on it.
+
+### Moving from PostgreSQL 17 to 18
+
+The stack now runs `postgres:18-alpine` (Cloud SQL runs PostgreSQL 18 too, so what is tested is what is deployed).
+A PostgreSQL 18 server **cannot open a PostgreSQL 17 data directory**, and the 18 image keeps its data in a
+different place (`/var/lib/postgresql/18/docker`, with the `pgdata` volume mounted at `/var/lib/postgresql`
+instead of `/var/lib/postgresql/data`). So moving an existing stack is a dump, a new database volume and a
+restore, in this order, because `backup.sh` needs the old stack running:
+
+```sh
+./deploy/backup.sh                                  # 1. with the OLD stack still running; keep the file
+tar -tzf backups/logistics-YYYYMMDD-HHMMSS.tar.gz   #    check it holds database.sql and media/
+docker compose -f compose.prod.yaml down            # 2. stop it (no -v) ...
+docker volume rm logistics-tracker-prod_pgdata      #    ... and remove only the old database volume
+git pull
+docker compose -f compose.prod.yaml up -d --build   # 3. PostgreSQL 18 starts empty and `migrate` builds the schema
+./deploy/restore.sh backups/logistics-YYYYMMDD-HHMMSS.tar.gz --yes   # 4. put the data (and photos) back
+```
+
+The `media` volume is left alone by step 2 (and `restore.sh` refills it from the archive). If you pull and start
+the new stack **without** removing the old `pgdata` volume, nothing is lost and nothing starts: the `db`
+container exits at once with `Error: in 18+, these Docker images are configured to store database data in a
+format which is compatible with 'pg_ctlcluster'...` and `there appears to be PostgreSQL data in: ...`. Run
+`down`, take the backup with the previous version checked out, and begin again from step 1. A development stack
+is simpler: `docker compose down -v` (which also removes the photos), then `docker compose up --build`.
 
 ## 6. Operations
 

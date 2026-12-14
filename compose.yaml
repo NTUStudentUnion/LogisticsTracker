@@ -45,13 +45,15 @@ x-backend: &backend
 
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:18-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-tracker}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tracker}
       POSTGRES_DB: ${POSTGRES_DB:-tracker}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # PostgreSQL 18's image keeps the data in a versioned directory (/var/lib/postgresql/18/docker) and
+      # declares its volume one level up, so the mount is /var/lib/postgresql, not .../data as for 17.
+      - pgdata:/var/lib/postgresql
     ports:
       - "127.0.0.1:5432:5432"
     healthcheck:
