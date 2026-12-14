@@ -1975,7 +1975,10 @@ rollback. If the `migrate` job fails the pipeline stops before any traffic moves
 serving; each migration is one PostgreSQL transaction, so a failed one leaves the schema as it was.
 
 **The worker on Cloud Run** is the same image running `python manage.py run_worker --once`, as a Cloud Run job
-that Cloud Scheduler starts every minute (task count 1, parallelism 1). The code guarantees three things
+that Cloud Scheduler starts every minute (task count 1, parallelism 1), and, with Terraform's `worker_on_demand`,
+that the web service also starts at once whenever it queues an email (section 11, "Starting the worker when mail
+is queued": the runtime account holds `roles/run.invoker` on that one job and `WORKER_TRIGGER_JOB` names it), in
+which case the scheduled pass is only the safety net and `worker_schedule` can be `*/15 * * * *`. The code guarantees three things
 (section 11): the execution **fails** (exit status 1) when a scheduled job or the delivery step raised; passes
 may **overlap** (one that runs past the next minute, or a retried task) without sending a message or running a
 job twice, and without one waiting for another; and SIGTERM ends the pass after the job or message in hand.
@@ -2414,6 +2417,10 @@ alike.
   write`, after a correct `200` (it looked like a flaky service, 60 seconds of `000`, until the pattern was
   found). `smoke.sh` therefore changes into its own temporary directory and names its files relatively, which
   works with or without the variable. Do the same in any script that hands curl a file.
+- **`terraform test` reads `terraform.tfvars` from the module directory.** An operator's own file (a different
+  `name`, a database instance name, a domain) makes assertions about the defaults fail with values that look like
+  a bug in the module. CI has no such file; locally, move it aside for the run
+  (`mv terraform.tfvars ../tfvars.hold; tf test; mv ../tfvars.hold terraform.tfvars`).
 - **Terraform reads `ignore_changes` as "the pipeline owns this".** What is ignored is listed in section 13 (and
   `deploy/gcp/terraform/cloud_run.tf`). Anything else changed with `gcloud` (the environment, memory, a job
   command, `--revision-suffix`) is reverted, or shown as drift, by the next `terraform apply`, silently. Change
@@ -2994,6 +3001,17 @@ Recorded so they can be revisited; none contradict section 2.
   message, rather than the provider's terser one at apply) and require a letter or digit at both ends. They used to
   require a **letter** first, which refused IDs such as `1github` that no document rules out; that was
   loosened, and the hyphen-at-the-ends rule kept because the one place Google states it, it states it that way.
+- **The worker is started on demand, and the schedule becomes a safety net** (the owner asked for mail that is
+  faster and cheaper than a pass every minute). Options weighed: merge the worker into the web service (always-on
+  CPU, about $63 to $70 a month for the service alone); send inside the web request (1 to 3 seconds, but a slow
+  mail server then stalls the person's request); Cloud Tasks into a new authenticated endpoint (most to build and
+  to secure); only slow the schedule (no code, but mail up to the interval late); and **start the job after the
+  commit** (chosen: mail in about 5 to 15 seconds, the person waits only for one call of a fraction of a second,
+  about $1 a month, and the code reuses the job and its overlap safety, adding one IAM grant on one job and one
+  setting). Off by default (`worker_on_demand = false`) because it has not been run against Google. A failed
+  call is harmless by design: the scheduled pass (the default every minute, or `*/15 * * * *` with this on) sends
+  the mail. The call is synchronous with a 2-second timeout, not a thread, because Cloud Run gives a request CPU
+  only while it is being served.
 - **The worker schedule is on by default** even though the worker job cannot run the placeholder image: a
   forgotten "paused" flag would silently stop all email, while a few failed executions before the first deploy
   are visible and harmless.

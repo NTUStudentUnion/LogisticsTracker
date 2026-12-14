@@ -23,6 +23,20 @@ resource "google_cloud_run_v2_job_iam_member" "scheduler_runs_worker" {
   member   = google_service_account.scheduler.member
 }
 
+# With worker_on_demand the web service starts the worker itself, as soon as it has queued an email
+# (apps/notifications/trigger.py), by the same call, as the runtime account. The same role on the same single
+# job: it can start the worker and nothing else (it cannot override the job's arguments, which is what
+# `run.jobs.runWithOverrides` in roles/run.developer would allow, and it cannot start the migrate job).
+resource "google_cloud_run_v2_job_iam_member" "runtime_runs_worker" {
+  count = var.worker_on_demand ? 1 : 0
+
+  project  = google_cloud_run_v2_job.worker.project
+  location = google_cloud_run_v2_job.worker.location
+  name     = google_cloud_run_v2_job.worker.name
+  role     = "roles/run.invoker"
+  member   = google_service_account.runtime.member
+}
+
 resource "google_cloud_scheduler_job" "worker" {
   name        = "${var.name}-worker"
   description = "Runs one pass of the worker (scheduled jobs and the email outbox)."

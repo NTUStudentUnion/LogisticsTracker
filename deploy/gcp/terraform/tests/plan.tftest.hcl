@@ -203,6 +203,49 @@ run "the_instance_can_be_named_apart_from_the_service" {
   }
 }
 
+run "the_worker_is_not_started_on_demand_unless_asked" {
+  command = plan
+
+  assert {
+    condition     = !contains(keys(local.plain_env), "WORKER_TRIGGER_JOB") && !contains(keys(local.web_env), "WORKER_TRIGGER_JOB")
+    error_message = "Without worker_on_demand the application is not told a job to start."
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_job_iam_member.runtime_runs_worker) == 0
+    error_message = "Without worker_on_demand the runtime account holds no role on the worker job."
+  }
+}
+
+run "worker_on_demand_lets_the_web_service_start_the_worker_job_and_nothing_else" {
+  command = plan
+
+  variables {
+    worker_on_demand = true
+    worker_schedule  = "*/15 * * * *"
+  }
+
+  assert {
+    condition     = local.web_env.WORKER_TRIGGER_JOB == "projects/demo-project/locations/asia-southeast1/jobs/logistics-tracker-worker"
+    error_message = "The service is told the worker job's full name, as the Cloud Run Admin API wants it."
+  }
+
+  assert {
+    condition     = local.plain_env.WORKER_TRIGGER_JOB == local.web_env.WORKER_TRIGGER_JOB
+    error_message = "The jobs get the same environment (the worker switches the trigger off in code), so there is one place that says it."
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_job_iam_member.runtime_runs_worker) == 1 && google_cloud_run_v2_job_iam_member.runtime_runs_worker[0].role == "roles/run.invoker" && google_cloud_run_v2_job_iam_member.runtime_runs_worker[0].name == "logistics-tracker-worker"
+    error_message = "The runtime account may start the worker job: roles/run.invoker on that job only, which cannot override its arguments or start the migrate job."
+  }
+
+  assert {
+    condition     = google_cloud_scheduler_job.worker.schedule == "*/15 * * * *"
+    error_message = "The scheduled pass stays, as the safety net, on whatever slower schedule was asked for."
+  }
+}
+
 run "explicit_public_base_url_wins" {
   command = plan
 

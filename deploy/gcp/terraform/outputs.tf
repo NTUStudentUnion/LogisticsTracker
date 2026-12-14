@@ -114,12 +114,13 @@ output "secret_ids" {
 }
 
 output "worker_schedule" {
-  description = "The Cloud Scheduler job that runs the worker, and whether it is running."
+  description = "The Cloud Scheduler job that runs the worker, whether it is running, and whether the web service also starts the worker itself when mail is queued (worker_on_demand)."
   value = {
-    name    = google_cloud_scheduler_job.worker.name
-    region  = google_cloud_scheduler_job.worker.region
-    cron    = google_cloud_scheduler_job.worker.schedule
-    running = !google_cloud_scheduler_job.worker.paused
+    name      = google_cloud_scheduler_job.worker.name
+    region    = google_cloud_scheduler_job.worker.region
+    cron      = google_cloud_scheduler_job.worker.schedule
+    running   = !google_cloud_scheduler_job.worker.paused
+    on_demand = var.worker_on_demand
   }
 }
 

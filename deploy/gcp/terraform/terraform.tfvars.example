@@ -43,6 +43,13 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # min_instances = 0               # 1 removes the cold start for the price of an idle instance
 # memory        = "2Gi"
 
+# --- Email speed -----------------------------------------------------------------------------------------
+
+# true: the web service starts the worker job as soon as it queues an email, so mail leaves in seconds, and the
+# scheduled pass becomes a safety net that can be slow (retries, hourly reminders, the weekly digest).
+# worker_on_demand = false
+# worker_schedule  = "* * * * *"   # "*/15 * * * *" with worker_on_demand
+
 # --- GitHub Actions ------------------------------------------------------------------------------------
 
 # github_branch        = "main"

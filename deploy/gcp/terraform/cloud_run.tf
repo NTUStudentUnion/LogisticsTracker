@@ -35,6 +35,12 @@ locals {
       EMAIL_FROM_NAME    = var.email_from_name
       EMAIL_FROM_ADDRESS = var.email_from_address
 
+      # The worker job's full name, so that the web service can start it when mail is queued (blank, and so
+      # left out, unless worker_on_demand). Built from the names, not read from the job, because the job
+      # itself gets this environment too and a job that referred to itself would be a dependency cycle;
+      # the worker never uses it (run_worker turns the trigger off).
+      WORKER_TRIGGER_JOB = var.worker_on_demand ? "projects/${var.project_id}/locations/${var.region}/jobs/${local.worker_job_name}" : ""
+
       MCP_ENABLED               = tostring(var.mcp_enabled)
       MCP_RATE_LIMIT_PER_MINUTE = tostring(var.mcp_rate_limit_per_minute)
 

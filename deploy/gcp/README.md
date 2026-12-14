@@ -28,7 +28,8 @@ people ──► Cloud Run service (one container: Django serves the API and the
                ├──► Cloud Storage bucket            (equipment photos, private)
                └──► Secret Manager                  (SECRET_KEY, the database password, the Microsoft client secret)
 
-Cloud Scheduler (every minute) ──► Cloud Run job "worker"  (one pass: reminders, the digest, sending email)
+Cloud Scheduler (every minute, or a slower safety net) ──► Cloud Run job "worker"  (one pass: reminders, the digest, sending email)
+the web service, when it queues an email (`worker_on_demand`) ──► the same worker job, at once
 Cloud Run job "migrate"            (run by the pipeline before every release)
 GitHub Actions ──► Workload Identity Federation ──► deploy account ──► Artifact Registry, the service and the jobs
 ```
@@ -395,7 +396,7 @@ gcloud run jobs executions list --job "$NAME-worker" --region "$REGION" --limit 
 gcloud run jobs executions describe EXECUTION_NAME --region "$REGION"
 ```
 
-The worker should show a new execution every minute and nearly all `succeeded`. A run of failures means it is
+The worker should show a new execution every minute (or at the `worker_schedule` you chose; with `worker_on_demand` there is also one a few seconds after each email is queued, so a busy hour has many) and nearly all `succeeded`. A run of failures means it is
 broken (section 12); a missing run means the Scheduler job is paused or disabled
 (`gcloud scheduler jobs describe "$NAME-worker" --location "$REGION"`).
 
@@ -747,7 +748,9 @@ assistant calls them before it has anything). To close
   is narrow: it cannot read a secret, cannot change who may call the service, and may act only as the runtime
   account. The same goes for anyone who may run a job with other arguments (section 5): treat that as database access.
 - **The worker's trigger is narrower still.** The Scheduler account holds `roles/run.invoker` on the worker job,
-  which allows starting it but not overriding its arguments, so it cannot be made to run anything else.
+  which allows starting it but not overriding its arguments, so it cannot be made to run anything else. With
+  `worker_on_demand` the runtime account holds the same role on the same job, so a compromised web service can
+  start the worker (which only does what the worker always does) and nothing more.
 - **The database has a public address but no authorised networks**, so no connection from the internet is
   possible; it takes TLS only (`ENCRYPTED_ONLY`) and is reached through a connector that checks IAM. Deletion
   protection is on, in Terraform and in Cloud SQL itself.
@@ -868,6 +871,12 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   back** at step 6 (the run is red and traffic returns to the previous revision, so nothing is harmed, but nothing
   ever deploys). The failure says which host was used; the fix is to put that host in `extra_allowed_hosts`, apply,
   and run the Deploy workflow again. The same goes for a browser: open `public_base_url`, not `service_url`.
+- **The web service starting the worker job** (`worker_on_demand`). The application POSTs to the same `jobs:run` endpoint
+  with its own Application Default Credentials (`apps/notifications/trigger.py`). That the runtime account's
+  `roles/run.invoker` on the job is enough, how many seconds a started job takes to send the mail (about 5 to 15 is an
+  estimate), and that the call costs a request only a fraction of a second are all unobserved. The first sign of
+  trouble is a warning "Could not start the worker job" or "Starting the worker job answered 403" in the web
+  service's log; the mail is not lost, the scheduled pass sends it.
 - **Cloud Scheduler calling the worker job.** The Scheduler job POSTs to the Cloud Run Admin API's `jobs:run`
   endpoint with an OAuth token for its own account (`roles/run.invoker` on the job). Whether that is the right
   endpoint and scope, whether Cloud Scheduler's own service agent can mint that token with no grant from us

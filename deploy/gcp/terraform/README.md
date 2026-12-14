@@ -25,7 +25,7 @@ apply will find anything that is wrong; "What has not been verified" lists what 
 | `service_accounts.tf`, `iam.tf` | The runtime and scheduler accounts, the deployer account, and the deployer's roles. |
 | `workload_identity.tf` | The Workload Identity pool and the GitHub Actions provider, with the attribute condition. |
 | `cloud_run.tf` | The web service, the `migrate` job and the `worker` job, the settings they are given, and the public-access grant. |
-| `scheduler.tf` | The Cloud Scheduler job that starts the worker job every minute. |
+| `scheduler.tf` | The Cloud Scheduler job that starts the worker job (every minute by default), and, with `worker_on_demand`, the runtime account's right to start it too. |
 | `domain.tf` | An optional custom-domain mapping (off by default). |
 | `locals.tf` | The addresses, `ALLOWED_HOSTS` and the sizing arithmetic that the checks use. |
 | `outputs.tf` | The values to paste into GitHub, the Microsoft redirect URI and the rest (below). |
@@ -229,6 +229,7 @@ full description and a validation that says what is accepted, and this table is 
 | `worker_job_timeout_seconds` | `number` | `300` | How long one worker pass may run before Cloud Run stops it (60 to 86400). |
 | `worker_schedule` | `string` | `"* * * * *"` | How often Cloud Scheduler starts a worker pass, in cron format. |
 | `worker_schedule_enabled` | `bool` | `true` | Whether Cloud Scheduler is running the worker job. |
+| `worker_on_demand` | `bool` | `false` | Start the worker job as soon as the application queues an email (WORKER_TRIGGER_JOB), so mail leaves in seconds; grants the runtime account `roles/run.invoker` on the worker job only. The scheduled pass stays as the safety net (retries, the hourly reminders, the weekly digest), so `worker_schedule` can then be slow, for example `*/15 * * * *`. |
 | `scheduler_region` | `string` | `null` | The region of the Cloud Scheduler job, if Cloud Scheduler is not available in var.region. |
 
 ### GitHub Actions
@@ -255,7 +256,7 @@ full description and a validation that says what is accepted, and this table is 
 | `database_instance_connection_name`, `database_name`, `database_user`, `database_max_connections` | For the Cloud SQL Auth Proxy, and the connection budget as the plan checked it. |
 | `photo_bucket` | The bucket's name. |
 | `secret_ids` | The three Secret Manager secret names. |
-| `worker_schedule` | The Scheduler job's name, region, cron and whether it is running. |
+| `worker_schedule` | The Scheduler job's name, region, cron, whether it is running, and whether the web service also starts the worker itself (`on_demand`). |
 | `dns_records` | The records to create for a custom domain mapping (empty unless `create_domain_mapping`). |
 
 `GCP_ARTIFACT_REPOSITORY` is the repository's **ID** (`logistics-tracker`), not a path: the pipeline builds the
@@ -278,6 +279,7 @@ protects where Google allows that, not on the project.
 | | `roles/artifactregistry.writer` | The repository | Push the image. |
 | | `roles/iam.serviceAccountUser` | The runtime account | A revision runs as the runtime account, and Cloud Run only lets an identity deploy one that may act as it. The only account it may act as. |
 | Scheduler (`NAME-sched`) | `roles/run.invoker` | The worker job | Run the worker job (`run.jobs.run`). It cannot start the migrate job, read anything or change anything. |
+| Runtime (`NAME-run`), only with `worker_on_demand` | `roles/run.invoker` | The worker job | The web service starts the worker as soon as it queues an email (the same call the Scheduler makes). It cannot override the job's arguments or start the migrate job. |
 | Anyone (`allUsers`) | `roles/run.invoker` | The service | Reach the web application (when `allow_public_access` is true, the default). The application signs people in itself. |
 | GitHub (federated) | Impersonate the deployer | Via the Workload Identity provider | Only a token that passes the provider's attribute condition (below) gets anything. |
 
