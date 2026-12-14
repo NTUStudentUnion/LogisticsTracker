@@ -562,13 +562,21 @@ variable "extra_allowed_hosts" {
 # --- Application settings (plain environment variables) ----------------------------------------
 
 variable "microsoft_tenant_id" {
-  description = "The Entra directory (tenant) ID (MS_TENANT_ID). Not a secret. Blank until the app registration exists: sign-in and Graph email stay off until the tenant ID, the client ID and the client secret are all set."
+  description = "The Entra directory (tenant) ID (MS_TENANT_ID). Not a secret. It must name your own directory: \"common\", \"organizations\" and \"consumers\" are refused, because the application refuses to start with them. Blank until the app registration exists: Microsoft sign-in stays off until the tenant ID, the client ID and the client secret are all set."
   type        = string
   default     = ""
 
   validation {
     condition     = can(regex("^[A-Za-z0-9._-]*$", var.microsoft_tenant_id))
     error_message = "microsoft_tenant_id must be a directory ID or domain, with no spaces."
+  }
+
+  # The application refuses to start under one of these aliases (backend/config/settings.py), so a plan
+  # that allowed one would create a revision that never becomes ready. Blank stays allowed: the first
+  # apply has no Microsoft settings yet.
+  validation {
+    condition     = !contains(["common", "organizations", "consumers"], lower(trimspace(var.microsoft_tenant_id)))
+    error_message = "microsoft_tenant_id must be your own directory (tenant) ID or domain, not \"common\", \"organizations\" or \"consumers\". Those let an account from any Microsoft directory sign in, and sign-in matches an invitation by the email claims in the token, which only your own directory controls (anyone could make a tenant of their own and give an account an invitee's address). The application refuses to start with them. Leave it blank until the app registration exists."
   }
 }
 
@@ -673,7 +681,7 @@ variable "mcp_enabled" {
 }
 
 variable "mcp_rate_limit_per_minute" {
-  description = "Requests per person per minute at /api/mcp, all of a person's access keys together (MCP_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. It is counted in each gunicorn worker's own memory, so on Cloud Run the real ceiling is this times workers times instances (README.md, \"Limits\")."
+  description = "Requests per person per minute at /api/mcp, all of a person's access keys together (MCP_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. It is counted in the database (apps/mcp/ratelimit.py), so every instance shares it and a restart does not reset it. It is a fixed one-minute window, so a burst of up to twice this figure is possible across a boundary: a backstop against a looping assistant, not a quota."
   type        = number
   default     = 120
 

@@ -706,6 +706,65 @@ run "refuses_an_instance_name_cloud_sql_would_refuse" {
   expect_failures = [var.database_instance_name]
 }
 
+# The application refuses to start under a multi-tenant alias (backend/config/settings.py), so the plan
+# refuses it first, in any capitalisation. Blank (the first apply, before the app registration exists)
+# and a real directory ID or domain still plan.
+run "refuses_the_common_tenant_alias" {
+  command = plan
+
+  variables {
+    microsoft_tenant_id = "common"
+  }
+
+  expect_failures = [var.microsoft_tenant_id]
+}
+
+run "refuses_the_organizations_tenant_alias_in_any_capitalisation" {
+  command = plan
+
+  variables {
+    microsoft_tenant_id = "Organizations"
+  }
+
+  expect_failures = [var.microsoft_tenant_id]
+}
+
+run "refuses_the_consumers_tenant_alias" {
+  command = plan
+
+  variables {
+    microsoft_tenant_id = "CONSUMERS"
+  }
+
+  expect_failures = [var.microsoft_tenant_id]
+}
+
+run "a_directory_id_or_domain_is_a_valid_tenant" {
+  command = plan
+
+  variables {
+    microsoft_tenant_id = "00000000-0000-0000-0000-000000000000"
+  }
+
+  assert {
+    condition     = local.web_env.MS_TENANT_ID == "00000000-0000-0000-0000-000000000000"
+    error_message = "A directory ID should reach the application as MS_TENANT_ID."
+  }
+}
+
+run "a_blank_tenant_is_allowed_before_the_app_registration_exists" {
+  command = plan
+
+  variables {
+    microsoft_tenant_id = ""
+  }
+
+  assert {
+    condition     = !contains(keys(local.web_env), "MS_TENANT_ID")
+    error_message = "A blank tenant ID is left out of the environment (Microsoft sign-in stays off)."
+  }
+}
+
 run "refuses_a_shorter_request_timeout_than_gunicorns" {
   command = plan
 

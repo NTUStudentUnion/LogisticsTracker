@@ -212,7 +212,7 @@ full description and a validation that says what is accepted, and this table is 
 
 | Variable | Type | Default | What it is |
 |---|---|---|---|
-| `microsoft_tenant_id` | `string` | `""` | The Entra directory (tenant) ID (MS_TENANT_ID). |
+| `microsoft_tenant_id` | `string` | `""` | The Entra directory (tenant) ID (MS_TENANT_ID). Your own directory, never `common`, `organizations` or `consumers`: a plan refuses those, because the application would not start with them. Blank is allowed until the app registration exists. |
 | `microsoft_client_id` | `string` | `""` | The Entra app registration's application (client) ID (MS_CLIENT_ID). |
 | `email_from_name` | `string` | `"NTUSU Logistics Tracker"` | The display name on the application's emails (EMAIL_FROM_NAME). |
 | `email_transport` | `string` | `"graph"` | How email is sent (EMAIL_TRANSPORT): `graph` (Microsoft Graph, a mailbox in the tenant, the `Mail.Send` application permission) or `smtp` (any SMTP server, for example Amazon SES's SMTP interface). Sign-in is Microsoft either way. |
@@ -223,7 +223,7 @@ full description and a validation that says what is accepted, and this table is 
 | `initial_admin_email` | `string` | `""` | The email address invited as the first administrator when the migrate job finds no administrator (INITIAL_ADMIN_EMAIL). |
 | `enable_django_admin` | `bool` | `false` | Serve the Django admin at /django-admin/ (ENABLE_ADMIN): the break-glass way in, to be switched on only while it is needed (`deploy/gcp/README.md`, "If nobody can sign in"). |
 | `mcp_enabled` | `bool` | `true` | Serve the AI assistant endpoint at /api/mcp (MCP_ENABLED). |
-| `mcp_rate_limit_per_minute` | `number` | `120` | Requests per person per minute at /api/mcp, all of a person's access keys together (MCP_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. |
+| `mcp_rate_limit_per_minute` | `number` | `120` | Requests per person per minute at /api/mcp, all of a person's access keys together (MCP_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. Counted in the database and shared by every instance, in a fixed one-minute window (a burst of up to twice the figure is possible across a boundary). |
 | `alert_email` | `string` | `""` | Where alerts go. Blank creates no monitoring. Set it **after the first deploy has worked**: before that the placeholder worker image fails every scheduled run, and a custom domain may not have its certificate yet. |
 | `uptime_check_host` | `string` | `null` | The host the uptime check asks. Null is the public address. Set it to the run.app host while a custom domain's certificate is still being issued, then back to null. |
 
@@ -451,8 +451,9 @@ microsoft_redirect_uri`) before people use it.
 
 ## Limits to know
 
-- **The MCP rate limit is per process.** `MCP_RATE_LIMIT_PER_MINUTE` is counted in each gunicorn worker's own
-  memory, so the real ceiling is about that value times 2 workers times the number of instances.
+- **The MCP rate limit is a backstop, not a quota.** `MCP_RATE_LIMIT_PER_MINUTE` is counted in the database,
+  so every instance shares it and a restart does not reset it. It is a fixed one-minute window, so a burst of up
+  to twice the figure is possible across a boundary.
 - **Traffic is the pipeline's, not Terraform's.** The service ignores changes to its image and its traffic, so
   `terraform apply` never reverts a deploy or a rollback. The other side of that: a setting changed here (memory,
   an environment variable) creates a new revision that, because the pipeline has pinned traffic to a named
