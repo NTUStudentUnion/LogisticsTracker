@@ -84,5 +84,16 @@ backend/    Django project (REST API, MCP endpoint, background worker)
 frontend/   React SPA
 deploy/     Caddyfile, backup and restore scripts, the Compose deployment guide
 deploy/gcp/ the Google Cloud deployment: image, release script, Terraform and its operations guide
-docs/       the AI assistant guide (mcp.md) and, in reference/, the original spreadsheet
+docs/       the AI assistant guide (mcp.md) and the decision log
 ```
+
+## Licence
+
+Logistics Tracker is free software: you can redistribute it and modify it under the terms of the GNU
+General Public License, version 3 or (at your option) any later version (SPDX: `GPL-3.0-or-later`). It
+comes with no warranty. See `LICENSE`.
+
+Copyright (C) 2026 the Logistics Tracker contributors
+
+The logos in `frontend/public/brand/` are the NTU Students' Union's marks. They are not licensed for
+reuse under the GPL and remain the union's. Anyone running their own copy must replace them.
