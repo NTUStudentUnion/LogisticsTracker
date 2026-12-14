@@ -33,6 +33,18 @@ Put rules in services so the API, the worker and tests all share them.
   mapped to a permission code, a tuple of codes (any of), or `()` for "any signed-in user". **A
   missing entry is denied** (403), so an unmapped verb can never leak. Roles with `grants_all` hold
   every code. Add a permission to `apps/accounts/permissions.py` first.
+- **You may only hand out what you hold.** `users.manage` and `roles.manage` must never be a way to get
+  more access than you have. The rule is in `apps/accounts/services.py` (`ensure_can_give_role`,
+  `ensure_can_manage_user`, `ensure_can_give_permissions`, `ensure_can_edit_role`) and the users and roles
+  serializers call it; a refusal is a `403` `DomainError` with a message that says what to do. Nobody may change
+  their own role (an Admin included). Unless the actor's role grants everything (`grants_all`), they may give a
+  person a role, or put a permission into a role, only if the actor holds it (a narrower permission counts as
+  held when a wider one is: `permissions.IMPLIES`, so a manager with `loans.view_all` may hand out
+  `loans.view`), and may not edit, deactivate, reactivate, re-address or delete a user, or edit a role, whose
+  *current* role holds anything they do not (otherwise a manager could re-address a pending Admin invitation to
+  a mailbox of their own, or lock the administrators out). The last-active-administrator check remains behind
+  it. A new endpoint that assigns roles or permissions must call the same functions;
+  `apps/accounts/tests/test_privilege_escalation.py` holds the cases.
 - **Committee scoping.** `scope_to_committees(user, queryset, view_all=(...))` limits rows to the
   user's committees unless they hold a `*.view_all` (or `*.manage`) permission.
 - **Transactions.** `ATOMIC_REQUESTS` is on and the exception handler marks the transaction for

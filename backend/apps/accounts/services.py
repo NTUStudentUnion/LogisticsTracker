@@ -23,7 +23,8 @@ from apps import audit
 from apps.core.exceptions import Conflict, DomainError
 
 from . import tokens
-from .models import AccessToken, TokenScope, User
+from .models import AccessToken, Role, TokenScope, User
+from .permissions import with_implied
 
 
 class SignInError(StrEnum):
@@ -86,6 +87,90 @@ def resolve_microsoft_sign_in(claims: dict) -> SignInResult:
     user.save()
     audit.record(user, "auth.sign_in", user, f"{user.email} signed in with Microsoft")
     return SignInResult(user=user)
+
+
+# --- Who may give out which access ----------------------------------------------------------------
+# One rule, so that holding `users.manage` or `roles.manage` can never be turned into more access
+# than the person already has: *you may only hand out what you hold*.
+#
+#   * An administrator (a role that grants everything) may do all of it.
+#   * Anyone else may give a person a role, or put permissions into a role, only if every permission
+#     involved is one they hold themselves (or one that a permission they hold includes, such as
+#     `loans.view` for `loans.view_all`: `permissions.IMPLIES`); may not change their own role; and
+#     may not edit, deactivate, reactivate, re-address or delete a person whose current role holds
+#     anything they do not (otherwise an OSC Manager could re-address a pending Admin invitation
+#     to a mailbox of their own and sign in as the Admin, or lock the administrators out).
+#
+# Refusals are a 403 `DomainError` whose message says what to do next.
+
+
+def _holds_everything(actor: User) -> bool:
+    return actor.is_active and actor.role.grants_all
+
+
+def _missing_permissions(actor: User, role: Role) -> list[str]:
+    """What `role` holds that `actor` does not (an administrator role holds everything, always)."""
+    if _holds_everything(actor):
+        return []
+    if role.grants_all:
+        return ["every permission"]
+    return sorted(role.effective_permissions - with_implied(actor.permission_codes))
+
+
+def ensure_can_give_role(actor: User, role: Role, *, target: User | None = None) -> None:
+    """Refuse unless `actor` may make `role` someone's role (inviting, or editing `target`)."""
+    if target is not None and target.pk == actor.pk and target.role_id != role.pk:
+        raise DomainError(
+            "You cannot change your own role. Ask another administrator to do it.",
+            code="own_role",
+            status_code=403,
+        )
+    if _missing_permissions(actor, role):
+        raise DomainError(
+            f"You cannot give the {role.name} role to anyone because it holds permissions that "
+            "you do not have yourself. Choose a role that holds no more than yours, or ask an "
+            "administrator.",
+            code="role_not_grantable",
+            status_code=403,
+        )
+
+
+def ensure_can_manage_user(actor: User, target: User) -> None:
+    """Refuse unless `actor` may edit, deactivate, reactivate or delete `target`."""
+    if target.pk == actor.pk:
+        return
+    if _missing_permissions(actor, target.role):
+        raise DomainError(
+            f"You cannot change {target.email} because their {target.role.name} role holds "
+            "permissions that you do not have yourself. Ask an administrator.",
+            code="user_not_manageable",
+            status_code=403,
+        )
+
+
+def ensure_can_give_permissions(actor: User, codes) -> None:
+    """Refuse unless every permission code in `codes` is one `actor` holds."""
+    if _holds_everything(actor):
+        return
+    missing = sorted(set(codes) - with_implied(actor.permission_codes))
+    if missing:
+        raise DomainError(
+            f"You can only give a role permissions that you hold yourself. You do not hold: "
+            f"{', '.join(missing)}.",
+            code="permission_not_grantable",
+            status_code=403,
+        )
+
+
+def ensure_can_edit_role(actor: User, role: Role) -> None:
+    """Refuse unless `actor` holds every permission `role` currently holds."""
+    if _missing_permissions(actor, role):
+        raise DomainError(
+            f"You cannot edit the {role.name} role because it holds permissions that you do not "
+            "have yourself. Ask an administrator.",
+            code="role_not_editable",
+            status_code=403,
+        )
 
 
 # --- Personal access tokens -----------------------------------------------------------------------

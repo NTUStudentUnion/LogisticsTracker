@@ -144,5 +144,25 @@ PERMISSION_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS)
 READ_ONLY_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS if p.read_only)
 
 
+# Permissions that include a narrower one: whoever holds the key may also hand out the narrower
+# one. `*.view_all` is `*.view` without the committee limit, and `*.manage` can already request on
+# any committee's behalf. Used only to decide what a person may give to others (see
+# `services.ensure_can_give_role`): nothing here grants anything to the holder.
+IMPLIES: dict[str, frozenset[str]] = {
+    "loans.view_all": frozenset({"loans.view"}),
+    "storage.view_all": frozenset({"storage.view"}),
+    "loans.manage": frozenset({"loans.request"}),
+    "storage.manage": frozenset({"storage.request"}),
+}
+
+
+def with_implied(codes) -> frozenset[str]:
+    """`codes` plus the narrower permissions they include."""
+    held = set(codes)
+    for code in list(held):
+        held |= IMPLIES.get(code, frozenset())
+    return frozenset(held)
+
+
 def is_valid_code(code: str) -> bool:
     return code in PERMISSION_CODES

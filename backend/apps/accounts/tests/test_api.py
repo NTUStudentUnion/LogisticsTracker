@@ -85,11 +85,14 @@ def test_cannot_deactivate_yourself_or_the_last_admin(admin, make_user, api_clie
     manager = Role.objects.get(name="OSC Manager")
     # Demoting one of two admins is fine...
     assert client.patch(f"/api/v1/users/{second.id}/", {"role": manager.id}).status_code == 200
-    # ...but a manager cannot strip the only remaining admin.
+    # ...and a manager cannot touch the only remaining admin at all (it used to be refused as "at
+    # least one administrator is required"; now the refusal comes first, see
+    # test_privilege_escalation.py, and the last-admin check stays behind it as a second lock).
     boss = make_user("boss@example.com", role="OSC Manager")
     response = api_client(boss).patch(f"/api/v1/users/{admin.id}/", {"is_active": False})
-    assert response.status_code == 400
-    assert "administrator" in str(response.json())
+    assert response.status_code == 403
+    admin.refresh_from_db()
+    assert admin.is_active
 
 
 @pytest.mark.django_db

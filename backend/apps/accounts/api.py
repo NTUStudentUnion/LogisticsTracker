@@ -26,7 +26,14 @@ from .serializers import (
     PermissionDefSerializer,
     permission_catalogue,
 )
-from .services import create_token, revoke_token
+from .services import (
+    create_token,
+    ensure_can_edit_role,
+    ensure_can_give_permissions,
+    ensure_can_give_role,
+    ensure_can_manage_user,
+    revoke_token,
+)
 
 
 def _other_active_admins(exclude: User):
@@ -72,12 +79,16 @@ class UserSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         user = self.instance
+        actor = self.context["request"].user
+        # Who may do this is decided in services.py (what you hold is all you may give out).
         if user is None:
+            ensure_can_give_role(actor, attrs["role"])
             return attrs
+        ensure_can_manage_user(actor, user)
         new_role = attrs.get("role", user.role)
+        ensure_can_give_role(actor, new_role, target=user)
         new_active = attrs.get("is_active", user.is_active)
-        request_user = self.context["request"].user
-        if user.pk == request_user.pk and not new_active:
+        if user.pk == actor.pk and not new_active:
             raise serializers.ValidationError({"is_active": "You cannot deactivate yourself."})
         was_admin = user.is_active and user.role.grants_all
         stays_admin = new_active and new_role.grants_all
@@ -132,6 +143,7 @@ class UserViewSet(AuditedModelViewSet):
     def perform_destroy(self, instance):
         if instance.pk == self.request.user.pk:
             raise Conflict("You cannot delete yourself.", code="self_delete")
+        ensure_can_manage_user(self.request.user, instance)
         if not instance.invitation_pending:
             raise Conflict(
                 "This person has signed in before. Deactivate them instead of deleting.",
@@ -175,6 +187,12 @@ class RoleSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         role = self.instance
+        actor = self.context["request"].user
+        # What you hold is all you may give out (services.py): not onto a new role, nor this one.
+        if role is not None:
+            ensure_can_edit_role(actor, role)
+        if "permissions" in attrs:
+            ensure_can_give_permissions(actor, attrs["permissions"])
         if role is not None:
             if role.is_system and "name" in attrs and attrs["name"] != role.name:
                 raise serializers.ValidationError({"name": "Built-in roles cannot be renamed."})

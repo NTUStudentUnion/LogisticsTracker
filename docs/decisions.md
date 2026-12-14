@@ -91,6 +91,23 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   section of their own and not as a category chip: a chip would take them out of their divisions' counts, and a section
   needs no tap. Not built: a real category for equipment (a data-model change, see "Pickers for long lists") and
   highlighting the matched letters in a row.
+- **You may only hand out what you hold (found in a review, 15 Dec 2026; not asked of the owner).** `users.manage`
+  was enough to make yourself an Admin (an OSC Manager's `PATCH /users/{own id}/` with the Admin role answered `200`),
+  and `roles.manage` to add every permission to your own role. The rule chosen is the simplest sound one: unless
+  your role grants everything, you may give a person a role, or put a permission into a role, only if you hold
+  every permission involved; you may never change your own role; and you may not edit, deactivate, reactivate,
+  re-address or delete a person (or edit a role) whose current role holds anything you do not. The last one is what
+  stops a manager re-addressing a pending Admin invitation to a mailbox of their own and signing in as the Admin.
+  Alternatives weighed: a numeric rank on roles (a new field and a migration, and it cannot express two roles that
+  each hold something the other lacks); an "only Admin may touch users or roles" rule (the OSC Manager is meant to
+  invite and edit committee members, which must keep working). Subset-of-held is derived from data that already
+  exists. One refinement was needed because a seeded OSC Manager holds `loans.view_all` but not `loans.view`, so a
+  strict subset would have stopped managers inviting Committee Members: a wider permission includes its narrower
+  one for this purpose only (`permissions.IMPLIES`: `*.view_all` includes `*.view`, `*.manage` includes
+  `*.request`). Behaviour changes worth knowing: an Admin also cannot change their own role (another administrator
+  does it), and a manager who tries to deactivate the last Admin now gets a `403` instead of the old `400` (the
+  last-administrator check stays behind it). The frontend was left as it was: the forms show the server's message,
+  and the role list in the user form still offers roles the server will refuse.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.
 - The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather
