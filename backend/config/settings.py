@@ -80,6 +80,8 @@ MIDDLEWARE = [
     # Answers /healthz, /api/health and /api/live whatever Host a probe sends
     # (apps/core/middleware.py).
     "apps.core.middleware.HealthCheckMiddleware",
+    # 413 for a declared body over 1 MiB, before anything reads it (apps/core/middleware.py).
+    "apps.core.middleware.RequestBodyLimitMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",

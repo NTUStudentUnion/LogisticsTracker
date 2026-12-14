@@ -7,7 +7,18 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
 - Background work is a small PostgreSQL outbox plus one worker, not Celery/Redis: one fewer service
   to run for an internal tool.
 - Caddy is the production edge (static SPA, reverse proxy, automatic TLS), not Nginx. It also caps
-  request bodies (1 MB, or 12 MB for the photo upload route) so an oversize body is never read.
+  request bodies (1 MB, or 12 MB for the photo upload route) so an oversize body is never read. Django
+  does the same itself now (`RequestBodyLimitMiddleware`, `apps/core/middleware.py`), because on Cloud Run
+  gunicorn faces the internet with no Caddy: a declared `Content-Length` over 1 MiB is a `413` in the API's
+  `{detail, code}` shape; the photo upload, `/api/mcp` and `/api/oauth/` keep their own limits and error shapes.
+  The free-text fields and lists of the REST serializers carry the assistant tools' limits (`apps/core/limits.py`).
+- `USE_X_FORWARDED_HOST` is off. It was set in the first commit "just in case" of a proxy; none of Vite
+  (`changeOrigin` off, no `xfwd`), Caddy or Cloud Run changes the `Host`, and with it on a client could choose
+  which allowed host `get_host()` reports. Django's CSRF check compares `Origin` with the `Host` as sent, which
+  is what the dev proxy sends.
+- A display name in an email is quoted with `email.utils.formataddr` (`transports._address`), for `To` and
+  `From`: a name pasted into `Name <address>` by hand with a comma or semicolon in it was several addresses
+  and Django refused the message, so SMTP retried it six times and gave up.
 - Storage quantities are derived from the ledger rather than stored, so they can never drift.
 - Storage put-ins may carry an expected removal date, which drives the removal reminders.
 - The weekly digest is skipped on a week with nothing to report.

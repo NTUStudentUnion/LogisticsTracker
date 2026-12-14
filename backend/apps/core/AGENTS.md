@@ -48,6 +48,20 @@ start-up.
   -w /repo/backend -e DEBUG=true -e DATABASE_URL=postgres://tracker:tracker@db:5432/tracker
   logistics-tracker-api pytest apps/core/tests/test_spa.py -q -p no:cacheprovider`.
 
+## Request body limit (`apps/core/middleware.py`)
+
+`RequestBodyLimitMiddleware` sits straight after `HealthCheckMiddleware`, before the session, `Host` and CSRF
+checks (the first things that could read a body). A request that **declares** a `Content-Length` over 1 MiB
+(`limits.MAX_REQUEST_BODY`) gets `413` `{"detail", "code": "request_too_large"}` without the body being read. A
+request that declares none (chunked) is let through, and nothing is lost: Django's WSGI request reads at most
+`CONTENT_LENGTH` bytes, so with no length the view sees an empty body. Left alone, because each bounds its own
+body: the photo upload (`/api/v1/items/<id>/images/`, 10 MB), `/api/mcp` (1 MiB, JSON-RPC errors) and
+`/api/oauth/*` (16 KB, RFC 6749 errors). `apps/core/limits.py` also holds the free-text and list limits that the
+loan and storage serializers share with the assistant tools; `test_limits.py` fails if `mcp/tools/support.py`
+differs. Tests: `test_body_limit.py`, `test_limits.py`.
+
+`USE_X_FORWARDED_HOST` is off (`test_forwarded_host.py`): every proxy passes `Host` through unchanged.
+
 ## Where the database is (`config/database.py`)
 
 Two ways to say it, and **exactly one** may be used (both, or half of the second, stops start-up):

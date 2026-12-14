@@ -1,5 +1,10 @@
 """Middleware that is not about one feature."""
 
+import re
+
+from django.http import JsonResponse
+
+from apps.core.limits import MAX_REQUEST_BODY
 from apps.core.views import health, live
 
 # Path to view. Every one of these is answered whatever `Host` is sent (see the middleware).
@@ -39,4 +44,47 @@ class HealthCheckMiddleware:
         view = PROBE_VIEWS.get(request.path_info)
         if view is not None:
             return view(request)
+        return self.get_response(request)
+
+
+# Routes that bound their own body, with their own limit and error shape. This middleware leaves
+# them alone: the photo upload (10 MB, `ItemImageViewSet.perform_authentication`), the assistant
+# endpoint (1 MiB, JSON-RPC errors) and the OAuth protocol endpoints (16 KB, RFC 6749 errors).
+OWN_LIMIT = re.compile(r"^/api/(mcp/?|oauth/.*|v1/items/\d+/images/)$")
+
+
+class RequestBodyLimitMiddleware:
+    """Refuse a request that declares a body over 1 MiB, before anything reads it.
+
+    Caddy used to cap bodies at 1 MB; on Cloud Run gunicorn faces the internet itself, so without
+    this a signed-in person could post tens of megabytes to any REST endpoint. The answer is `413`
+    in the API's own error shape (`{"detail", "code"}`).
+
+    Only the *declared* `Content-Length` is judged, which is all that can be done without reading.
+    A request that declares none (chunked) is not refused here, and nothing is lost by it: Django's
+    WSGI request reads no more than `CONTENT_LENGTH` bytes, so with no length the view sees an empty
+    body (and answers a validation error for a write that needs one). A length that is not a number
+    counts as none, as it does for Django. A body shorter than it declares is simply short.
+
+    It sits straight after `HealthCheckMiddleware` and before the session, `Host` and CSRF checks
+    (the first things that could read the body).
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if not OWN_LIMIT.match(request.path_info):
+            try:
+                length = int(request.META.get("CONTENT_LENGTH") or 0)
+            except ValueError:
+                length = 0
+            if length > MAX_REQUEST_BODY:
+                return JsonResponse(
+                    {
+                        "detail": "That request is too big. The most that can be sent is 1 MB.",
+                        "code": "request_too_large",
+                    },
+                    status=413,
+                )
         return self.get_response(request)

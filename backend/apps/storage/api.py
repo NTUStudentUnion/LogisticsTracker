@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 
 from apps.accounts.scope import can_act_for_committee, scope_to_committees
 from apps.catalog.models import Committee, Location
+from apps.core.limits import FREE_TEXT_MAX_LENGTH, NOTE_MAX_LENGTH
 from apps.core.permissions import RolePermission
 
 from . import services
@@ -108,7 +109,9 @@ class StorageCreateSerializer(serializers.Serializer):
     contact_name = serializers.CharField(max_length=120)
     contact_email = serializers.EmailField(required=False, allow_blank=True, default="")
     remove_by = serializers.DateField(required=False, allow_null=True, default=None)
-    remarks = serializers.CharField(required=False, allow_blank=True, default="")
+    remarks = serializers.CharField(
+        max_length=FREE_TEXT_MAX_LENGTH, required=False, allow_blank=True, default=""
+    )
     record_now = serializers.BooleanField(
         default=False, help_text="OSC only: record it as already done."
     )
@@ -124,11 +127,15 @@ class StorageUpdateSerializer(serializers.Serializer):
     contact_name = serializers.CharField(max_length=120, required=False)
     contact_email = serializers.EmailField(required=False, allow_blank=True)
     remove_by = serializers.DateField(required=False, allow_null=True)
-    remarks = serializers.CharField(required=False, allow_blank=True)
+    remarks = serializers.CharField(
+        max_length=FREE_TEXT_MAX_LENGTH, required=False, allow_blank=True
+    )
 
 
 class NoteSerializer(serializers.Serializer):
-    note = serializers.CharField(required=False, allow_blank=True, default="")
+    note = serializers.CharField(
+        max_length=NOTE_MAX_LENGTH, required=False, allow_blank=True, default=""
+    )
 
 
 class CompleteSerializer(serializers.Serializer):

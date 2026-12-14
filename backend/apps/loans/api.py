@@ -8,6 +8,7 @@ from rest_framework.response import Response
 
 from apps.accounts.scope import can_act_for_committee, scope_to_committees
 from apps.catalog.models import Committee, Condition
+from apps.core.limits import FREE_TEXT_MAX_LENGTH, MAX_LINES, NOTE_MAX_LENGTH
 from apps.core.permissions import RolePermission
 from apps.inventory.models import Item
 
@@ -165,11 +166,15 @@ class LoanCreateSerializer(serializers.Serializer):
     contact_phone = serializers.CharField(
         max_length=40, required=False, allow_blank=True, default=""
     )
-    purpose = serializers.CharField(required=False, allow_blank=True, default="")
+    purpose = serializers.CharField(
+        max_length=FREE_TEXT_MAX_LENGTH, required=False, allow_blank=True, default=""
+    )
     needed_from = serializers.DateField()
     due_date = serializers.DateField()
-    remarks = serializers.CharField(required=False, allow_blank=True, default="")
-    lines = LineInputSerializer(many=True)
+    remarks = serializers.CharField(
+        max_length=FREE_TEXT_MAX_LENGTH, required=False, allow_blank=True, default=""
+    )
+    lines = LineInputSerializer(many=True, max_length=MAX_LINES)
     issue_now = serializers.BooleanField(
         default=False, help_text="OSC only: record the loan as already handed over."
     )
@@ -180,11 +185,15 @@ class LoanUpdateSerializer(serializers.Serializer):
     contact_name = serializers.CharField(max_length=120, required=False)
     contact_email = serializers.EmailField(required=False, allow_blank=True)
     contact_phone = serializers.CharField(max_length=40, required=False, allow_blank=True)
-    purpose = serializers.CharField(required=False, allow_blank=True)
+    purpose = serializers.CharField(
+        max_length=FREE_TEXT_MAX_LENGTH, required=False, allow_blank=True
+    )
     needed_from = serializers.DateField(required=False)
     due_date = serializers.DateField(required=False)
-    remarks = serializers.CharField(required=False, allow_blank=True)
-    lines = LineInputSerializer(many=True, required=False)
+    remarks = serializers.CharField(
+        max_length=FREE_TEXT_MAX_LENGTH, required=False, allow_blank=True
+    )
+    lines = LineInputSerializer(many=True, required=False, max_length=MAX_LINES)
 
 
 class ApproveSerializer(serializers.Serializer):
@@ -192,12 +201,16 @@ class ApproveSerializer(serializers.Serializer):
         line = serializers.IntegerField()
         qty = serializers.IntegerField(min_value=1)
 
-    note = serializers.CharField(required=False, allow_blank=True, default="")
-    lines = LineQty(many=True, required=False)
+    note = serializers.CharField(
+        max_length=NOTE_MAX_LENGTH, required=False, allow_blank=True, default=""
+    )
+    lines = LineQty(many=True, required=False, max_length=MAX_LINES)
 
 
 class ReasonSerializer(serializers.Serializer):
-    note = serializers.CharField(required=False, allow_blank=True, default="")
+    note = serializers.CharField(
+        max_length=NOTE_MAX_LENGTH, required=False, allow_blank=True, default=""
+    )
 
 
 class IssueSerializer(serializers.Serializer):
@@ -213,7 +226,7 @@ class ReturnEntrySerializer(serializers.Serializer):
 
 
 class ReturnSerializer(serializers.Serializer):
-    returns = ReturnEntrySerializer(many=True)
+    returns = ReturnEntrySerializer(many=True, max_length=MAX_LINES)
 
 
 # --- Filters -----------------------------------------------------------------------------------
