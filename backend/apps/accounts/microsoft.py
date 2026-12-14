@@ -9,8 +9,9 @@ from functools import lru_cache
 import msal
 from django.conf import settings
 
-# Tenant aliases that accept accounts from outside one directory. A concrete tenant ID/domain is
-# strongly recommended; with these, only the invite list limits who can get in.
+# Tenant aliases that accept accounts from outside one directory. Production refuses to start with
+# one (`config/settings.py` keeps its own copy of this set, and a test holds the two equal): anyone
+# can make an Entra tenant with an account whose `mail` is a pending invitee's address.
 MULTI_TENANT_ALIASES = {"common", "organizations", "consumers"}
 
 
@@ -54,16 +55,33 @@ def finish_flow(flow: dict, query_params: dict) -> dict:
 
 
 def tenant_is_allowed(claims: dict) -> bool:
-    """With a concrete tenant configured, the signed-in account must belong to it."""
-    tenant = (settings.MS_TENANT_ID or "").lower()
-    if not tenant or tenant in MULTI_TENANT_ALIASES:
-        return True
-    return str(claims.get("tid", "")).lower() == tenant or _same_domain_tenant(tenant, claims)
+    """Whether the token was issued by the one directory this site signs people in from.
+
+    Fails closed. Nothing about who someone is may be read from a token before this is true,
+    because the `email`, `preferred_username` and `upn` claims are written by whoever administers
+    the tenant that issued the token (`services.resolve_microsoft_sign_in` asks first).
+
+    * `MS_TENANT_ID` blank, or one of the multi-tenant aliases: **no one** is allowed in production.
+      (`settings.py` refuses to start with an alias when `DEBUG` is off; this is the second lock.
+      A development site may use an alias, and then only the invitation list limits who gets in.)
+    * `MS_TENANT_ID` a directory (tenant) ID: the token's `tid` must equal it.
+    * `MS_TENANT_ID` a verified domain name: the token must carry a `tid`, and the account's sign-in
+      name must be in that domain.
+    """
+    tenant = (settings.MS_TENANT_ID or "").strip().lower()
+    if not tenant:
+        return False
+    if tenant in MULTI_TENANT_ALIASES:
+        return bool(settings.DEBUG)
+    token_tenant = str(claims.get("tid", "")).strip().lower()
+    if not token_tenant:
+        return False
+    return token_tenant == tenant or _same_domain_tenant(tenant, claims)
 
 
 def _same_domain_tenant(tenant: str, claims: dict) -> bool:
     # MS_TENANT_ID may be a verified domain name (e.g. e.ntu.edu.sg) instead of a GUID.
     if "." not in tenant:
         return False
-    upn = str(claims.get("preferred_username", "")).lower()
+    upn = str(claims.get("preferred_username", "")).strip().lower()
     return upn.endswith("@" + tenant)

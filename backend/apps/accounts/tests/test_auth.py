@@ -232,3 +232,162 @@ def test_dev_login_works_only_when_enabled(client, make_user):
         )
         assert response.status_code == 200
     assert client.get("/api/auth/me").status_code == 200
+
+
+# --- Which tenant, and which claims, sign-in trusts -----------------------------------------------
+# The `email`, `preferred_username` and `upn` claims are written by whoever administers the tenant
+# that issued the token. They identify a person only when that tenant is the union's own, so the
+# tenant is checked before any of them is read.
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("claim", ["email", "preferred_username", "upn", "emails"])
+def test_a_token_from_another_tenant_is_refused_whichever_claim_carries_the_invited_address(
+    client, ms, make_user, claim
+):
+    pending_admin = make_user("boss@example.com", role="Admin")
+    ms.claims = {
+        "oid": "attacker-oid",
+        "tid": "attackers-own-tenant",
+        "preferred_username": "attacker@evil.example",
+        claim: ["boss@example.com"] if claim == "emails" else "boss@example.com",
+    }
+    assert sign_in(client)["Location"] == f"{BASE}/login?error=wrong_tenant"
+    pending_admin.refresh_from_db()
+    assert pending_admin.microsoft_oid is None
+    assert client.get("/api/auth/me").status_code == 401
+
+
+@pytest.mark.django_db
+def test_a_token_with_no_tenant_is_refused(client, ms, make_user):
+    make_user("ada@example.com")
+    del ms.claims["tid"]
+    assert sign_in(client)["Location"] == f"{BASE}/login?error=wrong_tenant"
+
+
+@pytest.mark.django_db
+def test_the_service_checks_the_tenant_itself_before_looking_anyone_up(make_user, settings):
+    from apps.accounts.services import SignInError, resolve_microsoft_sign_in
+
+    settings.MS_TENANT_ID = "tenant-guid"
+    user = make_user("boss@example.com", role="Admin")
+    result = resolve_microsoft_sign_in(
+        {"oid": "x", "tid": "elsewhere", "email": "boss@example.com"}
+    )
+    assert result.error == SignInError.WRONG_TENANT
+    assert result.user is None
+    user.refresh_from_db()
+    assert user.microsoft_oid is None
+
+
+@pytest.mark.django_db
+def test_a_returning_person_from_another_tenant_is_refused_even_with_a_bound_oid(
+    client, ms, make_user
+):
+    make_user("ada@example.com", microsoft_oid="oid-1")
+    ms.claims["tid"] = "another-tenant"
+    assert sign_in(client)["Location"] == f"{BASE}/login?error=wrong_tenant"
+
+
+@pytest.mark.django_db
+def test_an_invitation_typed_as_the_mailbox_alias_still_signs_in_inside_the_tenant(
+    client, ms, make_user
+):
+    """Sign-in name differs from the invited address, which is the mailbox (`email`) address."""
+    user = make_user("ada.lovelace@example.com")
+    ms.claims = {
+        "oid": "oid-1",
+        "tid": "tenant-guid",
+        "preferred_username": "e0123456@u.example.com",
+        "email": "ada.lovelace@example.com",
+    }
+    assert sign_in(client)["Location"] == f"{BASE}/loans"
+    user.refresh_from_db()
+    assert user.microsoft_oid == "oid-1"
+
+
+@pytest.mark.django_db
+def test_the_sign_in_name_is_matched_before_the_mailbox_address(client, ms, make_user):
+    """If the sign-in name matches one invitation and the mailbox another, the first one wins."""
+    mine = make_user("ada@example.com")
+    theirs = make_user("grace@example.com", role="Admin")
+    ms.claims = {
+        "oid": "oid-1",
+        "tid": "tenant-guid",
+        "preferred_username": "ada@example.com",
+        "email": "grace@example.com",
+    }
+    sign_in(client)
+    mine.refresh_from_db()
+    theirs.refresh_from_db()
+    assert mine.microsoft_oid == "oid-1"
+    assert theirs.microsoft_oid is None
+
+
+def test_candidate_emails_lists_the_sign_in_name_first():
+    from apps.accounts.services import candidate_emails
+
+    claims = {
+        "email": "Mail@x.com",
+        "preferred_username": "login@x.com",
+        "upn": "login@x.com",
+        "emails": ["other@x.com", "mail@x.com", 5],
+    }
+    assert candidate_emails(claims) == ["login@x.com", "mail@x.com", "other@x.com"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "alias", ["common", "organizations", "consumers", "Common", " ORGANIZATIONS "]
+)
+def test_a_multi_tenant_setting_signs_nobody_in_unless_debug_is_on(
+    client, ms, make_user, settings, alias
+):
+    make_user("ada@example.com")
+    settings.MS_TENANT_ID = alias
+    settings.DEBUG = False
+    assert sign_in(client)["Location"] == f"{BASE}/login?error=wrong_tenant"
+    # A development site may still use one: only the invitation list limits who gets in there.
+    settings.DEBUG = True
+    assert sign_in(client)["Location"] == f"{BASE}/loans"
+
+
+@pytest.mark.django_db
+def test_a_blank_tenant_signs_nobody_in(ms, make_user, settings):
+    from apps.accounts.services import SignInError, resolve_microsoft_sign_in
+
+    make_user("ada@example.com")
+    settings.MS_TENANT_ID = ""
+    assert resolve_microsoft_sign_in(ms.claims).error == SignInError.WRONG_TENANT
+
+
+@pytest.mark.django_db
+def test_a_tenant_given_as_a_domain_needs_a_tenant_id_and_a_sign_in_name_in_that_domain(
+    client, ms, make_user, settings
+):
+    settings.MS_TENANT_ID = "u.example.com"
+    make_user("ada@u.example.com")
+    ms.claims = {"oid": "oid-1", "tid": "any-guid", "preferred_username": "ada@u.example.com"}
+    assert sign_in(client)["Location"] == f"{BASE}/loans"
+
+    client.post("/api/auth/logout")
+    ms.claims = {"oid": "oid-2", "preferred_username": "ada@u.example.com"}
+    assert sign_in(client)["Location"] == f"{BASE}/login?error=wrong_tenant"
+    ms.claims = {
+        "oid": "oid-3",
+        "tid": "any-guid",
+        "preferred_username": "x@evil.example",
+        "email": "ada@u.example.com",
+    }
+    assert sign_in(client)["Location"] == f"{BASE}/login?error=wrong_tenant"
+
+
+def test_the_settings_and_the_microsoft_module_name_the_same_multi_tenant_aliases():
+    import re
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[3] / "config" / "settings.py").read_text("utf-8")
+    match = re.search(r"_MS_MULTI_TENANT_ALIASES = frozenset\(\{([^}]*)\}\)", source)
+    assert match
+    in_settings = set(re.findall(r'"(\w+)"', match.group(1)))
+    assert in_settings == microsoft.MULTI_TENANT_ALIASES

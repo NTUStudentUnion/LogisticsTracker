@@ -125,7 +125,13 @@ Create one **app registration** in the Entra admin centre (Identity > Applicatio
 registrations > New registration).
 
 1. **Supported account types**: single tenant (this directory only). Copy the *Directory (tenant)
-   ID* into `MS_TENANT_ID` and the *Application (client) ID* into `MS_CLIENT_ID`.
+   ID* into `MS_TENANT_ID` and the *Application (client) ID* into `MS_CLIENT_ID`. `MS_TENANT_ID`
+   must name your own directory: with `DEBUG` off the site refuses to start if it is `common`,
+   `organizations` or `consumers`, and a sign-in whose token comes from any other tenant is
+   refused (`wrong_tenant`). That matters because sign-in finds the invitation by the email claims
+   in the token, and only your own directory's administrators control those: in a multi-tenant
+   setup anyone could create a tenant of their own, give an account the address of a pending
+   invitation (the first administrator's, say) and sign in as them.
 2. **Authentication**: add a **Web** platform with the redirect URI
    `${PUBLIC_BASE_URL}/api/auth/microsoft/callback`, for example
    `https://logistics.example.edu.sg/api/auth/microsoft/callback`.

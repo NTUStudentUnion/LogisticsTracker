@@ -108,6 +108,17 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   does it), and a manager who tries to deactivate the last Admin now gets a `403` instead of the old `400` (the
   last-administrator check stays behind it). The frontend was left as it was: the forms show the server's message,
   and the role list in the user form still offers roles the server will refuse.
+- **Microsoft sign-in trusts the token's tenant first, and refuses multi-tenant mode in production (found in a
+  review, 15 Dec 2026).** Sign-in binds a Microsoft identity (`oid`) to an invitation by email claims, which the
+  issuing tenant's administrators write. With `MS_TENANT_ID` set to `common`, `organizations` or `consumers`
+  anyone with a tenant of their own could make an account whose `mail` is a pending invitee's address (the first
+  administrator is one) and bind to it ("nOAuth"). So the site does not start in production with one of those, the
+  tenant (`tid`) is verified inside `resolve_microsoft_sign_in` before any claim is read, and a blank tenant allows
+  nobody. The `email` claim was **kept** (as a fallback after `preferred_username` and `upn`), not dropped: inside
+  the union's own verified tenant its administrators set it, and dropping it would lock out people invited by a
+  mailbox alias that differs from their sign-in name. Trusting only the immutable `oid` after first binding was
+  already the case; trusting only `oid` from the first sign-in would need an administrator to type each person's
+  `oid`, which nobody has.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.
 - The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather

@@ -1,6 +1,28 @@
 # Accounts app: access keys and OAuth (`backend/apps/accounts`)
 
-Personal access tokens (shown to people as access keys) and the OAuth sign-in for assistants. Users, roles and the permission registry are described in `backend/AGENTS.md`; the endpoint that accepts these credentials is in `backend/apps/mcp/AGENTS.md`.
+Microsoft sign-in (which tenant and claims are trusted), personal access tokens (shown to people as access keys) and the OAuth sign-in for assistants. Users, roles and the permission registry are described in `backend/AGENTS.md`; the endpoint that accepts these credentials is in `backend/apps/mcp/AGENTS.md`.
+
+## Microsoft sign-in: which tenant and which claims are trusted (`microsoft.py`, `services.py`)
+
+Sign-in finds the person's invitation by the email-shaped claims of the Entra ID token. Those claims
+(`email`, `preferred_username`, `upn`, `emails`) are written by whoever administers the tenant that issued the
+token, so they identify someone **only when that tenant is the union's own**. In order:
+
+1. `resolve_microsoft_sign_in` first asks `microsoft.tenant_is_allowed(claims)` (inside the service, so no caller
+   can skip it; the view only maps the error to `/login?error=wrong_tenant`). It **fails closed**: a blank
+   `MS_TENANT_ID` allows nobody; `common`, `organizations` and `consumers` allow nobody unless `DEBUG` is on;
+   a tenant ID requires `tid` to equal it; a domain name requires a `tid` and a `preferred_username` in that
+   domain. Nothing else is read before this passes.
+2. `settings.py` refuses to start with one of those three aliases when `DEBUG` is off (blank is fine: the Cloud
+   Run image runs without Microsoft settings). The alias set is written in `settings.py` and in
+   `microsoft.MULTI_TENANT_ALIASES`; a test holds them equal.
+3. Only then are claims used: the person is looked up by `oid` (or `sub`) first; otherwise the invitation is
+   matched by `preferred_username`, `upn`, `email`, `emails`, **in that order** (the sign-in name before the
+   mailbox address, so a person whose sign-in name matches an invitation is never bound to someone else's by
+   their mailbox address). The `email` claim is kept as a fallback because an invitation is sometimes typed as a
+   mailbox alias that differs from the sign-in name; inside the verified tenant its administrators set it.
+
+Tests: `tests/test_auth.py` ("Which tenant, and which claims, sign-in trusts"), `apps/core/tests/test_settings.py`.
 
 ## Personal access tokens (`apps/accounts`)
 

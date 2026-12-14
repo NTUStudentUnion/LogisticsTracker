@@ -42,6 +42,31 @@ def test_development_may_use_the_placeholder():
     assert load_settings(DEBUG="true").returncode == 0
 
 
+def production(**env) -> subprocess.CompletedProcess:
+    return load_settings(DEBUG="false", SECRET_KEY="a-long-random-value-0123456789", **env)
+
+
+def test_production_refuses_a_multi_tenant_microsoft_sign_in():
+    """`common` lets any Entra tenant's accounts in, and sign-in trusts the claims it sends."""
+    for alias in ("common", "organizations", "consumers", "Common", " organizations "):
+        result = production(MS_TENANT_ID=alias)
+        assert result.returncode != 0, alias
+        assert "MS_TENANT_ID" in result.stderr
+        assert "ImproperlyConfigured" in result.stderr
+
+
+def test_production_accepts_one_tenant_or_none():
+    # Blank: Microsoft sign-in is simply off (the Cloud Run image is smoke-tested like this).
+    assert production().returncode == 0
+    assert production(MS_TENANT_ID="").returncode == 0
+    assert production(MS_TENANT_ID="11111111-2222-3333-4444-555555555555").returncode == 0
+    assert production(MS_TENANT_ID="e.ntu.edu.sg").returncode == 0
+
+
+def test_development_may_use_a_multi_tenant_alias():
+    assert load_settings(DEBUG="true", MS_TENANT_ID="common").returncode == 0
+
+
 def read_settings(expression: str, **env) -> subprocess.CompletedProcess:
     """Evaluate `expression` (using `s`, the settings module) in a fresh interpreter, as JSON."""
     clean = {

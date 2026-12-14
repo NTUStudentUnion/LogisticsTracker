@@ -117,9 +117,8 @@ def microsoft_callback(request):
     claims = result.get("id_token_claims")
     if not claims or "error" in result:
         return _login_error("microsoft_failed")
-    if not microsoft.tenant_is_allowed(claims):
-        return _login_error("wrong_tenant")
-
+    # The tenant is checked first thing inside the service (error "wrong_tenant"), before any claim
+    # is used to look a person up.
     outcome = resolve_microsoft_sign_in(claims)
     if outcome.error:
         return _login_error(outcome.error.value)

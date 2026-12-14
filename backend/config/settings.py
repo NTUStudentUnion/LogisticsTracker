@@ -290,7 +290,19 @@ def _worker_trigger_job() -> str:
 WORKER_TRIGGER_JOB = _worker_trigger_job()
 
 # --- Microsoft Entra ID (OAuth 2.0 authorization code flow) -----------------------------------
-MS_TENANT_ID = env("MS_TENANT_ID", default="")
+MS_TENANT_ID = env("MS_TENANT_ID", default="").strip()
+# Sign-in trusts the email-shaped claims of a token only because the tenant that issued it is the
+# union's own (apps/accounts/microsoft.py keeps the same set; a test holds them equal). Under one of
+# these aliases anyone with an Entra tenant of their own could present an account whose `mail` is a
+# pending invitee's address, so production does not start with one. Blank is fine: Microsoft
+# sign-in is then simply off (the Cloud Run image is smoke-tested with no Microsoft settings).
+_MS_MULTI_TENANT_ALIASES = frozenset({"common", "organizations", "consumers"})
+if not DEBUG and MS_TENANT_ID.lower() in _MS_MULTI_TENANT_ALIASES:
+    raise ImproperlyConfigured(
+        f"MS_TENANT_ID={MS_TENANT_ID!r} lets accounts from any Microsoft directory sign in. "
+        "Set it to your own directory (tenant) ID, or leave it blank to switch Microsoft "
+        "sign-in off."
+    )
 MS_CLIENT_ID = env("MS_CLIENT_ID", default="")
 MS_CLIENT_SECRET = env("MS_CLIENT_SECRET", default="")
 

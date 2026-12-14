@@ -22,7 +22,7 @@ from django.views.decorators.debug import sensitive_variables
 from apps import audit
 from apps.core.exceptions import Conflict, DomainError
 
-from . import tokens
+from . import microsoft, tokens
 from .models import AccessToken, Role, TokenScope, User
 from .permissions import with_implied
 
@@ -32,6 +32,7 @@ class SignInError(StrEnum):
     INACTIVE = "inactive"
     ACCOUNT_MISMATCH = "account_mismatch"
     NO_EMAIL = "no_email"
+    WRONG_TENANT = "wrong_tenant"
 
 
 @dataclass(frozen=True)
@@ -41,11 +42,20 @@ class SignInResult:
 
 
 def candidate_emails(claims: dict) -> list[str]:
-    """Emails an Entra ID token may carry, most specific first, lower-cased and de-duplicated."""
+    """Emails an Entra ID token may carry, lower-cased and de-duplicated.
+
+    Only call this for the claims of a token whose tenant has been verified
+    (`microsoft.tenant_is_allowed`): the email-shaped claims are set by whoever administers the
+    tenant that issued the token, so they mean something only when that tenant is the union's own.
+    The account's sign-in name (`preferred_username`, `upn`) comes first; `email` (the mailbox
+    address, which can differ from the sign-in name for an alias) and `emails` follow, so a person
+    whose sign-in name matches an invitation is never bound to someone else's invitation by their
+    mailbox address.
+    """
     values = [
-        claims.get("email"),
         claims.get("preferred_username"),
         claims.get("upn"),
+        claims.get("email"),
         *(claims.get("emails") or []),
     ]
     seen: list[str] = []
@@ -59,7 +69,15 @@ def candidate_emails(claims: dict) -> list[str]:
 
 @transaction.atomic
 def resolve_microsoft_sign_in(claims: dict) -> SignInResult:
-    """Map verified ID-token claims to an invited user, binding the Microsoft `oid` on first use."""
+    """Map verified ID-token claims to an invited user, binding the Microsoft `oid` on first use.
+
+    The tenant is checked **first**, here and not only in the view, so that no claim of a token
+    from another directory is ever used to look a person up. (With a multi-tenant sign-in anyone
+    can create an Entra tenant, set the `mail` attribute of their own account to a pending
+    invitee's address and present a perfectly genuine token: "nOAuth".)
+    """
+    if not microsoft.tenant_is_allowed(claims):
+        return SignInResult(error=SignInError.WRONG_TENANT)
     oid = str(claims.get("oid") or claims.get("sub") or "")
     emails = candidate_emails(claims)
     if not oid or not emails:
