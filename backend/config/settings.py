@@ -185,7 +185,10 @@ if SECURE_COOKIES:
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
-USE_X_FORWARDED_HOST = True
+# `get_host()` is the `Host` header as sent. Every proxy in front of Django (Vite in development,
+# Caddy, Cloud Run's front end) passes it through unchanged, so nothing needs
+# USE_X_FORWARDED_HOST, and with it on a client could pick which allowed host Django reports
+# by sending X-Forwarded-Host. It is left off on purpose (apps/core/tests/test_forwarded_host.py).
 
 # --- Django REST Framework --------------------------------------------------------------------
 REST_FRAMEWORK = {
