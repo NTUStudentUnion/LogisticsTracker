@@ -246,6 +246,104 @@ run "worker_on_demand_lets_the_web_service_start_the_worker_job_and_nothing_else
   }
 }
 
+run "email_goes_through_microsoft_graph_unless_asked" {
+  command = plan
+
+  assert {
+    condition     = local.web_env.EMAIL_TRANSPORT == "graph"
+    error_message = "email_transport should default to graph, as before."
+  }
+
+  assert {
+    condition     = !contains(keys(local.web_env), "SMTP_HOST") && !contains(keys(local.web_env), "SMTP_PORT") && !contains(keys(local.web_env), "SMTP_USER")
+    error_message = "With graph the SMTP settings are left out, so the application's own defaults apply."
+  }
+
+  assert {
+    condition     = contains(keys(local.secrets), "SMTP_PASSWORD") && google_secret_manager_secret.smtp_password.secret_id == "logistics-tracker-smtp-password"
+    error_message = "The SMTP password secret exists whichever transport is chosen, so a revision always has the same secrets."
+  }
+}
+
+run "smtp_email_is_set_up_for_a_provider_such_as_amazon_ses" {
+  command = plan
+
+  variables {
+    email_transport    = "smtp"
+    smtp_host          = "email-smtp.ap-southeast-1.amazonaws.com"
+    smtp_username      = "AKIAEXAMPLEEXAMPLE"
+    email_from_address = "logistics@example.org"
+  }
+
+  assert {
+    condition     = local.web_env.EMAIL_TRANSPORT == "smtp" && local.web_env.SMTP_HOST == "email-smtp.ap-southeast-1.amazonaws.com" && local.web_env.SMTP_PORT == "587" && local.web_env.SMTP_USER == "AKIAEXAMPLEEXAMPLE"
+    error_message = "smtp should hand the application the host, the port 587 and the user name."
+  }
+
+  assert {
+    condition     = local.web_env.EMAIL_FROM_ADDRESS == "logistics@example.org"
+    error_message = "The sender address is the same variable for both transports."
+  }
+
+  assert {
+    condition     = !contains(keys(local.web_env), "SMTP_PASSWORD") && contains(keys(local.secrets), "SMTP_PASSWORD")
+    error_message = "The SMTP password reaches the application only as a secret reference, never as a plain value."
+  }
+
+  assert {
+    condition     = length(google_secret_manager_secret_version.smtp_password_placeholder) == 1
+    error_message = "A placeholder version lets the first revision start before the real password exists."
+  }
+
+  assert {
+    condition     = contains(keys(google_secret_manager_secret_iam_member.runtime_accessor), "SMTP_PASSWORD")
+    error_message = "The runtime account reads the SMTP password, granted on that one secret."
+  }
+}
+
+run "the_smtp_placeholder_can_be_turned_off_once_the_real_password_exists" {
+  command = plan
+
+  variables {
+    smtp_secret_placeholder = false
+  }
+
+  assert {
+    condition     = length(google_secret_manager_secret_version.smtp_password_placeholder) == 0
+    error_message = "smtp_secret_placeholder = false should remove the placeholder version."
+  }
+}
+
+run "refuses_smtp_without_a_host" {
+  command = plan
+
+  variables {
+    email_transport = "smtp"
+  }
+
+  expect_failures = [var.smtp_host]
+}
+
+run "refuses_an_unknown_email_transport" {
+  command = plan
+
+  variables {
+    email_transport = "carrier-pigeon"
+  }
+
+  expect_failures = [var.email_transport]
+}
+
+run "refuses_a_host_that_is_a_url" {
+  command = plan
+
+  variables {
+    smtp_host = "smtp://mail.example.org:587"
+  }
+
+  expect_failures = [var.smtp_host]
+}
+
 run "explicit_public_base_url_wins" {
   command = plan
 

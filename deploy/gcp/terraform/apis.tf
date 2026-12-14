@@ -14,7 +14,7 @@ locals {
     "sts.googleapis.com",                  # the Security Token Service behind workload identity federation
     "run.googleapis.com",                  # Cloud Run: the service and the jobs
     "sqladmin.googleapis.com",             # Cloud SQL, and Cloud Run's built-in connection to it
-    "secretmanager.googleapis.com",        # the three secrets
+    "secretmanager.googleapis.com",        # the four secrets
     "artifactregistry.googleapis.com",     # the container image repository
     "cloudscheduler.googleapis.com",       # starts the worker job every minute
     "storage.googleapis.com",              # the photo bucket (and the Terraform state bucket)

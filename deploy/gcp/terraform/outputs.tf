@@ -105,11 +105,12 @@ output "photo_bucket" {
 }
 
 output "secret_ids" {
-  description = "The Secret Manager secrets, by what they hold. Add the Microsoft client secret with: printf '%s' 'VALUE' | gcloud secrets versions add NAME --data-file=- --project PROJECT_ID"
+  description = "The Secret Manager secrets, by what they hold. Add the Microsoft client secret (or the SMTP password, for email_transport = smtp) with: printf '%s' 'VALUE' | gcloud secrets versions add NAME --data-file=- --project PROJECT_ID"
   value = {
     secret_key              = google_secret_manager_secret.secret_key.secret_id
     database_password       = google_secret_manager_secret.database_password.secret_id
     microsoft_client_secret = google_secret_manager_secret.microsoft_client_secret.secret_id
+    smtp_password           = google_secret_manager_secret.smtp_password.secret_id
   }
 }
 

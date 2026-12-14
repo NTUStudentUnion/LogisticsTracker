@@ -26,7 +26,7 @@ project, and nothing has been applied to one.
 people ──► Cloud Run service (one container: Django serves the API and the built web app)
                ├──► Cloud SQL for PostgreSQL        (through Cloud Run's built-in connector)
                ├──► Cloud Storage bucket            (equipment photos, private)
-               └──► Secret Manager                  (SECRET_KEY, the database password, the Microsoft client secret)
+               └──► Secret Manager                  (SECRET_KEY, the database password, the Microsoft client secret, the SMTP password)
 
 Cloud Scheduler (every minute, or a slower safety net) ──► Cloud Run job "worker"  (one pass: reminders, the digest, sending email)
 the web service, when it queues an email (`worker_on_demand`) ──► the same worker job, at once
@@ -38,7 +38,7 @@ There is one application image. The service, the `migrate` job and the `worker` 
 override the command. Everything is named from one setting, `name` (default `logistics-tracker`), so with the
 defaults the service is `logistics-tracker`, the jobs `logistics-tracker-migrate` and `logistics-tracker-worker`,
 the database instance `logistics-tracker-db` (`database_instance_name` gives it a name of its own) and the secrets `logistics-tracker-secret-key`,
-`logistics-tracker-database-password` and `logistics-tracker-microsoft-client-secret`.
+`logistics-tracker-database-password`, `logistics-tracker-microsoft-client-secret` and `logistics-tracker-smtp-password`.
 
 **Who owns what.** It matters, because the two halves must not undo each other:
 

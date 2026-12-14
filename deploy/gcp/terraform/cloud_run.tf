@@ -31,9 +31,15 @@ locals {
 
       MS_TENANT_ID       = var.microsoft_tenant_id
       MS_CLIENT_ID       = var.microsoft_client_id
-      EMAIL_TRANSPORT    = "graph"
+      EMAIL_TRANSPORT    = var.email_transport
       EMAIL_FROM_NAME    = var.email_from_name
       EMAIL_FROM_ADDRESS = var.email_from_address
+
+      # Only for email_transport = "smtp" (the password is a secret, below). SMTP_USE_TLS stays at the
+      # application's default, true: STARTTLS, which is what Amazon SES's port 587 speaks.
+      SMTP_HOST = var.email_transport == "smtp" ? var.smtp_host : ""
+      SMTP_PORT = var.email_transport == "smtp" ? tostring(var.smtp_port) : ""
+      SMTP_USER = var.email_transport == "smtp" ? var.smtp_username : ""
 
       # The worker job's full name, so that the web service can start it when mail is queued (blank, and so
       # left out, unless worker_on_demand). Built from the names, not read from the job, because the job
@@ -227,7 +233,7 @@ resource "google_cloud_run_v2_service" "app" {
     }
   }
 
-  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder]
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder, google_secret_manager_secret_version.smtp_password_placeholder]
 }
 
 # A private service is a legitimate choice (an organization policy that restricts sharing to your own
@@ -345,7 +351,7 @@ resource "google_cloud_run_v2_job" "migrate" {
     ]
   }
 
-  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder]
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder, google_secret_manager_secret_version.smtp_password_placeholder]
 }
 
 resource "google_cloud_run_v2_job" "worker" {
@@ -427,5 +433,5 @@ resource "google_cloud_run_v2_job" "worker" {
     ]
   }
 
-  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder]
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder, google_secret_manager_secret_version.smtp_password_placeholder]
 }

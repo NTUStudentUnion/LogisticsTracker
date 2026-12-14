@@ -8,6 +8,9 @@
 #                            its value comes from Microsoft, and the operator adds it by hand
 #                            (`gcloud secrets versions add`), so the real value never enters Terraform's
 #                            state, its variables or this repository.
+#   smtp-password            the SMTP password (SMTP_PASSWORD), for email_transport = "smtp" (Amazon SES: the
+#                            password derived from an IAM user's secret access key). Added by hand, like the
+#                            Microsoft one; with email_transport = "graph" it stays a placeholder.
 #
 # The two generated values are in Terraform's state in plain text (random_password, and the secret
 # versions that carry them), so the state bucket must be private, versioned and limited to the people
@@ -81,16 +84,37 @@ resource "google_secret_manager_secret_version" "microsoft_client_secret_placeho
   secret_data = "placeholder-not-a-secret-add-the-real-value-with-gcloud-secrets-versions-add"
 }
 
+# An empty container, for a value only the operator has: the SMTP password of the mail service.
+resource "google_secret_manager_secret" "smtp_password" {
+  secret_id = "${var.name}-smtp-password"
+  labels    = local.labels
+
+  replication {
+    auto {}
+  }
+
+  depends_on = [google_project_service.enabled]
+}
+
+# The same placeholder and the same reasons as for the Microsoft client secret, above.
+resource "google_secret_manager_secret_version" "smtp_password_placeholder" {
+  count = var.smtp_secret_placeholder ? 1 : 0
+
+  secret      = google_secret_manager_secret.smtp_password.id
+  secret_data = "placeholder-not-a-secret-add-the-real-value-with-gcloud-secrets-versions-add"
+}
+
 locals {
   # Every secret the application reads, by the environment variable it arrives in.
   secrets = {
     SECRET_KEY       = google_secret_manager_secret.secret_key
     DB_PASSWORD      = google_secret_manager_secret.database_password
     MS_CLIENT_SECRET = google_secret_manager_secret.microsoft_client_secret
+    SMTP_PASSWORD    = google_secret_manager_secret.smtp_password
   }
 }
 
-# Only the runtime account reads them, and only these three: the role is granted on each secret,
+# Only the runtime account reads them, and only these four: the role is granted on each secret,
 # not on the project. (The pipeline's account holds no secret access at all.)
 resource "google_secret_manager_secret_iam_member" "runtime_accessor" {
   for_each = local.secrets

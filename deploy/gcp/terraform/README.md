@@ -21,7 +21,7 @@ apply will find anything that is wrong; "What has not been verified" lists what 
 | `artifact_registry.tf` | The Docker repository for the application image, with cleanup policies (keep the newest 20 versions, delete untagged ones after 7 days and anything after 90). |
 | `database.tf` | The Cloud SQL for PostgreSQL 18 instance, its database and user, and the plan-time checks on its settings. |
 | `storage.tf` | The private photo bucket and the runtime account's role on it. |
-| `secrets.tf` | The three secrets (`SECRET_KEY`, the database password, the Microsoft client secret) and who may read them. |
+| `secrets.tf` | The four secrets (`SECRET_KEY`, the database password, the Microsoft client secret, the SMTP password) and who may read them. |
 | `service_accounts.tf`, `iam.tf` | The runtime and scheduler accounts, the deployer account, and the deployer's roles. |
 | `workload_identity.tf` | The Workload Identity pool and the GitHub Actions provider, with the attribute condition. |
 | `cloud_run.tf` | The web service, the `migrate` job and the `worker` job, the settings they are given, and the public-access grant. |
@@ -175,6 +175,7 @@ full description and a validation that says what is accepted, and this table is 
 | `photo_bucket_name` | `string` | `null` | The name of the photo bucket. |
 | `photo_bucket_location` | `string` | `null` | Where the photo bucket lives: a region, or a multi-region such as "ASIA". Null means var.region, next to the service. |
 | `photo_noncurrent_retention_days` | `number` | `30` | The bucket keeps every version of a photo file. |
+| `smtp_secret_placeholder` | `bool` | `true` | The same for the SMTP password secret (`NAME-smtp-password`): a placeholder first version so Cloud Run can start; add the real value, then set this to false. Only `email_transport = "smtp"` uses it. |
 | `microsoft_secret_placeholder` | `bool` | `true` | Put a placeholder in the first version of the Microsoft client secret, so that Cloud Run can start before you have added the real value (a revision cannot reference a secret that has no versions). |
 
 ### Cloud Run service
@@ -213,7 +214,11 @@ full description and a validation that says what is accepted, and this table is 
 | `microsoft_tenant_id` | `string` | `""` | The Entra directory (tenant) ID (MS_TENANT_ID). |
 | `microsoft_client_id` | `string` | `""` | The Entra app registration's application (client) ID (MS_CLIENT_ID). |
 | `email_from_name` | `string` | `"NTUSU LogisticsTracker"` | The display name on the application's emails (EMAIL_FROM_NAME). |
-| `email_from_address` | `string` | `""` | The sender address (EMAIL_FROM_ADDRESS): a mailbox in the tenant, which the app registration's Mail.Send application permission may send as. |
+| `email_transport` | `string` | `"graph"` | How email is sent (EMAIL_TRANSPORT): `graph` (Microsoft Graph, a mailbox in the tenant, the `Mail.Send` application permission) or `smtp` (any SMTP server, for example Amazon SES's SMTP interface). Sign-in is Microsoft either way. |
+| `smtp_host` | `string` | `""` | The SMTP server (SMTP_HOST), required for `smtp`. For Amazon SES: `email-smtp.REGION.amazonaws.com`, in the region where the sender is verified. |
+| `smtp_port` | `number` | `587` | The SMTP port (SMTP_PORT), STARTTLS. |
+| `smtp_username` | `string` | `""` | The SMTP user name (SMTP_USER), not a secret. For Amazon SES: the access key ID of the IAM user made for sending. The password is the secret `NAME-smtp-password`. |
+| `email_from_address` | `string` | `""` | The sender address (EMAIL_FROM_ADDRESS). With `graph`: a mailbox in the tenant that `Mail.Send` may send as. With `smtp`: an address the SMTP service may send as (Amazon SES: one on a verified domain or a verified address). |
 | `initial_admin_email` | `string` | `""` | The email address invited as the first administrator when the migrate job finds no administrator (INITIAL_ADMIN_EMAIL). |
 | `enable_django_admin` | `bool` | `false` | Serve the Django admin at /django-admin/ (ENABLE_ADMIN): the break-glass way in, to be switched on only while it is needed (`deploy/gcp/README.md`, "If nobody can sign in"). |
 | `mcp_enabled` | `bool` | `true` | Serve the AI assistant endpoint at /api/mcp (MCP_ENABLED). |
@@ -272,7 +277,7 @@ protects where Google allows that, not on the project.
 | Principal | Role | On | Why |
 |---|---|---|---|
 | Runtime (`NAME-run`) | `roles/cloudsql.client` | The project | Connect to Cloud SQL through the connector. Cloud SQL instances have no IAM policy of their own, so this is project-wide: it is why the project should hold only this application. |
-| | `roles/secretmanager.secretAccessor` | Each of the three secrets | Read the secrets Cloud Run passes in as environment variables (`SECRET_KEY`, `DB_PASSWORD`, `MS_CLIENT_SECRET`). Cloud Run checks this when a revision is created and when an instance starts. |
+| | `roles/secretmanager.secretAccessor` | Each of the four secrets | Read the secrets Cloud Run passes in as environment variables (`SECRET_KEY`, `DB_PASSWORD`, `MS_CLIENT_SECRET`, `SMTP_PASSWORD`). Cloud Run checks this when a revision is created and when an instance starts. |
 | | `roles/storage.objectUser` | The photo bucket | Read, write, list and delete photo objects. No bucket settings, no IAM, no object ACLs, no other bucket. |
 | Deployer (`NAME-deploy`) | `roles/iam.workloadIdentityUser` | The deployer account itself | Lets GitHub, and only a workflow of `github_repository`, become this account. This is the only way in: it has no key. |
 | | `roles/run.developer` | The service, the migrate job and the worker job | Create and update revisions, move traffic and tags, update and run the jobs. It cannot change who may call the service (no `setIamPolicy`), so the pipeline cannot make the service public or private, or grant itself anything. |
@@ -374,7 +379,7 @@ works with it. After the first successful deploy, try it: set it to `REQUIRED`, 
 
 The things that cost money while nobody is using the site, so that none is a surprise: the Cloud SQL instance
 (it runs all the time; this is nearly all of it), a Cloud Run `min_instances` above 0, the photo bucket's
-storage (including the old versions it keeps, below) and the three Secret Manager secrets. Cloud Scheduler's
+storage (including the old versions it keeps, below) and the four Secret Manager secrets. Cloud Scheduler's
 single job is normally within its free allowance (three jobs per billing account). Cloud Run at `min_instances = 0` costs nothing idle, at the price of a
 cold start of several seconds on the first request after a quiet spell. Use Google's pricing calculator for
 figures: they change, and none is written here.

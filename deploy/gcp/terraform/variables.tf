@@ -342,6 +342,12 @@ variable "photo_noncurrent_retention_days" {
 
 # --- Secrets ------------------------------------------------------------------------------------
 
+variable "smtp_secret_placeholder" {
+  description = "Put a placeholder in the first version of the SMTP password secret, for the same reason as microsoft_secret_placeholder: a revision cannot reference a secret that has no versions. Add the real SMTP password with `gcloud secrets versions add`, then set this to false and apply. Never set it to false before the real value exists. Only email_transport = \"smtp\" uses the secret; with \"graph\" it stays a placeholder and does no harm."
+  type        = bool
+  default     = true
+}
+
 variable "microsoft_secret_placeholder" {
   description = "Put a placeholder in the first version of the Microsoft client secret, so that Cloud Run can start before you have added the real value (a revision cannot reference a secret that has no versions). Add the real value with `gcloud secrets versions add`, then set this to false and apply, so Terraform never recreates the placeholder as the newest version. Never set it to false before the real value exists."
   type        = bool
@@ -578,8 +584,57 @@ variable "email_from_name" {
   default     = "NTUSU LogisticsTracker"
 }
 
+variable "email_transport" {
+  description = "How the application sends email (EMAIL_TRANSPORT). \"graph\" (the default): Microsoft Graph sendMail as a mailbox in the tenant, using the sign-in app registration with the Mail.Send application permission. \"smtp\": any SMTP server, for example Amazon SES's SMTP interface (email-smtp.REGION.amazonaws.com): needs smtp_host and smtp_username, and the SMTP password in the secret NAME-smtp-password. Sign-in is Microsoft either way."
+  type        = string
+  default     = "graph"
+
+  validation {
+    condition     = contains(["graph", "smtp"], var.email_transport)
+    error_message = "email_transport must be \"graph\" or \"smtp\"."
+  }
+}
+
+variable "smtp_host" {
+  description = "The SMTP server (SMTP_HOST), for email_transport = \"smtp\". For Amazon SES it is email-smtp.REGION.amazonaws.com, in the region where the sending identity is verified."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.email_transport != "smtp" || var.smtp_host != ""
+    error_message = "email_transport = \"smtp\" needs smtp_host."
+  }
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9.-]*$", var.smtp_host))
+    error_message = "smtp_host must be a host name, with no scheme, port or spaces."
+  }
+}
+
+variable "smtp_port" {
+  description = "The SMTP port (SMTP_PORT). 587 with STARTTLS, which the application uses (SMTP_USE_TLS defaults to true), works with Amazon SES."
+  type        = number
+  default     = 587
+
+  validation {
+    condition     = var.smtp_port >= 1 && var.smtp_port <= 65535 && floor(var.smtp_port) == var.smtp_port
+    error_message = "smtp_port must be a whole number from 1 to 65535."
+  }
+}
+
+variable "smtp_username" {
+  description = "The SMTP user name (SMTP_USER). Not a secret. For Amazon SES it is the access key ID of the IAM user made for sending (the matching SMTP password goes in the secret NAME-smtp-password). Blank until it exists: email stays off."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._@+-]*$", var.smtp_username))
+    error_message = "smtp_username must have no spaces or unusual characters."
+  }
+}
+
 variable "email_from_address" {
-  description = "The sender address (EMAIL_FROM_ADDRESS): a mailbox in the tenant, which the app registration's Mail.Send application permission may send as. Blank until you have one: email stays off."
+  description = "The sender address (EMAIL_FROM_ADDRESS). With email_transport = \"graph\": a mailbox in the tenant, which the app registration's Mail.Send application permission may send as. With \"smtp\": an address the SMTP service may send as (for Amazon SES, one on a verified domain or a verified address). Blank until you have one: email stays off."
   type        = string
   default     = ""
 
