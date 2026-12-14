@@ -17,6 +17,7 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 
 # region = "asia-southeast1"
 # name   = "logistics-tracker"   # the service name, and the prefix of the rest
+# database_instance_name = null  # the Cloud SQL instance; null means "NAME-db". Do not change it once it exists
 
 # --- The public address -------------------------------------------------------------------------------
 

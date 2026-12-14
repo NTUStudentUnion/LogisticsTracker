@@ -136,7 +136,7 @@ full description and a validation that says what is accepted, and this table is 
 |---|---|---|---|
 | `project_id` | `string` | **required** | The Google Cloud project ID (not the number or the display name) that holds everything. |
 | `region` | `string` | `"asia-southeast1"` | The region for Cloud Run, Cloud SQL, Cloud Storage, Artifact Registry and Secret Manager (for example "asia-southeast1"). |
-| `name` | `string` | `"logistics-tracker"` | The base name of everything created: the Cloud Run service is called exactly this, the jobs "NAME-migrate" and "NAME-worker", the Cloud SQL instance "NAME-db", the service accounts "NAME-run", "NAME-deploy" and "NAME-sched". At most 20 characters, so that every service account ID fits Google's 30. |
+| `name` | `string` | `"logistics-tracker"` | The base name of everything created: the Cloud Run service is called exactly this, the jobs "NAME-migrate" and "NAME-worker", the Cloud SQL instance "NAME-db" (unless `database_instance_name` is set), the service accounts "NAME-run", "NAME-deploy" and "NAME-sched". At most 20 characters, so that every service account ID fits Google's 30. |
 | `labels` | `map(string)` | `{}` | Extra labels added to every resource that takes labels, on top of app=NAME and managed-by=terraform. |
 | `artifact_keep_count` | `number` | `20` | How many of the newest image versions Artifact Registry always keeps, whatever their age. |
 | `artifact_untagged_retention_days` | `number` | `7` | Untagged image versions (what is left when a tag moves, and the intermediate manifests of a build) older than this many days are deleted, unless they are among the artifact_keep_count newest. |
@@ -163,6 +163,7 @@ full description and a validation that says what is accepted, and this table is 
 | `database_flags` | `map(string)` | `{}` | Extra PostgreSQL flags (name = value, both strings). |
 | `database_ssl_mode` | `string` | `"ENCRYPTED_ONLY"` | Which connections the instance accepts. |
 | `database_connector_enforcement` | `string` | `"NOT_REQUIRED"` | REQUIRED makes the instance refuse any connection that does not come through a Cloud SQL connector or the Auth Proxy. |
+| `database_instance_name` | `string` | `null` (`"NAME-db"`) | The name of the Cloud SQL instance, when it should not be `NAME-db`. It is part of the connection name, so changing it later replaces the instance; and Cloud SQL does not free a deleted instance's name for about a week. |
 | `database_name` | `string` | `"logistics"` | The name of the PostgreSQL database the application uses. |
 | `database_user` | `string` | `"logistics_app"` | The PostgreSQL user the application connects as. |
 | `deletion_protection` | `bool` | `true` | Refuse to delete the Cloud SQL instance and the Cloud Run service and jobs: Terraform will not destroy them, and Cloud SQL itself refuses a deletion from the console, gcloud or the API. To tear down, set this to false and apply, then destroy (README.md, "Teardown"). |

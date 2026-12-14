@@ -9,7 +9,7 @@
 # already closed to everything but IAM-checked, TLS-encrypted connections.
 
 locals {
-  database_instance_name = "${var.name}-db"
+  database_instance_name = coalesce(var.database_instance_name, "${var.name}-db")
 
   # What Cloud SQL calls an instance's connection name, and where Cloud Run mounts its socket.
   database_connection_name = "${var.project_id}:${var.region}:${local.database_instance_name}"

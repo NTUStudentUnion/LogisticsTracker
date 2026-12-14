@@ -184,6 +184,25 @@ run "custom_domain_is_the_public_address" {
   }
 }
 
+run "the_instance_can_be_named_apart_from_the_service" {
+  command = plan
+
+  variables {
+    name                   = "example-app"
+    database_instance_name = "shared-db"
+  }
+
+  assert {
+    condition     = google_sql_database_instance.main.name == "shared-db" && local.web_env.DB_HOST == "/cloudsql/demo-project:asia-southeast1:shared-db"
+    error_message = "database_instance_name should name the instance and the socket the application connects to."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.app.name == "example-app" && google_cloud_run_v2_job.migrate.name == "example-app-migrate" && google_cloud_run_v2_job.worker.name == "example-app-worker"
+    error_message = "Naming the instance must leave the service and the jobs on the base name."
+  }
+}
+
 run "explicit_public_base_url_wins" {
   command = plan
 
@@ -427,6 +446,16 @@ run "refuses_a_public_base_url_with_a_path" {
   }
 
   expect_failures = [var.public_base_url]
+}
+
+run "refuses_an_instance_name_cloud_sql_would_refuse" {
+  command = plan
+
+  variables {
+    database_instance_name = "Shared_DB-"
+  }
+
+  expect_failures = [var.database_instance_name]
 }
 
 run "refuses_a_shorter_request_timeout_than_gunicorns" {

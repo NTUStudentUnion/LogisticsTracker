@@ -36,7 +36,7 @@ GitHub Actions ──► Workload Identity Federation ──► deploy account �
 There is one application image. The service, the `migrate` job and the `worker` job all run it; the jobs only
 override the command. Everything is named from one setting, `name` (default `logistics-tracker`), so with the
 defaults the service is `logistics-tracker`, the jobs `logistics-tracker-migrate` and `logistics-tracker-worker`,
-the database instance `logistics-tracker-db` and the secrets `logistics-tracker-secret-key`,
+the database instance `logistics-tracker-db` (`database_instance_name` gives it a name of its own) and the secrets `logistics-tracker-secret-key`,
 `logistics-tracker-database-password` and `logistics-tracker-microsoft-client-secret`.
 
 **Who owns what.** It matters, because the two halves must not undo each other:
@@ -53,13 +53,14 @@ a named revision). After changing the service's settings, run the Deploy workflo
 
 ## Commands in this guide
 
-The commands assume these three shell variables, set once in the shell you work in. Use the same values you give
-Terraform (`project_id`, `region`, `name`):
+The commands assume these four shell variables, set once in the shell you work in. Use the same values you give
+Terraform (`project_id`, `region`, `name`, and `database_instance_name`, which is `NAME-db` unless you set it):
 
 ```sh
 PROJECT_ID=your-project-id
 REGION=asia-southeast1
 NAME=logistics-tracker
+DB_INSTANCE=$NAME-db        # the Cloud SQL instance: Terraform's database_instance_name, if you set one
 ```
 
 `OWNER/REPO` stands for the GitHub repository (`github_repository`), written without any real name. Commands are
@@ -449,7 +450,7 @@ own Google account, which needs `roles/cloudsql.client` and `roles/secretmanager
 The database has a public address with no authorised networks, so nothing reaches it any other way.
 
 ```sh
-cloud-sql-proxy --port 5432 "$PROJECT_ID:$REGION:$NAME-db"      # in one terminal; leave it running
+cloud-sql-proxy --port 5432 "$PROJECT_ID:$REGION:$DB_INSTANCE"      # in one terminal; leave it running
 PGPASSWORD=$(gcloud secrets versions access latest --secret "$NAME-database-password" --project "$PROJECT_ID") \
   psql "host=127.0.0.1 port=5432 dbname=logistics user=logistics_app sslmode=disable"    # in another
 ```
@@ -623,8 +624,8 @@ selective: it returns **all** of the database to the chosen moment.
 **Before a risky release** (a large migration, say), take a backup you can name:
 
 ```sh
-gcloud sql backups create --instance "$NAME-db" --description "before RELEASE-NAME" --project "$PROJECT_ID"
-gcloud sql backups list --instance "$NAME-db" --project "$PROJECT_ID"
+gcloud sql backups create --instance "$DB_INSTANCE" --description "before RELEASE-NAME" --project "$PROJECT_ID"
+gcloud sql backups list --instance "$DB_INSTANCE" --project "$PROJECT_ID"
 ```
 
 **Restoring the database to a backup.** This **overwrites all the data** on the instance with the backup's, and
@@ -632,11 +633,11 @@ the instance is unavailable while it runs (some minutes). The site is down for t
 
 ```sh
 # 1. Keep today's state too, in case the restore turns out to be the wrong move
-gcloud sql backups create --instance "$NAME-db" --description "before restoring BACKUP_ID" --project "$PROJECT_ID"
+gcloud sql backups create --instance "$DB_INSTANCE" --description "before restoring BACKUP_ID" --project "$PROJECT_ID"
 # 2. Stop the worker from mailing people from a database that is about to change
 gcloud scheduler jobs pause "$NAME-worker" --location "$REGION" --project "$PROJECT_ID"
 # 3. Restore (asks to confirm)
-gcloud sql backups restore BACKUP_ID --restore-instance "$NAME-db" --project "$PROJECT_ID"
+gcloud sql backups restore BACKUP_ID --restore-instance "$DB_INSTANCE" --project "$PROJECT_ID"
 # 4. The restored schema may be older than the code: apply any missing migrations
 gcloud run jobs execute "$NAME-migrate" --region "$REGION" --wait
 # 5. Put the Scheduler job and the backup settings back as Terraform has them
@@ -653,7 +654,7 @@ release's** schema restores an older schema, and step 4 brings it forward.
 always makes a **new** instance; it never rewinds the live one:
 
 ```sh
-gcloud sql instances clone "$NAME-db" "$NAME-db-recovered" --point-in-time '2026-12-12T02:41:00.000Z' --project "$PROJECT_ID"
+gcloud sql instances clone "$DB_INSTANCE" "$DB_INSTANCE-recovered" --point-in-time '2026-12-12T02:41:00.000Z' --project "$PROJECT_ID"
 ```
 
 The time is UTC, in RFC 3339, and must be inside the retention window. Connect to the clone with the Auth Proxy
@@ -661,14 +662,14 @@ The time is UTC, in RFC 3339, and must be inside the retention window. Connect t
 and restore that backup onto the live instance, which is the procedure above with `--backup-instance`:
 
 ```sh
-gcloud sql backups create --instance "$NAME-db-recovered" --project "$PROJECT_ID"
-gcloud sql backups list --instance "$NAME-db-recovered" --project "$PROJECT_ID"
-gcloud sql backups restore BACKUP_ID --restore-instance "$NAME-db" --backup-instance "$NAME-db-recovered" --project "$PROJECT_ID"
+gcloud sql backups create --instance "$DB_INSTANCE-recovered" --project "$PROJECT_ID"
+gcloud sql backups list --instance "$DB_INSTANCE-recovered" --project "$PROJECT_ID"
+gcloud sql backups restore BACKUP_ID --restore-instance "$DB_INSTANCE" --backup-instance "$DB_INSTANCE-recovered" --project "$PROJECT_ID"
 ```
 
 To bring back only some rows, copy them out of the clone with `pg_dump` and `psql` instead. Delete the clone when
-you finish (`gcloud sql instances delete "$NAME-db-recovered"`; if it refuses because deletion protection came
-with the copy, `gcloud sql instances patch "$NAME-db-recovered" --no-deletion-protection` first). It costs
+you finish (`gcloud sql instances delete "$DB_INSTANCE-recovered"`; if it refuses because deletion protection came
+with the copy, `gcloud sql instances patch "$DB_INSTANCE-recovered" --no-deletion-protection` first). It costs
 money until you do. Google limits how many restores an instance may take in a short period (three in 30
 minutes, at the time of writing), so do not try them in a hurry.
 
@@ -772,7 +773,7 @@ All of these are what the code and Google's documentation predict; none was obse
 | The *Authenticate to Google Cloud* step is refused. | The token does not meet the provider's attribute condition: another repository, a branch other than `main`, or a job without `environment: production`. | `terraform output workload_identity_attribute_condition`; check `github_repository`, `github_branch`, `github_environment`. |
 | The release stops at the migrate job. | A migration failed. | Read `gcloud run jobs logs read "$NAME-migrate" --region "$REGION"`. The previous revision still serves. Fix forward, push again. |
 | The candidate's smoke test fails with `400`. | The candidate's host name is not in `ALLOWED_HOSTS`: `GCP_CANDIDATE_TAG` differs from Terraform's `candidate_tag`, the service `name` is too long for the address, or `gcloud` reports a different form of the tag address. | Compare `terraform output allowed_hosts` with the address in the log. |
-| The release stops at the migrate job with `permission denied for schema public`. | PostgreSQL 15 and later let only the database's owner create tables in the `public` schema. Cloud SQL makes every built-in user a member of `cloudsqlsuperuser`, which should cover the application's user; that has not been seen on a real instance. | Google's documented fix is `GRANT ALL ON SCHEMA public TO cloudsqlsuperuser;`. Run it as the `postgres` user: give that user a password (`gcloud sql users set-password postgres --instance "$NAME-db" --prompt-for-password`), connect as in section 5 with `user=postgres`, and then run the Deploy workflow again. |
+| The release stops at the migrate job with `permission denied for schema public`. | PostgreSQL 15 and later let only the database's owner create tables in the `public` schema. Cloud SQL makes every built-in user a member of `cloudsqlsuperuser`, which should cover the application's user; that has not been seen on a real instance. | Google's documented fix is `GRANT ALL ON SCHEMA public TO cloudsqlsuperuser;`. Run it as the `postgres` user: give that user a password (`gcloud sql users set-password postgres --instance "$DB_INSTANCE" --prompt-for-password`), connect as in section 5 with `user=postgres`, and then run the Deploy workflow again. |
 | The candidate's smoke test fails with `503`, `504` or times out. | The new revision cannot start: it cannot reach the database, `DB_PASSWORD` does not match, or a secret has no usable version or the runtime account cannot read it. | `gcloud run services logs read "$NAME" --region "$REGION" --limit 100`; section 6 on secrets. |
 | The service shows Google's "hello" page. | No real deploy has finished yet. | Run the Deploy workflow. |
 | Every worker execution fails. | Before the first deploy, expected. After it, the job failed: read its log. | `gcloud run jobs executions list --job "$NAME-worker" --region "$REGION"`, then the logs. |

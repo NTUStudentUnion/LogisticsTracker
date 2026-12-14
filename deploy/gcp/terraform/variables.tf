@@ -27,7 +27,7 @@ variable "region" {
 }
 
 variable "name" {
-  description = "The base name of everything created: the Cloud Run service is called exactly this, the jobs \"NAME-migrate\" and \"NAME-worker\", the Cloud SQL instance \"NAME-db\", the service accounts \"NAME-run\", \"NAME-deploy\" and \"NAME-sched\". At most 20 characters, so that every service account ID fits Google's 30."
+  description = "The base name of everything created: the Cloud Run service is called exactly this, the jobs \"NAME-migrate\" and \"NAME-worker\", the Cloud SQL instance \"NAME-db\" (unless database_instance_name says otherwise), the service accounts \"NAME-run\", \"NAME-deploy\" and \"NAME-sched\". At most 20 characters, so that every service account ID fits Google's 30."
   type        = string
   default     = "logistics-tracker"
 
@@ -268,6 +268,17 @@ variable "database_connector_enforcement" {
   validation {
     condition     = contains(["REQUIRED", "NOT_REQUIRED"], var.database_connector_enforcement)
     error_message = "database_connector_enforcement must be REQUIRED or NOT_REQUIRED."
+  }
+}
+
+variable "database_instance_name" {
+  description = "The name of the Cloud SQL instance. Null (the default) means \"NAME-db\", so that everything keeps one prefix; set it to give the instance a name of its own while the service, the jobs and the accounts keep theirs. Cloud SQL refuses to reuse a deleted instance's name for about a week, and the name is part of the connection string (PROJECT:REGION:INSTANCE), so changing it later replaces the instance: do not."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.database_instance_name == null || can(regex("^[a-z][a-z0-9-]{0,96}[a-z0-9]$", coalesce(var.database_instance_name, "x")))
+    error_message = "database_instance_name must be 2 to 98 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
   }
 }
 

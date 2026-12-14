@@ -3095,10 +3095,18 @@ Recorded so they can be revisited; none contradict section 2.
   administrator's password is passed to one job execution, which records it, so the guide asks for a one-time
   password and deactivation afterwards rather than building secret plumbing for a rare step.
 - **Restores use Google's commands and keep the instance's name.** There are no scripts to maintain: a backup
-  restore overwrites `NAME-db` in place (the application and Terraform keep pointing at it), and a point-in-time
-  restore is always a new instance, which is brought back by backing the clone up and restoring that backup onto
-  `NAME-db` (not tried), not by repointing the application, which would make Terraform and the running service
-  disagree about the database.
+  restore overwrites the instance (`NAME-db`, or `database_instance_name`) in place (the application and
+  Terraform keep pointing at it), and a point-in-time restore is always a new instance, which is brought back by
+  backing the clone up and restoring that backup onto the live instance (not tried), not by repointing the
+  application, which would make Terraform and the running service disagree about the database.
 - **The first deployment takes two applies.** The real Microsoft secret goes in before the placeholder is removed,
   and `initial_admin_email` is set before the first deploy, so the Microsoft settings, the placeholder switch and
   the first administrator all land in the second apply.
+- **The Cloud SQL instance can be named apart from everything else** (`database_instance_name`, null by default,
+  which keeps `NAME-db`). The owner's first deployment wanted the service and its accounts called
+  `ntusu-logistics` and the database instance `ntusu-db`; deriving every name from one base had made that
+  impossible without renaming the service. A new, optional variable was the smaller change than a second naming
+  scheme, and it leaves every default, test and document that says `NAME-db` true. The instance name is part of
+  the connection name the application is given, so it is chosen once: changing it later replaces the instance
+  (the validation allows Cloud SQL's own rule, 2 to 98 lower-case letters, digits and hyphens). The PostgreSQL
+  database inside it stays `database_name` (`logistics`) because a database name cannot hold a hyphen.
