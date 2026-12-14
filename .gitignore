@@ -66,3 +66,6 @@ override.tf
 override.tf.json
 *_override.tf
 *_override.tf.json
+
+# The spreadsheet this system replaced is kept outside the repository.
+docs/reference/

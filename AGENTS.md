@@ -33,7 +33,7 @@ in a file beside the code it describes.
 
 ## 1. What this system does
 
-It replaces the spreadsheet `docs/reference/Internal_Tracking_System.xlsx` (titled "Store Room
+It replaces an internal spreadsheet (kept outside the repository; titled "Store Room
 Logistics Tracker" on its first sheet; that was the spreadsheet's name, not the product's, see
 "Naming" in section 2). The spreadsheet has four working tabs, which map to app modules:
 
@@ -155,7 +155,7 @@ deploy/gcp/terraform/  Terraform for the Google Cloud deployment (one file per c
 docs/mcp.md            the people's guide to AI assistant access (keys, clients, prompts, safety, limits)
 docs/decisions.md      decisions made while building, with their reasons (open it before reversing one)
 docs/verification.md   dated records of what was verified by hand, and what was not
-docs/reference/        the original spreadsheet, kept for reference
+docs/reference/        git-ignored; the original spreadsheet is kept outside the repository
 ```
 
 ## 5. Git workflow and Conventional Commits (MANDATORY)

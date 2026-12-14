@@ -576,9 +576,9 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   needs rights on the billing account that the account applying the module may not have, and it was declined.
   The metric and resource types were checked against Google's own metric descriptors; the filters have not been
   run against a project.
-- **The owner's deployment runs one instance of one worker with four threads** (`gunicorn_workers = 1`,
-  `gunicorn_threads = 4`, `max_instances = 1` in the git-ignored `terraform.tfvars`; the module's defaults are
-  unchanged, so the tests and this file's numbers for them still hold). A review pointed out that on db-f1-micro
+- **One instance of one worker with four threads is a supported setting** (`gunicorn_workers = 1`,
+  `gunicorn_threads = 4`, `max_instances = 1`; the module's defaults are unchanged, so the tests and this
+  file's numbers for them still hold). A review pointed out that on db-f1-micro
   the defaults give each instance only two concurrent requests while Django serves every asset itself, so one page
   load can start extra instances. One instance with four threads takes four requests at once, never scales out on
   a page load, and holds 2 x 1 x 4 + 12 = 20 of the 25 connections during a release. The price is no second
@@ -592,18 +592,17 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   Content-Security-Policy and CORS and break the "one address, nothing public" design. Firebase Hosting in front
   was ruled out: it removes every cookie except `__session` from requests it forwards to Cloud Run, which would
   break the session and CSRF cookies.
-- **GitHub's Free plan cannot gate production, and the owner accepted that.** The organisation is on the Free
-  plan and the repository is private, where branch protection and required reviewers on an environment are not
-  available (the REST API answers `403`, "Upgrade to GitHub Pro or make this repository public"). So anyone with
-  write access to the repository can push to `main` and run code that deploys as the deployer and, through the
-  application, reads the database, the secrets and the photos. The owner chose to stay private and accept it;
-  on 15 Dec 2026 only the owner had write access (the other organisation members have none). The mitigation is
-  to keep write access to people who may deploy. Because an environment without reviewers protects nothing, and
-  because whether a Free private repository's OIDC token carries the `environment` claim at all is not known,
-  `github_environment = null` in the owner's `terraform.tfvars` removes it from the Workload Identity condition
-  (the branch and the repository, by name and numeric ID, still must match). If a deploy is refused on the
-  environment, the workflow's `environment: production` is the next thing to look at. Free private repositories
-  also get only 2,000 Actions minutes a month, and this CI runs seven or more jobs per push.
+- **Deploys are gated by GitHub, and where it cannot gate them the mitigation is who may write.** Branch protection
+  and required reviewers on the `production` environment are what hold a deploy back. On a plan or repository
+  visibility where they are unavailable (the REST API answers `403`, "Upgrade to GitHub Pro or make this
+  repository public"), anyone with write access can push to `main` and run code that deploys as the deployer and,
+  through the application, reads the database, the secrets and the photos, so write access must be kept to people
+  who may deploy. An environment without reviewers protects nothing, and whether a private repository's OIDC token
+  carries the `environment` claim on every plan is not known, so `github_environment = null` removes it from the
+  Workload Identity condition (the branch and the repository, by name and numeric ID, still must match). If a
+  deploy is refused on the environment, the workflow's `environment: production` is the next thing to look at.
+  Private repositories on the Free plan also get a limited number of Actions minutes, and this CI runs seven or
+  more jobs per push.
 - **The rollout is one script, not a column of workflow steps.** `deploy/gcp/release.sh` holds the sequence, the
   checks and the rollback, because that logic (migrate fails: nothing deployed; smoke fails: traffic does not
   move; the live check fails: traffic goes back) is exactly what has to be proved, and workflow YAML can only be
@@ -731,8 +730,8 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   and `initial_admin_email` is set before the first deploy, so the Microsoft settings, the placeholder switch and
   the first administrator all land in the second apply.
 - **The Cloud SQL instance can be named apart from everything else** (`database_instance_name`, null by default,
-  which keeps `NAME-db`). The owner's first deployment wanted the service and its accounts called
-  `ntusu-logistics` and the database instance `ntusu-db`; deriving every name from one base had made that
+  which keeps `NAME-db`). A deployment may want the service and its accounts called
+  `example-app` and the database instance `example-db`; deriving every name from one base had made that
   impossible without renaming the service. A new, optional variable was the smaller change than a second naming
   scheme, and it leaves every default, test and document that says `NAME-db` true. The instance name is part of
   the connection name the application is given, so it is chosen once: changing it later replaces the instance
