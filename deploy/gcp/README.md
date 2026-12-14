@@ -244,7 +244,9 @@ registration, with one more permission:
 To send through SMTP instead (the owner's deployment uses Amazon SES this way), set `email_transport = "smtp"` and
 the `smtp_*` settings; `terraform/README.md` has them. Whichever you use, if email is not arriving, *Email outbox*
 in the application (administrators) shows every message, its status and its last error, and lets an administrator
-retry it.
+retry it. Mail that went out (or was cancelled) is deleted from the outbox 120 days after it was queued and mail
+that failed for good after 180 days, by a daily job in the worker; mail still waiting is never deleted. Expired
+sessions and expired OAuth codes and tokens are cleared by the same worker, once a day.
 
 ### 1.5 Second apply: Microsoft and the first administrator
 

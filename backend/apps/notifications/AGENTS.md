@@ -22,9 +22,25 @@ people holding it.
 | `ops_alerts` (`notifications.ops`) | on | `stock.low`, `loan.return_problem` |
 | `ops_digest` (`notifications.ops`) | on | `ops.digest` (weekly; skipped on a quiet week) |
 
-Jobs: `loan-reminders`, `storage-reminders`, `ops-digest`. Staff who record a loan or storage entry
+Jobs: `loan-reminders`, `storage-reminders`, `ops-digest`, and the daily housekeeping jobs (below). Staff who record a loan or storage entry
 on a committee's behalf are not emailed as the borrower; the contact and (if a member of the
 committee) the requester are.
+
+**How long mail is kept** (`apps/notifications/housekeeping.py`, the job `housekeeping-email`, daily). An outbox
+row holds the whole email as it was sent (names, addresses and the reasons and notes people typed), so it is not
+kept for ever. **Sent and cancelled mail is deleted 120 days after it was queued, failed mail 180 days after
+(`DELIVERED_RETENTION`, `FAILED_RETENTION`); `pending` mail is never deleted, however old.** The *Email outbox*
+page in the app (`settings.manage`) therefore shows at most the last four to six months. Delivered mail is kept
+longer than the longest reminder window an administrator can set (90 days) on purpose: the `dedupe_key` of the
+reminder that already went is what stops it being queued twice, so it must outlive the time in which the
+reminder could be considered again. Failed mail is kept longer because it is the evidence when someone says
+they never heard. The other daily housekeeping jobs are `housekeeping-sessions` (`apps/core/jobs.py`: expired
+sessions) and `housekeeping-oauth` (`apps/accounts/jobs.py`: see that app's `AGENTS.md`). They share
+`apps.core.housekeeping.delete_in_batches`: **batches of 1,000 rows, at most 20 batches (20,000 rows) of one
+kind per run**, the remainder goes at the next run, and the filter is applied again to each batch, so a job is
+idempotent, never one huge `DELETE`, and safe to run again after a killed pass. Each runs inside the scheduler's
+transaction like any job (above). **A new housekeeping job** goes in the app that owns the model, uses
+`delete_in_batches`, and ships a test for each deletion and for each row that must survive.
 
 **The worker command** (`run_worker`). `python manage.py run_worker` loops forever (what the Compose `worker`
 service runs: a pass every `WORKER_POLL_SECONDS`, 15 by default); `--once` does one pass and exits (what the
@@ -105,6 +121,7 @@ are keyed by string) and this table.
 
 ## Testing
 
+- Housekeeping (`test_housekeeping.py`, with `freezegun`): delivered, cancelled and failed mail go after their retention and not before, pending mail never goes, and a sent reminder outlives the longest reminder window.
 - The worker (`apps/notifications/tests/`): the `registry` fixture (`conftest.py`) swaps in an empty job
   registry, so a test never runs the real jobs. `test_worker.py` covers `run_worker --once`: a job, the
   scheduler step or the delivery step failing each raise `CommandError` while the other step still runs, a

@@ -230,6 +230,14 @@ key's. Only how it is obtained and how long it lasts differ.
   connections list), `apps/mcp/tests/test_oauth_http.py` (the protocol views as a client meets them, ending in
   the whole journey: `401` to discovery, registration, consent, token, MCP call, refresh, disconnect).
 
+**Housekeeping** (`apps/accounts/jobs.py`, the job `housekeeping-oauth`, daily, through
+`apps.core.housekeeping.delete_in_batches`). It deletes `OAuthCode` rows that expired more than a day ago (the
+retention `oauth.py` already uses when it makes a code, long enough for a replayed code to be recognised as a
+reuse) and the short-lived `AccessToken` rows that OAuth hands out (`connection` set: one an hour for every
+connected assistant) once they expired more than seven days ago. **It never deletes a personal access key (an
+`AccessToken` with no connection), revoked or not, an `OAuthConnection`, an `OAuthClient` (unused ones are
+pruned by `register_client`) or an audit entry**: those are the audit trail. Tests: `test_housekeeping.py`.
+
 ## Testing
 
 - Access keys (`apps/accounts/tests/`): `test_tokens.py` covers the format, the hash-only storage, the

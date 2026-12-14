@@ -7,4 +7,5 @@ class AccountsConfig(AppConfig):
     label = "accounts"
 
     def ready(self) -> None:
-        from . import schema  # noqa: F401  (registers the OpenAPI authentication scheme)
+        # Importing them registers the OpenAPI authentication scheme and the OAuth housekeeping job.
+        from . import jobs, schema  # noqa: F401

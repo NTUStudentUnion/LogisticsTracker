@@ -2,6 +2,16 @@
 
 Serving the built SPA from Django, where the database is, and the tests that read the whole repository. The conventions every backend app follows are in `backend/AGENTS.md`.
 
+## Housekeeping (`apps/core/housekeeping.py`, `apps/core/jobs.py`)
+
+`delete_in_batches(queryset)` is what every scheduled clean-up deletes with: batches of 1,000 rows, at most 20
+batches per run, the filter applied again to each batch (so a row that stopped matching stays), the remainder
+left for the next run. `jobs.py` registers `housekeeping-sessions` (daily): it deletes expired rows of
+`django_session`. Sessions are kept in the database and every visit to the Microsoft sign-in address writes
+one, signed in or not, so nothing else would ever remove them. The email and OAuth clean-ups are in the apps
+that own those rows (`apps/notifications/housekeeping.py`, `apps/accounts/jobs.py`); how long mail is kept is
+in `backend/apps/notifications/AGENTS.md`.
+
 ## Serving the SPA from Django (`apps/core/spa.py`)
 
 Cloud Run runs one container with no proxy in front, so Django serves the built SPA itself. It is **off by

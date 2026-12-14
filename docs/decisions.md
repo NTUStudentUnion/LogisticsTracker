@@ -6,6 +6,16 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
 
 - Background work is a small PostgreSQL outbox plus one worker, not Celery/Redis: one fewer service
   to run for an internal tool.
+- Tables that would only grow are cleaned by daily jobs in the same worker (`housekeeping-sessions`,
+  `housekeeping-email`, `housekeeping-oauth`), not by a cron outside the application or Django's
+  `clearsessions`: the job registry already gives a once-a-day run that is safe when passes overlap, it needs
+  nothing more on Cloud Run, and each job lives with the app that owns the rows. Deletion is in batches of 1,000
+  and at most 20,000 rows of one kind per run, because a first run over a long backlog on a 25-connection
+  Cloud SQL instance must not be one huge `DELETE`; the rest goes next day. Sent mail is kept 120 days and
+  failed mail 180 (pending mail for ever): 120 is longer than the longest reminder window (90 days) because
+  the sent reminder's `dedupe_key` is what stops a repeat. Personal access keys, OAuth connections and the
+  audit log are never deleted (they are the audit trail); only codes and OAuth access tokens, which nothing
+  refers to, are.
 - Caddy is the production edge (static SPA, reverse proxy, automatic TLS), not Nginx. It also caps
   request bodies (1 MB, or 12 MB for the photo upload route) so an oversize body is never read.
   (Removed on 15 Dec 2026: see the next bullet.)
