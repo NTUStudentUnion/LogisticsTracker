@@ -20,12 +20,18 @@ mock_provider "time" {}
 
 # A dedicated-core tier, so that the shared-core warning (the default tier) does not make every run fail,
 # and a repository ID, so that the warning about leaving it out does not either; the runs that are about
-# those two say so.
+# those two say so. The service's size is written out as 2 workers x 4 threads x 2 instances, which is what
+# the image itself defaults to and what a 3.75 GB tier carries: the module's own defaults (1 x 2 x 3, sized
+# for the db-f1-micro default) are checked in defaults.tftest.hcl, and the budget arithmetic below is
+# easier to read against a tier with room.
 variables {
   project_id           = "demo-project"
   github_repository    = "example-org/example-repo"
   github_repository_id = "123456789"
   database_tier        = "db-custom-1-3840"
+  gunicorn_workers     = 2
+  gunicorn_threads     = 4
+  max_instances        = 2
 }
 
 run "defaults_plan" {
@@ -128,20 +134,31 @@ run "defaults_plan" {
   }
 }
 
-run "the_default_tier_is_shared_core_and_says_so" {
+run "a_shared_core_tier_says_so" {
   command = plan
 
   variables {
     database_tier = "db-g1-small"
   }
 
-  # The default tier is the cheap one, and a plan says it is not for a site people depend on.
+  # A shared-core tier is the cheap one, and a plan says it is not for a site people depend on.
   expect_failures = [check.database_tier_is_not_shared_core]
 
   assert {
     condition     = local.database_max_connections == 50 && local.connections_needed == 44
-    error_message = "A db-g1-small allows 50 connections, and the default 2 instances (2 revisions x 2 x 8 + 12) need 44."
+    error_message = "A db-g1-small allows 50 connections, and 2 instances of 2 x 4 (2 revisions x 2 x 8 + 12) need 44."
   }
+}
+
+run "a_db_f1_micro_carries_no_instance_of_two_workers_by_four_threads" {
+  command = plan
+
+  variables {
+    database_tier = "db-f1-micro"
+    max_instances = 1 # 2 x 1 x 8 + 12 = 28, and the tier allows 25
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app, check.database_tier_is_not_shared_core]
 }
 
 run "custom_domain_is_the_public_address" {

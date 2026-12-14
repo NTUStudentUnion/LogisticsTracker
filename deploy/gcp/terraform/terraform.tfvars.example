@@ -35,8 +35,10 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 
 # --- Size and cost -------------------------------------------------------------------------------------
 
-# database_tier = "db-g1-small"   # shared-core: cheap, no SLA. db-custom-1-3840 for one you rely on.
-# max_instances = 2               # per revision; a release runs two. Checked against the tier's max_connections
+# database_tier = "db-f1-micro"   # shared-core: cheapest, no SLA, 25 connections. db-custom-1-3840 for one you rely on.
+# max_instances = 3               # per revision; a release runs two. Checked against the tier's max_connections
+# gunicorn_workers = 1            # with gunicorn_threads (2) this is what the 25 connections of a db-f1-micro carry:
+# gunicorn_threads = 2            # 2 revisions x 3 instances x 2 + 12 = 24. A bigger tier allows more (README.md)
 # min_instances = 0               # 1 removes the cold start for the price of an idle instance
 # memory        = "2Gi"
 

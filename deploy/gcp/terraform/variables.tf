@@ -87,13 +87,13 @@ variable "artifact_cleanup_dry_run" {
 # --- Cloud SQL for PostgreSQL -------------------------------------------------------------------
 
 variable "database_version" {
-  description = "The PostgreSQL major version, as Cloud SQL names it. 17 is what the Compose stacks and CI run, so what is tested is what is deployed. Cloud SQL supports 17 until its community end of life, with extended support after that."
+  description = "The PostgreSQL major version, as Cloud SQL names it. 18 is what the Compose stacks and CI run, so what is tested is what is deployed. Cloud SQL supports it until its community end of life, with extended support after that."
   type        = string
-  default     = "POSTGRES_17"
+  default     = "POSTGRES_18"
 
   validation {
     condition     = can(regex("^POSTGRES_(1[4-9]|[2-9][0-9])$", var.database_version))
-    error_message = "database_version must look like \"POSTGRES_17\" (14 or newer: Django 6 does not support older)."
+    error_message = "database_version must look like \"POSTGRES_18\" (14 or newer: Django 6 does not support older)."
   }
 }
 
@@ -113,18 +113,19 @@ variable "database_tier" {
     The Cloud SQL machine type. The tier sets the instance's memory, and the memory sets PostgreSQL's
     max_connections (25 for db-f1-micro, 50 for db-g1-small, 100 from 3.75 GB), which max_instances is
     checked against (see "Database connections" in README.md).
-      db-g1-small      1 vCPU shared, 1.7 GB. The default: cheap, and room for 2 Cloud Run instances.
-      db-f1-micro      1 vCPU shared, 0.6 GB. Cheapest, but room for none at the default 8 connections an instance: use
-                       gunicorn_workers = 1 and gunicorn_threads = 2 (3 instances).
+      db-f1-micro      1 vCPU shared, 0.6 GB. The default: the cheapest. Only 25 connections, so the defaults for
+                       gunicorn_workers (1), gunicorn_threads (2) and max_instances (3) are sized for it
+                       (2 x 3 x 2 + 12 = 24). With 2 workers x 4 threads it carries no instance at all.
+      db-g1-small      1 vCPU shared, 1.7 GB. Room for 2 instances at 2 workers x 4 threads (9 at 1 x 2).
       db-custom-1-3840 1 vCPU, 3.75 GB. The smallest dedicated-core tier: use it for anything you rely on
-                       (5 instances).
+                       (5 instances at 2 x 4, 22 at 1 x 2).
     (Instances are counted for two revisions at once, which is what a release runs.)
     Google documents the shared-core types as "designed to provide low-cost test and development
     instances only" and does not cover them by the Cloud SQL SLA (a plan prints a warning).
     ENTERPRISE_PLUS needs a db-perf-optimized-N-* tier.
   EOT
   type        = string
-  default     = "db-g1-small"
+  default     = "db-f1-micro"
 
   validation {
     condition     = can(regex("^db-[a-zA-Z0-9-]+$", var.database_tier))
@@ -369,9 +370,9 @@ variable "min_instances" {
 }
 
 variable "max_instances" {
-  description = "The most instances Cloud Run will start, for each revision (the limit is per revision, and a release runs two at once: the one that serves and the new one, whose instances and connections overlap until Cloud Run retires the old ones). Every instance can hold gunicorn_workers x gunicorn_threads database connections, so this is limited by the Cloud SQL tier's max_connections: the plan fails if 2 x max_instances x (workers x threads) + 2 (the jobs) + 10 (headroom) exceeds it (README.md, \"Database connections\"). 2 is what the default tier (db-g1-small, 50 connections) carries."
+  description = "The most instances Cloud Run will start, for each revision (the limit is per revision, and a release runs two at once: the one that serves and the new one, whose instances and connections overlap until Cloud Run retires the old ones). Every instance can hold gunicorn_workers x gunicorn_threads database connections, so this is limited by the Cloud SQL tier's max_connections: the plan fails if 2 x max_instances x (workers x threads) + 2 (the jobs) + 10 (headroom) exceeds it (README.md, \"Database connections\"). 3 is what the default tier (db-f1-micro, 25 connections) carries at the default 1 worker x 2 threads."
   type        = number
-  default     = 2
+  default     = 3
 
   validation {
     condition     = var.max_instances >= 1 && floor(var.max_instances) == var.max_instances && var.max_instances >= var.min_instances
@@ -380,9 +381,9 @@ variable "max_instances" {
 }
 
 variable "gunicorn_workers" {
-  description = "Worker processes in each instance (WEB_CONCURRENCY). Each can decode one photo at a time, up to about 425 MB at the 40-megapixel limit, so this and memory move together: the plan fails if memory cannot hold them. 2 is what the image was sized and tested for."
+  description = "Worker processes in each instance (WEB_CONCURRENCY). Each can decode one photo at a time, up to about 425 MB at the 40-megapixel limit, so this and memory move together: the plan fails if memory cannot hold them. 1 is the default because the default database tier (db-f1-micro) allows only 25 connections (see max_instances); 2 is what the image itself defaults to and was sized and tested for, and needs a bigger tier."
   type        = number
-  default     = 2
+  default     = 1
 
   validation {
     condition     = var.gunicorn_workers >= 1 && var.gunicorn_workers <= 8 && floor(var.gunicorn_workers) == var.gunicorn_workers
@@ -391,9 +392,9 @@ variable "gunicorn_workers" {
 }
 
 variable "gunicorn_threads" {
-  description = "Threads in each worker (GUNICORN_THREADS). Each thread holds one database connection and one request, so workers x threads is also the request concurrency Cloud Run is told to send an instance (8 by default), which keeps Cloud Run from queueing work the instance cannot start."
+  description = "Threads in each worker (GUNICORN_THREADS). Each thread holds one database connection and one request, so workers x threads is also the request concurrency Cloud Run is told to send an instance (2 by default; the image itself defaults to 2 x 4 = 8), which keeps Cloud Run from queueing work the instance cannot start."
   type        = number
-  default     = 4
+  default     = 2
 
   validation {
     condition     = var.gunicorn_threads >= 1 && var.gunicorn_threads <= 16 && floor(var.gunicorn_threads) == var.gunicorn_threads
@@ -402,7 +403,7 @@ variable "gunicorn_threads" {
 }
 
 variable "cpu" {
-  description = "vCPUs for each web instance: 1, 2, 4, 6 or 8. One is enough for the default 8 concurrent requests (the work is mostly waiting for the database and Cloud Storage), and Cloud Run only sends more than one request at a time to an instance with at least one."
+  description = "vCPUs for each web instance: 1, 2, 4, 6 or 8. One is enough for the default 2 concurrent requests an instance (the work is mostly waiting for the database and Cloud Storage), and Cloud Run only sends more than one request at a time to an instance with at least one."
   type        = string
   default     = "1"
 

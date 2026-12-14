@@ -34,8 +34,10 @@ guessed at. The numbers are chosen from three limits; work through them again if
    It must stay below Cloud SQL's `max_connections` for the tier: 25 on a shared-core db-f1-micro,
    50 on a db-g1-small, 100 for a 3.75 GB machine (Cloud SQL flags documentation, default by memory).
    At 8 a piece, `max_instances` can be at most 2 on a db-g1-small and 5 on a 3.75 GB machine, and none
-   fits a db-f1-micro (use `WEB_CONCURRENCY=1` and `GUNICORN_THREADS=2` there for 3 instances). Terraform
-   checks this at plan time (`deploy/gcp/terraform/locals.tf`).
+   fits a db-f1-micro. Terraform's defaults are `WEB_CONCURRENCY=1` and `GUNICORN_THREADS=2` for exactly
+   that reason (its default tier is a db-f1-micro: 3 instances); these defaults are the image's own, for
+   anything run without Terraform. Terraform checks the budget at plan time
+   (`deploy/gcp/terraform/locals.tf`).
 
 3. Cloud Run's request concurrency (the most requests it sends one instance at once) should equal
    `workers x threads`, 8, so it never queues work the instance cannot start, and scales out instead.

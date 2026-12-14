@@ -143,8 +143,8 @@ push to its own `main` and name the `production` environment, and so satisfy the
 condition), but the number cannot. It is optional, so that the bootstrap does not depend on the repository
 existing, and **a plan prints a warning every time until it is set**. Every other input has a default; `terraform/README.md` lists them, and the ones you are most likely
 to change are `region`, `database_tier`, `min_instances` and `max_instances`. **Read the plan's warning about the
-default database tier** (`db-g1-small` is a shared-core machine that is not covered by the Cloud SQL service
-level agreement; section 10).
+default database tier** (`db-f1-micro` is a shared-core machine with 25 connections that is not covered by the Cloud SQL service
+level agreement; section 10). The service's own defaults (1 worker x 2 threads, 3 instances) are sized for it.
 
 Expect the first apply to take a while: creating the Cloud SQL instance alone takes several minutes, and there is a
 deliberate 60-second pause after the runtime account's grants. When it finishes:
@@ -514,10 +514,11 @@ on its thread, so an instance that no longer gets requests still holds everythin
 revisions can therefore be full at the same moment, and counting one would let the new instances fail with `too
 many connections` (a `500`) during the deploy window. The plan counts both.
 
-With the defaults (2 workers x 4 threads) that is at most 2 instances on the default `db-g1-small` and 5 on a
-3.75 GB tier, and none fits a `db-f1-micro` (use 1 worker x 2 threads there: 3 instances);
-`terraform/README.md`, "Database connections", has the table. Two instances of 8 concurrent requests each is
-plenty for a few dozen people; raise the database tier first if you need more. Memory is
+The defaults (1 worker x 2 threads, at most 3 instances) are what the default `db-f1-micro`'s 25 connections carry:
+2 x 3 x 2 + 12 = 24. At 2 workers x 4 threads (the image's own default) that tier carries no instance at all, `db-g1-small`
+carries 2 and a 3.75 GB tier 5; `terraform/README.md`, "Database connections", has the table. Three instances of 2
+concurrent requests each is enough for a handful of people using it together; raise the database tier first if you
+need more, then `gunicorn_workers`, `gunicorn_threads` and `max_instances` with it. Memory is
 the same kind of limit: each worker may decode one photo at a time, up to about 425 MB at the 40-megapixel limit,
 so `memory` (default `2Gi`, at least `1Gi`) and `gunicorn_workers` move together and the plan checks that too. A big
 upload on a small instance is the usual cause of a `503` from an instance that ran out of memory. Cloud SQL's
@@ -700,7 +701,7 @@ site busy. The worker is a job, not an instance, so it is not affected by this.
 current ones, none is written here):
 
 - **The Cloud SQL instance** runs all the time and is nearly all of the bill. It is the cheapest tier by default:
-  shared-core, no service level agreement, enough for a few dozen people. For a site people depend on, use
+  `db-f1-micro`, shared-core, 25 connections, no service level agreement, enough for a handful of people at once. For a site people depend on, use
   `db-custom-1-3840` or larger (`database_tier`), and think about `database_availability_type = "REGIONAL"`
   (a standby in another zone, about twice the price). Its disk, its backups and its point-in-time logs are charged too.
 - **Cloud Run instances kept warm** (`min_instances` above 0), and CPU or memory used while requests are served.
@@ -840,7 +841,7 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   quota or an organisation policy is unknown. The first apply will find them; `terraform/README.md` lists the
   specific doubts (the Cloud Run probes' `Host`, `connector_enforcement = REQUIRED`, `final_backup_config` and
   point-in-time recovery on a shared-core tier, IAM propagation inside the 60-second pause), and whether the
-  application's database user can create tables in the `public` schema of a PostgreSQL 17 database that the API
+  application's database user can create tables in the `public` schema of a PostgreSQL 18 database that the API
   created (section 12 has the fix if it cannot).
 - **The pipeline against Google**: Workload Identity Federation with GitHub end to end, whether `roles/run.developer`
   is enough for every command the release runs, and the traffic mechanics: that `--no-traffic` with a tag really

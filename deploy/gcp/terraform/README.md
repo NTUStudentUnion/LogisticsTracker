@@ -19,7 +19,7 @@ apply will find anything that is wrong; "What has not been verified" lists what 
 |---|---|
 | `apis.tf` | The Google Cloud APIs the rest needs (`google_project_service`). Left on when the module is destroyed. |
 | `artifact_registry.tf` | The Docker repository for the application image, with cleanup policies (keep the newest 20 versions, delete untagged ones after 7 days and anything after 90). |
-| `database.tf` | The Cloud SQL for PostgreSQL 17 instance, its database and user, and the plan-time checks on its settings. |
+| `database.tf` | The Cloud SQL for PostgreSQL 18 instance, its database and user, and the plan-time checks on its settings. |
 | `storage.tf` | The private photo bucket and the runtime account's role on it. |
 | `secrets.tf` | The three secrets (`SECRET_KEY`, the database password, the Microsoft client secret) and who may read them. |
 | `service_accounts.tf`, `iam.tf` | The runtime and scheduler accounts, the deployer account, and the deployer's roles. |
@@ -147,9 +147,9 @@ full description and a validation that says what is accepted, and this table is 
 
 | Variable | Type | Default | What it is |
 |---|---|---|---|
-| `database_version` | `string` | `"POSTGRES_17"` | The PostgreSQL major version, as Cloud SQL names it. |
+| `database_version` | `string` | `"POSTGRES_18"` | The PostgreSQL major version, as Cloud SQL names it. |
 | `database_edition` | `string` | `"ENTERPRISE"` | ENTERPRISE or ENTERPRISE_PLUS. PostgreSQL 16 and later default to ENTERPRISE_PLUS, which allows only the db-perf-optimized-N-* tiers and costs several times more, so this module says ENTERPRISE explicitly (the shared-core and db-custom-* tiers need it). |
-| `database_tier` | `string` | `"db-g1-small"` | The Cloud SQL machine type. |
+| `database_tier` | `string` | `"db-f1-micro"` | The Cloud SQL machine type. The default is the cheapest, shared-core, with 25 connections: the three settings below are sized for it. |
 | `database_availability_type` | `string` | `"ZONAL"` | ZONAL (one zone, restarts on maintenance) or REGIONAL (a standby in another zone, automatic failover, about twice the price). |
 | `database_disk_size_gb` | `number` | `10` | The starting size of the SSD in GB (10 is the least). |
 | `database_disk_autoresize_limit_gb` | `number` | `50` | The size past which the disk stops growing, in GB. 0 means no limit. |
@@ -183,9 +183,9 @@ full description and a validation that says what is accepted, and this table is 
 | `placeholder_image` | `string` | `"us-docker.pkg.dev/cloudrun/container/hello"` | The image the service and both jobs are created with. |
 | `allow_public_access` | `bool` | `true` | Let anyone on the internet reach the service (roles/run.invoker for allUsers). |
 | `min_instances` | `number` | `0` | Instances kept running when there is no traffic. |
-| `max_instances` | `number` | `2` | The most instances Cloud Run will start for each revision (a release runs two revisions at once, and the database budget counts both). |
-| `gunicorn_workers` | `number` | `2` | Worker processes in each instance (WEB_CONCURRENCY). |
-| `gunicorn_threads` | `number` | `4` | Threads in each worker (GUNICORN_THREADS). |
+| `max_instances` | `number` | `3` | The most instances Cloud Run will start for each revision (a release runs two revisions at once, and the database budget counts both). |
+| `gunicorn_workers` | `number` | `1` | Worker processes in each instance (WEB_CONCURRENCY). |
+| `gunicorn_threads` | `number` | `2` | Threads in each worker (GUNICORN_THREADS). |
 | `cpu` | `string` | `"1"` | vCPUs for each web instance: 1, 2, 4, 6 or 8. |
 | `memory` | `string` | `"2Gi"` | Memory for each web instance, for example "2Gi" or "1536Mi". 2Gi is recommended and 1Gi (what two workers' worst-case photo decoding just fits) is the least: the plan fails below what gunicorn_workers need. |
 | `cpu_always_allocated` | `bool` | `false` | Instance-based billing: give each instance CPU for as long as it runs, not only while it handles a request. |
@@ -317,17 +317,19 @@ that a missing claim cannot refuse a token on its own.
 
 ## Database
 
-Cloud SQL for PostgreSQL 17, **Enterprise edition** (the default for PostgreSQL 16 and later is Enterprise Plus,
+Cloud SQL for PostgreSQL 18, **Enterprise edition** (the default for PostgreSQL 16 and later is Enterprise Plus,
 which takes only the `db-perf-optimized-*` tiers and costs several times more, so the module asks for Enterprise
 explicitly). One zone, an SSD that starts at 10 GB and grows by itself to 50, automated daily backups (14 kept),
 point-in-time recovery (7 days of log), a weekly maintenance window (Sundays 19:00 UTC, which is Monday 03:00 in Singapore), TLS required,
 deletion protection on both in Terraform and in Cloud SQL itself, and a final backup kept for 30 days if the
 instance is deleted.
 
-**The default tier, `db-g1-small`, is a shared-core machine** that Google describes as designed "to provide
-low-cost test and development instances only", and it is not covered by the Cloud SQL SLA. `terraform plan`
-prints a warning saying so. It is the cheapest tier and is enough for a few dozen people, but for a site people
-depend on use `db-custom-1-3840` (one dedicated vCPU, 3.75 GB) or larger.
+**The default tier, `db-f1-micro`, is a shared-core machine** (0.6 GB, 25 connections) that Google describes as
+designed "to provide low-cost test and development instances only", and it is not covered by the Cloud SQL SLA.
+`terraform plan` prints a warning saying so. It is the cheapest tier and is enough for a handful of people using
+it at once, but for a site people depend on use `db-custom-1-3840` (one dedicated vCPU, 3.75 GB) or larger. Its
+25 connections are why the service defaults to 1 worker x 2 threads and 3 instances (see below), and moving to a
+bigger tier is a one-line change (`database_tier`) that raises the room for instances.
 
 ### Database connections
 
@@ -346,11 +348,11 @@ an instance that no longer gets requests still holds everything it opened. Under
 be full at once; counting only one would let the new instances fail with `too many connections` during the deploy
 window, while the plan passed.
 
-| Tier | max_connections | Most instances (default 2 x 4 threads) | (1 x 2 threads) |
+| Tier | max_connections | Most instances at 1 worker x 2 threads (the default) | at 2 x 4 (the image's own) |
 |---|---|---|---|
-| `db-f1-micro` | 25 | none | 3 |
-| `db-g1-small` | 50 | 2 | 9 |
-| `db-custom-1-3840` | 100 | 5 | 22 |
+| `db-f1-micro` | 25 | 3 | none |
+| `db-g1-small` | 50 | 9 | 2 |
+| `db-custom-1-3840` | 100 | 22 | 5 |
 
 (Each Cloud Run instance may also hold at most 100 connections to one Cloud SQL instance.) If you set
 `max_connections` in `database_flags`, that value is used instead of the tier's default. A tier whose memory the module

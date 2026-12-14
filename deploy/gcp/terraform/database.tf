@@ -57,7 +57,7 @@ locals {
 check "database_tier_is_not_shared_core" {
   assert {
     condition     = !local.database_is_shared_core
-    error_message = "database_tier ${var.database_tier} is a shared-core type. Google describes these as \"designed to provide low-cost test and development instances only\" and does not cover them by the Cloud SQL SLA. It is the cheap default; use db-custom-1-3840 or larger for a site people depend on (README.md, \"Cost\")."
+    error_message = "database_tier ${var.database_tier} is a shared-core type. Google describes these as \"designed to provide low-cost test and development instances only\" and does not cover them by the Cloud SQL SLA. db-f1-micro is the cheap default (25 connections, 0.6 GB); use db-custom-1-3840 or larger for a site people depend on (README.md, \"Cost\")."
   }
 }
 
