@@ -581,7 +581,7 @@ variable "microsoft_client_id" {
 variable "email_from_name" {
   description = "The display name on the application's emails (EMAIL_FROM_NAME)."
   type        = string
-  default     = "NTUSU LogisticsTracker"
+  default     = "NTUSU Logistics Tracker"
 }
 
 variable "email_transport" {

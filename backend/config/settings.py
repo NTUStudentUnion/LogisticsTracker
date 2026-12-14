@@ -26,7 +26,7 @@ env = environ.Env(
     EMAIL_TRANSPORT=(str, "console"),
     SMTP_PORT=(int, 587),
     SMTP_USE_TLS=(bool, True),
-    EMAIL_FROM_NAME=(str, "NTUSU LogisticsTracker"),
+    EMAIL_FROM_NAME=(str, "NTUSU Logistics Tracker"),
     WORKER_POLL_SECONDS=(int, 15),
 )
 
