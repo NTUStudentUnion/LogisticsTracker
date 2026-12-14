@@ -18,7 +18,7 @@ people holding it.
 | `loan_reminders` | on | `loan.due_soon`, `loan.due_today`, `loan.overdue` |
 | `storage_updates` | on | `storage.request_received`, `storage.approved`, `storage.rejected`, `storage.cancelled`, `storage.completed` |
 | `storage_reminders` | on | `storage.removal_reminder` |
-| `ops_requests` (`notifications.ops`) | on | `loan.requested`, `storage.requested`, and the `*_cancelled_by_requester` events |
+| `ops_requests` (`notifications.ops`) | on | `loan.requested`, `storage.requested`, `loan.cancelled_by_requester`, `storage.cancelled_by_requester` |
 | `ops_alerts` (`notifications.ops`) | on | `stock.low`, `loan.return_problem` |
 | `ops_digest` (`notifications.ops`) | on | `ops.digest` (weekly; skipped on a quiet week) |
 
@@ -35,7 +35,8 @@ longer than the longest reminder window an administrator can set (90 days) on pu
 reminder that already went is what stops it being queued twice, so it must outlive the time in which the
 reminder could be considered again. Failed mail is kept longer because it is the evidence when someone says
 they never heard. The other daily housekeeping jobs are `housekeeping-sessions` (`apps/core/jobs.py`: expired
-sessions) and `housekeeping-oauth` (`apps/accounts/jobs.py`: see that app's `AGENTS.md`). They share
+sessions), `housekeeping-oauth` (`apps/accounts/jobs.py`: see that app's `AGENTS.md`) and `housekeeping-rate-limits`
+(`apps/mcp/jobs.py`: request-limit counters untouched for a day, see `backend/apps/mcp/AGENTS.md`). They share
 `apps.core.housekeeping.delete_in_batches`: **batches of 1,000 rows, at most 20 batches (20,000 rows) of one
 kind per run**, the remainder goes at the next run, and the filter is applied again to each batch, so a job is
 idempotent, never one huge `DELETE`, and safe to run again after a killed pass. Each runs inside the scheduler's
