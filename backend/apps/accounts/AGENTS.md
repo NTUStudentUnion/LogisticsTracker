@@ -96,10 +96,9 @@ and is not part of the REST API.
   error-report filter was checked to fail when the decorator is removed.
 - **A key sent in the URL is not kept in the request log.** The endpoint ignores `?token=...` (a `401`), but a
   client that does it by mistake has already put the key in the request line, which web servers log. So
-  production's gunicorn access log (`--access-logformat` in `backend/Dockerfile`, and the same format in
-  `deploy/gcp/gunicorn.conf.py`) records the method, the
+  production's gunicorn access log (`access_log_format` in `deploy/gcp/gunicorn.conf.py`) records the method, the
   path and the protocol and **leaves the query string out** (for every request, so search terms are not kept
-  either), Caddy writes no access log, and the dev server's `django.server` logger (named in `LOGGING`, which
+  either), and the dev server's `django.server` logger (named in `LOGGING`, which
   replaces Django's default handler for it, so its format is restated there) carries
   `accounts.logfilters.RedactAccessKeys`, which rewrites `lt_pat_...` in a record to `lt_pat_[removed]`.
   `test_log_redaction.py` covers the filter, the configured handler and the Dockerfile format, and was checked
@@ -247,15 +246,15 @@ pruned by `register_client`) or an audit entry**: those are the audit trail. Tes
 - OAuth (`apps/accounts/tests/test_oauth.py`, `test_oauth_api.py`, `apps/mcp/tests/test_oauth_http.py`):
   the three layers of "OAuth sign-in for assistants", above. `test_oauth_http.py` ends in the whole journey over HTTP
   and checks that an OAuth access token is as useless on the REST API as a key. The spa test
-  `TestTheOAuthPathsInTheCaddyfile` parses the Caddyfile's `@backend` and `@noOAuth` blocks and compares
-  them with `classify`; `oauthProbes.test.ts` does the same for Vite; `smoke.sh` check 6 asks a running
+  `TestWhoAnswersWhichPaths` writes out which paths Django answers, which are a bare `404` and which get the
+  shell, and checks `classify` against it; `oauthProbes.test.ts` compares Vite's lists with Django's; `smoke.sh` check 6 asks a running
   instance for the authorization-server document and for `/authorize`. Frontend: `assistantAccess.test.ts`,
   `tutorial.test.ts` and the `call` tests in `client.test.ts` (`ApiError.body`). **No test runs a real OAuth
   client**; `docs/verification.md` records what was run by hand (the Python SDK and a browser) and what was not.
 
 ## Gotchas
 
-- **The authorization endpoint is a SPA route, so the SPA must not claim it and Caddy must not 404 it.**
+- **The authorization endpoint is a SPA route, so the SPA must not claim it and the probe list must not 404 it.**
   `{base}/oauth/authorize` is the consent page, and it is **not** `/authorize` (which is a probe path that is
   deliberately a `404`). The discovery documents name it, and everything in them is built from
   `PUBLIC_BASE_URL`, so a wrong `PUBLIC_BASE_URL` (or `http` behind a proxy that terminates TLS) breaks every

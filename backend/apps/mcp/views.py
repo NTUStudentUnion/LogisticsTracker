@@ -45,8 +45,8 @@ from .server import McpServer
 
 logger = logging.getLogger(__name__)
 
-# The most a request body may be. Caddy refuses anything larger before it reaches us; this is the
-# check for a deployment without it, and it is made before the body is read.
+# The most a request body may be. Nothing in front of Django refuses a larger one, so this is the
+# check, and it is made before the body is read.
 MAX_BODY_BYTES = 1024 * 1024
 
 

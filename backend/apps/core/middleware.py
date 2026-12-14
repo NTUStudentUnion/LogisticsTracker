@@ -56,7 +56,7 @@ OWN_LIMIT = re.compile(r"^/api/(mcp/?|oauth/.*|v1/items/\d+/images/)$")
 class RequestBodyLimitMiddleware:
     """Refuse a request that declares a body over 1 MiB, before anything reads it.
 
-    Caddy used to cap bodies at 1 MB; on Cloud Run gunicorn faces the internet itself, so without
+    On Cloud Run gunicorn faces the internet itself, with no proxy to cap bodies, so without
     this a signed-in person could post tens of megabytes to any REST endpoint. The answer is `413`
     in the API's own error shape (`{"detail", "code"}`).
 

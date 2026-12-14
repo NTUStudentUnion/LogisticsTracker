@@ -56,8 +56,9 @@ SKIPPED_DIRECTORIES = {
     ".ruff_cache",
 }
 SKIPPED_FILES = {"yarn.lock", "uv.lock", ".terraform.lock.hcl", "schema.d.ts", "schema.yml"}
-# The git-ignored reference folder may exist locally; it is not part of the repository.
-SKIPPED_PREFIXES = ("docs/reference/",)
+# Neither is part of the repository: the git-ignored reference folder may exist locally, and an
+# agent's local state can hold whole copies of the tree (worktrees).
+SKIPPED_PREFIXES = ("docs/reference/", ".claude/")
 BINARY_SUFFIXES = {
     ".png",
     ".jpg",

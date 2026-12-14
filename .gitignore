@@ -46,7 +46,7 @@ media/
 # Claude Code local state
 .claude/settings.local.json
 
-# Database dumps written by deploy/backup.sh
+# Local database dumps
 backups/
 
 # Terraform (deploy/gcp/terraform): provider downloads, state, saved plans, local variable files and
