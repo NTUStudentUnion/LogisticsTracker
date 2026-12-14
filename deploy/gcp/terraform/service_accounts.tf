@@ -14,7 +14,7 @@ resource "google_service_account" "runtime" {
   depends_on = [google_project_service.enabled]
 }
 
-# The identity Cloud Scheduler uses to start the worker job, once a minute. It can start that one job
+# The identity Cloud Scheduler uses to start the worker job, on its schedule. It can start that one job
 # and nothing else (the grant is in scheduler.tf).
 resource "google_service_account" "scheduler" {
   account_id   = "${var.name}-sched"

@@ -1,7 +1,8 @@
 # The worker. The application's emails and scheduled jobs (due-soon and overdue reminders, storage
 # removal reminders, the weekly digest, delivery of the email outbox) are done by `run_worker`; on a
 # server it loops for ever, but Cloud Run has no process that runs for ever without a request, so here
-# Cloud Scheduler starts the worker Cloud Run job (one pass, `run_worker --once`) every minute.
+# Cloud Scheduler starts the worker Cloud Run job (one pass, `run_worker --once`) on `worker_schedule`
+# (every minute by default; every 15 minutes when worker_on_demand has the web service start it as well).
 #
 # The call is the Cloud Run Admin API's `jobs.run`, made with an OAuth access token for the scheduler
 # service account (an OIDC token is for calling your own services, not Google APIs). The scheduler
@@ -47,7 +48,7 @@ resource "google_cloud_scheduler_job" "worker" {
   paused    = !var.worker_schedule_enabled
 
   # `jobs.run` answers as soon as the execution has been created, so this is long enough. No retries:
-  # the next minute is the retry, and a retry of a call that did start the job would start a second pass.
+  # the next scheduled run is the retry, and a retry of a call that did start the job would start a second pass.
   attempt_deadline = "60s"
 
   retry_config {
