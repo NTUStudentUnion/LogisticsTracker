@@ -9,7 +9,7 @@ urlpatterns = [
     path("api/mcp", mcp_endpoint, name="mcp"),
     path("api/mcp/", mcp_endpoint, name="mcp-slash"),
     # How an assistant signs in (OAuth). The two discovery documents have to be at these well-known
-    # paths, outside /api (apps/core/spa.py and deploy/Caddyfile send them here); the rest is under
+    # paths, outside /api (apps/core/spa.py sends them here); the rest is under
     # /api like everything else the backend owns.
     path(
         ".well-known/oauth-protected-resource",

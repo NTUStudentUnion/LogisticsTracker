@@ -83,8 +83,9 @@ it checks what ships. Status tones are also held apart from one another by a col
 - **No flash.** An inline script in `frontend/index.html` sets the class from the mirror (or the
   device) before first paint. It cannot import the TypeScript, so `src/theme/prepaint.test.ts` runs
   the real script against `resolveTheme`. Production's Content-Security-Policy allows the script **by
-  hash** (`deploy/Caddyfile`); if you edit that script by even a space, that test fails and prints the
-  hash to put in the Caddyfile.
+  hash**, which Django works out from the built `index.html` when it starts (`backend/apps/core/spa.py`), so
+  editing the script needs no other change. What that relies on is that the page holds exactly **one** inline
+  script (a second would be blocked in production); `prepaint.test.ts` checks it.
 
 ### Frontend structure (`frontend/src/`)
 
@@ -380,8 +381,8 @@ keys, then what is connected. Do not grow the intro again; put detail in the tut
   tested; the card and the dialog were checked by hand in a browser (light, dark, phone width, the empty
   state, the limit of ten, the one-time reveal, copy and revoke) and the setup `curl` line was run against
   the endpoint with a real key. `src/theme/` tests also read
-  `index.css`, `index.html` and `deploy/Caddyfile` from disk (the Caddyfile check is skipped where
-  `deploy/` is not mounted, as in the frontend container).
+  `index.css` and `index.html` from disk. `src/lib/oauthProbes.test.ts` also reads `backend/apps/core/spa.py`
+  (its check is skipped where `backend/` is not mounted, as in the frontend container).
   The pickers' logic (`lib/picker.test.ts`, `divisions.test.ts`, `itemPicker.test.ts`) is pure and tested; the
   components were checked by hand in a real browser against the dev stack (light and dark, 390 px and 1280 px, mouse
   and keyboard only, inside the Add equipment dialog and on the loan, storage, inventory and Users pages).
@@ -417,6 +418,6 @@ keys, then what is connected. Do not grow the intro again; put detail in the tut
 - **Screenshots in the tutorial are served to everyone.** Take them from the dev stack with placeholder data,
   crop to the part that matters, and look at each one before committing it. Claude in Chrome cannot open
   Claude's own Settings pages, so a screenshot of Claude's connector dialog has to come from a person.
-- **`index.html`'s inline script and the CSP.** Edit that script and three things must follow: the hash in
-  `deploy/Caddyfile`, `src/theme/prepaint.test.ts` (which prints it) and the Django CSP check in `test_spa.py`
-  (which compares the value Django computes with the Caddyfile's). Django's own hash needs no editing.
+- **`index.html`'s inline script and the CSP.** Django computes the CSP's script hash from the built page, so
+  editing that script needs no other change. Keep it the page's only inline script (`prepaint.test.ts` fails
+  otherwise), because production's policy allows no inline script but the ones it hashed.

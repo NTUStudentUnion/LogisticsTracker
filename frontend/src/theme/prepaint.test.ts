@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import indexHtml from "../../index.html?raw";
 import { THEME_COLOURS, THEME_STORAGE_KEY, resolveTheme, type ThemePreference } from "./theme";
@@ -66,12 +64,16 @@ describe("the pre-paint script in index.html", () => {
 });
 
 describe("the Content-Security-Policy", () => {
-  const caddyfile = new URL("../../../deploy/Caddyfile", import.meta.url);
-
-  // Production serves index.html behind a CSP with no 'unsafe-inline' for scripts, so the inline script
-  // only runs if its exact hash is allowed. Skipped where deploy/ is not mounted (the frontend container).
-  it.skipIf(!existsSync(caddyfile))("allows exactly this inline script, by hash", () => {
-    const hash = createHash("sha256").update(script).digest("base64");
-    expect(readFileSync(caddyfile, "utf8")).toContain(`script-src 'self' 'sha256-${hash}'`);
+  // Production serves index.html behind a CSP with no 'unsafe-inline' for scripts, so the inline script only
+  // runs if its exact hash is allowed. Django works that hash out from the built index.html when it starts
+  // (`apps/core/spa.py`; `test_spa.py` checks it against the committed file), so nothing is typed twice. What
+  // that relies on, and this holds: the page has exactly one inline script (the one run above), and it is
+  // this one. A second inline script would be blocked in production, so it must be a file instead.
+  it("has exactly one inline script, which is the one these tests run", () => {
+    const inline = [...indexHtml.matchAll(/<script(?![^>]*\ssrc=)([^>]*)>([\s\S]*?)<\/script>/g)];
+    expect(inline).toHaveLength(1);
+    expect(inline[0][1].trim()).toBe("");
+    expect(inline[0][2]).toBe(script);
+    expect(script.trim()).not.toBe("");
   });
 });

@@ -1,10 +1,11 @@
-"""Serving the built single-page app (the SPA) from Django, for hosts that have no Caddy.
+"""Serving the built single-page app (the SPA) from Django.
 
-Production on Docker Compose puts Caddy in front: it serves the SPA and proxies `/api` to Django.
-Cloud Run runs one container, so there Django serves the SPA itself. It is switched on by
-`SPA_DIST_DIR` (the directory `yarn build` writes) and is **off by default**, so the dev stack, the
-tests and `compose.prod.yaml` behave exactly as before. `deploy/Caddyfile` stays the specification:
-this module answers the same way, and a test holds the Content-Security-Policy to the Caddyfile's.
+Cloud Run runs one container, so Django serves the SPA itself, next to the API. It is switched on by
+`SPA_DIST_DIR` (the directory `yarn build` writes) and is **off by default**, so the dev stack (Vite
+serves the app there) and the tests are unchanged. This module is the specification of how the app
+is served: what Django owns, which paths are a bare 404 and which headers go on which file. Its
+tests (`apps/core/tests/test_spa.py`) write the expected values out, and the Vite dev server must
+answer the same probe paths (`frontend/src/lib/oauthProbes.test.ts` compares its lists with these).
 
 How a request is routed (`SpaMiddleware`, which sits just after `CommonMiddleware`, so the `Host`
 has already been checked against `ALLOWED_HOSTS` and a POST never reaches the CSRF check):
@@ -15,13 +16,13 @@ has already been checked against `ALLOWED_HOSTS` and a POST never reaches the CS
    still Django's own 404 and `/api/v1/loans` still redirects to the slash form. A new backend route
    must live under one of those prefixes (a test walks the URL configuration to make sure it does).
 2. The other paths an OAuth-minded MCP client probes (`/.well-known/oauth-*`, `/authorize`, ...)
-   are answered with a bare 404, as Caddy does, and so is anything beneath `/authorize`, `/token`
-   and `/register` (Caddy lists each as `/token` and `/token/*`). This server's real OAuth endpoints
+   are answered with a bare 404, and so is anything beneath `/authorize`, `/token` and `/register`
+   (`/token/x` is a 404; `/tokens` is not). This server's real OAuth endpoints
    are `/oauth/authorize` (a page of the app) and `/api/oauth/*`, advertised by the two discovery
    documents; the default paths are not used, and a client that guesses them must be told "no"
    rather than be handed `index.html` with a 200 (see `docs/mcp.md`). The backend check comes
-   first, which is what lets the two documents through `/.well-known/oauth-*`. A test holds the
-   Caddyfile's lists to the constants below.
+   first, which is what lets the two documents through `/.well-known/oauth-*`. Tests write the
+   expected answer for each of these paths out (and the Vite dev server's copy is held to them).
 3. Everything else is the SPA. A malformed path (`..`, `//`, a backslash, a control character) is a
    404. Any method but GET and HEAD is a 405. A file that is in the dist directory is served; any
    other path is `index.html` with a 200, so client-side routes and reloads work.
@@ -38,14 +39,14 @@ Design decisions (also in docs/decisions.md):
   `.br` and `.gz` next to each compressible file; they are found here and negotiated with
   `Accept-Encoding` (never served as URLs of their own). API responses are not compressed: they are
   small, Cloud Run does not do it for us, and compressing dynamic responses that hold secrets (the
-  one-time access key) is the BREACH situation. Caddy did compress them; this is a deliberate
-  difference (revisit with Django's GZipMiddleware, which mitigates BREACH, if bandwidth matters).
+  one-time access key) is the BREACH situation. Revisit with Django's GZipMiddleware, which
+  mitigates BREACH, if bandwidth matters.
 - **The CSP is computed from the built `index.html`**: the sha256 of every inline script is put in
   `script-src`, so nothing is duplicated and nothing can drift. The pre-paint theme script is the
   only inline script today (`frontend/index.html`).
-- **A missing file under `/assets/` or `/brand/` is a 404**, not `index.html`. Caddy's
-  `try_files {path} /index.html` would answer a stale hashed chunk with HTML and a year-long
-  `immutable` Cache-Control; a 404 is the honest answer and is not cached.
+- **A missing file under `/assets/` or `/brand/` is a 404**, not `index.html`. A
+  catch-all fallback would answer a stale hashed chunk with HTML and a year-long `immutable`
+  Cache-Control; a 404 is the honest answer and is not cached.
 - Hidden files (a leading dot) and symbolic links in the directory are ignored.
 """
 
@@ -68,7 +69,7 @@ from django.utils.http import http_date, quote_etag
 
 logger = logging.getLogger(__name__)
 
-# Paths Django owns. Matching is case-insensitive (as Caddy's `path` matcher is) and covers the
+# Paths Django owns. Matching is case-insensitive and covers the
 # prefix itself and everything beneath it.
 BACKEND_PREFIXES = (
     "/api",
@@ -80,9 +81,9 @@ BACKEND_PREFIXES = (
     "/.well-known/oauth-authorization-server",
 )
 # Paths answered with a bare 404 because nothing here answers them (see the module docstring). The
-# first two are prefixes (Caddy's `/.well-known/oauth-*`, less the two documents above, which are
-# backend paths and are checked first), the rest a path and anything beneath it (Caddy's `/token`
-# and `/token/*`; `/tokens` is not it).
+# first two are prefixes (`/.well-known/oauth-*`, less the two documents above, which are
+# backend paths and are checked first), the rest a path and anything beneath it (`/token` and
+# `/token/x`; `/tokens` is not it).
 NO_OAUTH_STARTS = ("/.well-known/oauth-", "/.well-known/openid-configuration")
 NO_OAUTH_PATHS = ("/authorize", "/token", "/register")
 # Directories of real files: a missing one is a 404, never the SPA shell.
@@ -193,8 +194,8 @@ def inline_script_hashes(html: str) -> list[str]:
 
 
 def content_security_policy(html: str) -> str:
-    """The CSP for the page `html`. Equal, for the committed `frontend/index.html`, to the one in
-    `deploy/Caddyfile` (a test checks it)."""
+    """The CSP for the page `html`. A test works the expected policy out for the committed
+    `frontend/index.html` independently."""
     sources = " ".join(["'self'", *(f"'sha256-{digest}'" for digest in inline_script_hashes(html))])
     return (
         f"default-src 'self'; script-src {sources}; img-src 'self' data:; "
@@ -291,7 +292,7 @@ def _cache_control(url: str) -> str | None:
     if url.startswith("/assets/"):
         return IMMUTABLE  # content-hashed file names, so safe to keep for good
     if url.startswith("/brand/"):
-        return None  # Caddy sets nothing here: validators only
+        return None  # nothing here: validators only
     return REVALIDATE
 
 
@@ -385,7 +386,7 @@ class SpaSite:
             response["Vary"] = "Accept-Encoding"
         if variant.encoding:
             response["Content-Encoding"] = variant.encoding
-        # The same four headers Caddy puts on everything it serves (deploy/Caddyfile).
+        # The four security headers every file carries (the contract is written out in test_spa.py).
         response["Content-Security-Policy"] = self.policy
         response["X-Content-Type-Options"] = "nosniff"
         response["Referrer-Policy"] = "same-origin"

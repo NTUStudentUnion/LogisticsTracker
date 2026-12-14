@@ -7,7 +7,7 @@
 # first failure with a message saying what was expected and what came back (exit 1):
 #
 #   1. the health check answers 200 (it waits for that for up to SMOKE_WAIT_SECONDS, for a cold start)
-#   2. / is index.html with the security headers Caddy sets (Content-Security-Policy, nosniff,
+#   2. / is index.html with the security headers Django sets (Content-Security-Policy, nosniff,
 #      Referrer-Policy, X-Frame-Options) and is revalidated every time (Cache-Control: no-cache)
 #   3. a deep link such as /loans/1 is the very same index.html, so a reload works
 #   4. a built /assets/ file is served with the immutable one-year Cache-Control, and as brotli and

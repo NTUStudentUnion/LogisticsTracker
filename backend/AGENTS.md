@@ -75,7 +75,7 @@ Put rules in services so the API, the worker and tests all share them.
     `INSERT`, which does not know the column, fails. (Checked against PostgreSQL: `default=` alone fails with
     a not-null violation; `db_default=` and `null=True` do not.) This is what `audit` 0002 (`via`) and
     `accounts` 0002 (`theme`) did; nothing was deployed then, so it is history, and
-    `deploy/README.md` ("A short window of failed writes") records it.
+    `deploy/gcp/README.md` ("Migrations and the previous revision") records it.
   - Never remove or rename a column, table or model in the same release that stops using it. Release N stops
     reading and writing it (a nullable column is left behind); release N+1 drops it.
   - Changing a column's type or length, making an existing column `NOT NULL`, or adding a unique or check

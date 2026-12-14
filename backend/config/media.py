@@ -3,7 +3,7 @@
 Kept apart from `settings.py` so the choice can be tested without importing settings. Two
 backends sit behind Django's `STORAGES["default"]`, so the rest of the code never knows which:
 
-    filesystem   a directory (`MEDIA_ROOT`), a Docker volume in both Compose stacks. The default.
+    filesystem   a directory (`MEDIA_ROOT`), a Docker volume in the dev stack. The default.
     gcs          a Google Cloud Storage bucket (`GS_BUCKET_NAME`). Credentials are not settings:
                  they come from Application Default Credentials, i.e. the service account of the
                  Cloud Run service (or `gcloud auth application-default login` locally).

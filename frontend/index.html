@@ -8,7 +8,7 @@
       // Runs before anything is painted, so the page never flashes the wrong theme. It reads the
       // choice that the app mirrors in localStorage (and falls back to the device's setting), then
       // sets the same things as src/theme/applyTheme.ts. src/theme/prepaint.test.ts keeps the two in
-      // step and keeps the hash of this exact text in deploy/Caddyfile (the CSP allows only that hash).
+      // step. The CSP allows only the hash of this exact text; Django works it out from the built page.
       (function () {
         var root = document.documentElement;
         var choice = "system";

@@ -29,7 +29,7 @@ MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 64 * 1024
 # Decoded size cap. A 40 megapixel RGB image is about 120 MB decoded (a 10 MB PNG can legitimately
 # hold far more pixels than this), and processing one peaks at roughly 200 MB over the process's own
 # memory (350 MB for RGBA). Each worker process decodes one photo at a time (`_DECODING`, below), so
-# the worst case is one such peak per worker, not per thread: see "Memory" in deploy/README.md and
+# the worst case is one such peak per worker, not per thread: see deploy/gcp/README.md and
 # backend/apps/inventory/AGENTS.md ("Equipment photos") before raising this.
 MAX_PIXELS = 40_000_000
 

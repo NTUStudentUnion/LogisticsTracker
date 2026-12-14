@@ -3,8 +3,8 @@
 Kept apart from `settings.py` so it can be tested without importing settings. There are two ways to
 say where PostgreSQL is, and exactly one may be used:
 
-    DATABASE_URL      `postgres://user:password@host:5432/name`. What both Compose files and the
-                      dev stack use. The default when nothing is set.
+    DATABASE_URL      `postgres://user:password@host:5432/name`. What the dev stack
+                      (Compose) and CI use. The default when nothing is set.
     DB_* variables    `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` (and optionally `DB_PORT`).
                       What Cloud Run uses with Cloud SQL, where `DB_HOST` is the directory of the
                       unix socket that Cloud Run mounts: `/cloudsql/PROJECT:REGION:INSTANCE`.

@@ -10,6 +10,8 @@ import logging
 import re
 from pathlib import Path
 
+import pytest
+
 from apps.accounts import services, tokens
 from apps.accounts.logfilters import RedactAccessKeys
 
@@ -115,9 +117,13 @@ def test_the_dev_servers_log_keeps_its_django_format_for_an_ordinary_request(mon
 
 # --- production's access log ---------------------------------------------------------------------
 def test_production_logs_the_path_without_the_query_string():
-    dockerfile = (Path(__file__).resolve().parents[3] / "Dockerfile").read_text()
-    log_format = re.search(r'"--access-logformat", "((?:[^"\\]|\\.)*)"', dockerfile)
-    assert log_format, "the production CMD must set --access-logformat"
+    # The Cloud Run image's gunicorn settings. They are not under backend/, so the test is skipped
+    # where only backend/ is mounted (the dev api container).
+    config = Path(__file__).resolve().parents[4] / "deploy" / "gcp" / "gunicorn.conf.py"
+    if not config.exists():
+        pytest.skip("deploy/ is not mounted here (the dev api container)")
+    log_format = re.search(r"""^access_log_format = '([^']*)'""", config.read_text("utf-8"), re.M)
+    assert log_format, "the production gunicorn settings must set access_log_format"
     format_string = log_format.group(1)
     assert "%(r)s" not in format_string  # the request line, which carries the query string
     assert "%(U)s" in format_string  # the path only

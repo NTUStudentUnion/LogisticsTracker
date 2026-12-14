@@ -113,10 +113,11 @@ describe("oauthDocumentPath", () => {
   });
 });
 
-// The three answerers of these paths are meant to agree. The Caddyfile and Django's module are plain text
-// in the repository, so the lists they hold are read out and compared (skipped where `deploy/` and
-// `backend/` are not mounted, as in the frontend container).
-describe("the other places that answer the same paths", () => {
+// The two answerers of these paths are meant to agree: Django's `classify` in production (`apps/core/spa.py`)
+// and this module in the Vite dev server. Django's module is plain text in the repository, so the lists it
+// holds are read out and compared with the ones here (skipped where `backend/` is not mounted, as in the
+// frontend container); and the table below is the same one `test_spa.py` holds Django to, path by path.
+describe("the other place that answers the same paths", () => {
   const read = (relative: string): string | null => {
     try {
       return readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
@@ -124,96 +125,53 @@ describe("the other places that answer the same paths", () => {
       return null;
     }
   };
-  const caddyfile = read("../../../deploy/Caddyfile");
   const django = read("../../../backend/apps/core/spa.py");
 
-  // `@noOAuth { path ...; not path ... }` and `@backend path ...`: the Caddyfile's two matchers. The first
-  // lists the probes, less the two documents, which the second sends to Django.
-  const words = (text: string | undefined): string[] => text?.trim().split(/\s+/) ?? [];
-  const noOAuth = () => /^\s*@noOAuth \{\s*\n\s*path (.+)\n\s*not path (.+)\n\s*\}/m.exec(caddyfile ?? "");
-  const caddyPatterns = (): string[] => words(noOAuth()?.[1]);
-  const caddyExcluded = (): string[] => words(noOAuth()?.[2]);
-  const caddyBackend = (): string[] => words(/^\s*@backend path (.+)$/m.exec(caddyfile ?? "")?.[1]);
-
-  // Caddy's `path` matcher, for the patterns the Caddyfile uses: not case-sensitive, a pattern ending in
-  // `*` is a prefix, and any other is the whole path. A bare `/token` therefore does not cover `/token/x`;
-  // `/token/*` has to be listed as well. (Checked against a real Caddy: see deploy/gcp/AGENTS.md.)
-  const caddyMatches = (patterns: string[], path: string): boolean => {
-    const lowered = path.toLowerCase();
-    return patterns.some((pattern) =>
-      pattern.endsWith("*")
-        ? lowered.startsWith(pattern.slice(0, -1).toLowerCase())
-        : lowered === pattern.toLowerCase(),
-    );
-  };
-
-  it.skipIf(caddyfile === null)("names in Caddy's @noOAuth matcher what this module answers", () => {
-    expect(caddyPatterns()).toEqual([
-      "/.well-known/oauth-*",
-      "/.well-known/openid-configuration*",
-      "/authorize",
-      "/authorize/*",
-      "/token",
-      "/token/*",
-      "/register",
-      "/register/*",
-    ]);
-    expect(caddyExcluded()).toEqual(DOCUMENTS.flatMap((document) => [document, `${document}/*`]));
-  });
-
-  it.skipIf(caddyfile === null)("sends the two documents to Django in Caddy's @backend matcher", () => {
-    for (const document of DOCUMENTS) {
-      expect(caddyBackend()).toContain(document);
-      expect(caddyBackend()).toContain(`${document}/*`);
-    }
-  });
-
-  // The matcher itself, path by path, not only the list: what Caddy 404s must be what this module says is a
-  // probe, including everything beneath an endpoint path, and the look-alikes must stay with the app.
-  it
-    .skipIf(caddyfile === null)
-    .each([
-      "/.well-known/oauth-protected-resource",
-      "/.well-known/oauth-protected-resource/api/mcp",
-      "/.well-known/oauth-authorization-server",
-      "/.well-known/openid-configuration",
-      "/.well-known/openid-configuration/extra",
-      "/.well-known/OAuth-Authorization-Server",
-      "/.well-known/oauth-openid",
-      "/.well-known/oauth-authorization-server-extra",
-      "/.well-known/oauth-protected-resources",
-      "/oauth/authorize",
-      "/api/oauth/token",
-      "/authorize",
-      "/authorize/x/y",
-      "/Authorize/",
-      "/token",
-      "/token/",
-      "/token/x",
-      "/TOKEN/x",
-      "/register",
-      "/register/x",
-      "/Register/a/b",
-      "/",
-      "/loans/42",
-      "/api/mcp",
-      "/api/token",
-      "/.well-known/security.txt",
-      "/.well-known/oauth",
-      "/authorized",
-      "/tokens",
-      "/registers",
-      "/tokenize",
-      "/loans/token",
-      "/loans/authorize",
-      "/assets/register.js",
-    ])("Caddy and this module agree about %s", (path) => {
-    const probe = caddyMatches(caddyPatterns(), path) && !caddyMatches(caddyExcluded(), path);
-    expect(probe).toBe(isOAuthProbe(path));
-    // ...and Caddy sends exactly the documents to Django (the other backend paths are Django's own).
-    expect(caddyMatches(caddyBackend(), path)).toBe(
-      oauthDocumentPath(path) !== null || path.startsWith("/api/"),
-    );
+  // Path by path: `true` is a bare 404 (a probe nothing here answers), `false` is left to the app or to the
+  // backend (the two documents and `/api/...`). Keep this table equal to `TestWhoAnswersWhichPaths` in
+  // `backend/apps/core/tests/test_spa.py`.
+  it.each<[string, boolean]>([
+    ["/api/mcp", false],
+    ["/api/oauth/token", false],
+    ["/api/oauth/register", false],
+    ["/static/x.css", false],
+    ["/healthz", false],
+    ["/.well-known/oauth-protected-resource", false],
+    ["/.well-known/oauth-protected-resource/api/mcp", false],
+    ["/.well-known/oauth-authorization-server", false],
+    ["/.well-known/OAuth-Authorization-Server", false],
+    ["/.well-known/oauth-openid", true],
+    ["/.well-known/oauth-protected-resources", true],
+    ["/.well-known/oauth-authorization-server-extra", true],
+    ["/.well-known/openid-configuration", true],
+    ["/.well-known/openid-configuration/extra", true],
+    ["/authorize", true],
+    ["/authorize/x/y", true],
+    ["/Authorize/", true],
+    ["/token", true],
+    ["/token/", true],
+    ["/token/refresh", true],
+    ["/TOKEN/x", true],
+    ["/register", true],
+    ["/register/x", true],
+    ["/Register/a/b", true],
+    ["/", false],
+    ["/loans/42", false],
+    ["/oauth/authorize", false],
+    ["/settings/assistant-tutorial", false],
+    ["/.well-known/security.txt", false],
+    ["/.well-known/oauth", false],
+    ["/.well-known/openid", false],
+    ["/authorized", false],
+    ["/tokens", false],
+    ["/registers", false],
+    ["/tokenize", false],
+    ["/loans/token", false],
+    ["/loans/authorize", false],
+    ["/assets/register.js", false],
+    ["/api/token", false],
+  ])("answers %s the way Django does (bare 404: %s)", (path, probe) => {
+    expect(isOAuthProbe(path)).toBe(probe);
   });
 
   it.skipIf(django === null)("lists in Django's classifier what this module answers", () => {

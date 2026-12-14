@@ -32,11 +32,11 @@ big PNG, because memory follows the *pixels*, not the file size (the knob is `MA
 API image, over the roughly 75 MB a process already uses: a 12 megapixel phone photo about 80 MB, a
 40 megapixel PNG about 200 MB, and a 40 megapixel PNG with transparency about 350 MB (Pillow copies an RGBA
 picture to premultiply it for the resize). A process decodes **one photo at a time** (a lock in `images.py`),
-so threads add nothing to that figure. The Compose image runs 3 gunicorn workers that can each do this at
-once, so the API needs at least 1 GiB (2 GiB to cover all three at the cap), and Cloud Run's default
-512 MiB is too small: see "Memory" under *Equipment photos* in `deploy/README.md`. The Cloud Run image runs
-2 workers with threads, which the same arithmetic puts at about 850 MB in the worst case
-(`deploy/gcp/gunicorn.conf.py`).
+so threads add nothing to that figure. Cloud Run's default 512 MiB is too small: the Cloud Run image
+runs 2 workers with threads, which the same arithmetic puts at about 850 MB in the worst case
+(`deploy/gcp/gunicorn.conf.py`), so give it at least 1 GiB (2 GiB covers every worker at the cap; Terraform
+defaults to 2 GiB and refuses less than the workers can need). The figures and the advice to lower
+`MAX_PIXELS` are in `deploy/gcp/README.md`, section 7.
 
 **Storage.** `STORAGES["default"]` is chosen by `MEDIA_BACKEND` (`config/media.py`): `filesystem`
 (default; the directory is `MEDIA_ROOT`) or `gcs` (`GS_BUCKET_NAME`; credentials are Application
@@ -127,6 +127,8 @@ paths (`urls.thumb`, `urls.full`, and `cover` on items).
   half-written file when the storage fails part-way.
 - **Empty directories stay.** Deleting a photo's files leaves `items/<id>/` behind on the
   filesystem backend. That is harmless and invisible on GCS.
-- **The media volume's owner is set once, by the image.** A volume that already exists, or a bind
-  mount, is not re-chowned when the image changes, so uploads fail with `Permission denied` under
-  `/data/media` (see `deploy/gcp/AGENTS.md`). The Dockerfile's `chown` only helps a volume created afterwards.
+- **The filesystem backend is for development.** The dev stack's `api` runs as root on the named volume
+  `media`, so nothing needs setting up there. The Cloud Run image has no `/data/media` and runs as uid 10001
+  on a read-only application directory, so with `MEDIA_BACKEND=filesystem` left on by mistake an upload fails
+  with `Permission denied` (Terraform sets `gcs`; `deploy/gcp/AGENTS.md`). Production never keeps photos on a
+  volume, which is why there are no photo backup scripts: the bucket is versioned.

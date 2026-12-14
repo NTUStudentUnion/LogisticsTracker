@@ -125,28 +125,20 @@ jobs:
       - name: Fail if they differ from what is committed
         run: git diff --exit-code -- frontend/src/api/schema.d.ts
 
-  # The Compose stacks: both files must parse, and the production images must build.
+  # The development Compose stack: the file must parse, and its images must build.
   docker:
     name: Docker images build
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      # Placeholders so Compose can read the production file; nothing is started.
-      SECRET_KEY: ci-build-only
-      POSTGRES_PASSWORD: ci-build-only
-      PUBLIC_BASE_URL: https://ci.example.test
-      ALLOWED_HOSTS: ci.example.test
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@v4
-      - name: Compose files are valid
-        run: |
-          docker compose config -q
-          docker compose -f compose.prod.yaml config -q
-      - name: Build the production images
-        run: docker compose -f compose.prod.yaml build
+      - name: The Compose file is valid
+        run: docker compose config -q
+      - name: Build the development images
+        run: docker compose build
 
   # The Cloud Run image (deploy/gcp/Dockerfile): build it, then run it the way Cloud Run does (not root,
   # read-only root file system, the port in $PORT, a memory limit) against a real PostgreSQL, run the
@@ -260,6 +252,6 @@ jobs:
       - name: ShellCheck
         run: |
           docker run --rm -v "$PWD:/mnt" -w /mnt "$(sh .github/ci-tools/image.sh shellcheck)" \
-            .github/ci-tools/*.sh deploy/*.sh deploy/gcp/*.sh deploy/gcp/tests/*.sh deploy/gcp/tests/bin/gcloud
+            .github/ci-tools/*.sh deploy/gcp/*.sh deploy/gcp/tests/*.sh deploy/gcp/tests/bin/gcloud
       - name: The release script against a fake gcloud
         run: sh deploy/gcp/tests/release.test.sh

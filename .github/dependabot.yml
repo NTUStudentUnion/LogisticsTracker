@@ -10,7 +10,7 @@
 # backend/apps/core/tests/test_tool_pins.py:
 #   - the Terraform CLI, actionlint and ShellCheck: .github/ci-tools/Dockerfile (a docker entry below);
 #   - the PostgreSQL that CI runs: the `db` service of compose.yaml (the docker-compose entry below; CI
-#     starts that service, and compose.prod.yaml must name the same image);
+#     starts that service);
 #   - the Cloud Run image's base images: literal tag@digest FROM lines in deploy/gcp/Dockerfile (an ARG-built
 #     tag cannot be resolved, which is why backend/ and frontend/, the Compose builds, may be skipped).
 # Dependabot itself cannot be run outside GitHub: whether it reads these files as described here has been

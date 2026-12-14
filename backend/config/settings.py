@@ -90,9 +90,9 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-# --- The single-page app, served by Django (Cloud Run, which has no Caddy) ---------------------
+# --- The single-page app, served by Django (Cloud Run) -----------------------------------------
 # The directory `yarn build` writes (the Cloud Run image sets it). Empty, the default, means Django
-# serves no SPA: the dev stack (Vite), the tests and compose.prod.yaml (Caddy) are unchanged. See
+# serves no SPA: the dev stack (Vite) and the tests are unchanged. See
 # apps/core/spa.py for what it serves and what it leaves to the backend.
 SPA_DIST_DIR = env("SPA_DIST_DIR", default="").strip()
 if SPA_DIST_DIR:
@@ -151,7 +151,7 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # --- Media (equipment photos) -----------------------------------------------------------------
-# filesystem (default): files live under MEDIA_ROOT, a Docker volume in both Compose stacks.
+# filesystem (default): files live under MEDIA_ROOT, a Docker volume in the dev stack.
 # gcs: a private Google Cloud Storage bucket; credentials come from Application Default
 # Credentials (the Cloud Run service account). See config/media.py. There is deliberately no
 # MEDIA_URL and no /media/ route: photos are only served by the authenticated API.

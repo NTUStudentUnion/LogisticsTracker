@@ -7,11 +7,26 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
 - Background work is a small PostgreSQL outbox plus one worker, not Celery/Redis: one fewer service
   to run for an internal tool.
 - Caddy is the production edge (static SPA, reverse proxy, automatic TLS), not Nginx. It also caps
-  request bodies (1 MB, or 12 MB for the photo upload route) so an oversize body is never read. Django
-  does the same itself now (`RequestBodyLimitMiddleware`, `apps/core/middleware.py`), because on Cloud Run
-  gunicorn faces the internet with no Caddy: a declared `Content-Length` over 1 MiB is a `413` in the API's
-  `{detail, code}` shape; the photo upload, `/api/mcp` and `/api/oauth/` keep their own limits and error shapes.
-  The free-text fields and lists of the REST serializers carry the assistant tools' limits (`apps/core/limits.py`).
+  request bodies (1 MB, or 12 MB for the photo upload route) so an oversize body is never read.
+  (Removed on 15 Dec 2026: see the next bullet.)
+- **Docker Compose became development-only (the owner's decision, 15 Dec 2026).** Production is Google Cloud Run,
+  built from `deploy/gcp/Dockerfile`, where Django serves the API and the built SPA. Removed with it:
+  `compose.prod.yaml`, `deploy/Caddyfile`, `deploy/backup.sh` and `deploy/restore.sh`, `deploy/README.md` (what an
+  operator of Cloud Run still needed from it moved into `deploy/gcp/README.md`: the Entra app registration and
+  Graph mail steps, the first administrator, the memory table for photo uploads, the AI assistant operator
+  guidance and the note about the early `NOT NULL` migrations), the `build` and `prod` stages of
+  `backend/Dockerfile` and `frontend/Dockerfile` (the Caddy image included), the production parts of the CI
+  `docker` job, and the production-only variables of `.env.example` (`SITE_ADDRESS`, `HTTP_PORT`, `HTTPS_PORT`,
+  `IMAGE_TAG`). Consequences: `SpaMiddleware` (`apps/core/spa.py`) is now the one specification of routing, the
+  bare `404`s and the response headers, and its tests write the expected values out instead of comparing them
+  with the Caddyfile; the Vite dev server must still match Django (two places, not three); the pre-paint
+  test no longer prints a hash for a Caddyfile (Django computes it from the built page); and
+  `test_tool_pins.py` no longer requires two Compose files to name one PostgreSQL.
+- Django caps request bodies itself (`RequestBodyLimitMiddleware`, `apps/core/middleware.py`), because on Cloud
+  Run gunicorn faces the internet with nothing in front: a declared `Content-Length` over 1 MiB is a `413` in the
+  API's `{detail, code}` shape; the photo upload, `/api/mcp` and `/api/oauth/` keep their own limits and error
+  shapes. The free-text fields and lists of the REST serializers carry the assistant tools' limits
+  (`apps/core/limits.py`).
 - `USE_X_FORWARDED_HOST` is off. It was set in the first commit "just in case" of a proxy; none of Vite
   (`changeOrigin` off, no `xfwd`), Caddy or Cloud Run changes the `Host`, and with it on a client could choose
   which allowed host `get_host()` reports. Django's CSRF check compares `Origin` with the `Host` as sent, which
@@ -25,11 +40,13 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
 - Rows in lists (committees, locations, conditions, items) are switched off, not deleted.
 - Garet is wired as an optional font slot (files not supplied); Poppins stands in until then.
 - Yarn classic 1.x, as requested; the lockfile is `yarn.lock`.
-- Photos live on a named Docker volume (not a host bind mount) in both stacks, mounted in `api` only:
+- Photos live on a named Docker volume (not a host bind mount) in both stacks, mounted in `api` only
+  (removed on 15 Dec 2026: only the development stack remains, and production keeps photos in Cloud Storage):
   a named volume takes its ownership from the image, so the non-root production user can write to
   it with no host-side `chown`, and it works the same on Linux and Docker Desktop. `MEDIA_ROOT` is
   fixed by the Compose files rather than read from `.env`, because it must match the mount path.
-- Backups are **one archive** with the database and the photos, not two files, so a restore cannot
+- (Removed on 15 Dec 2026 with `deploy/backup.sh` and `restore.sh`: production is backed up by Cloud SQL and
+  bucket versioning, `deploy/gcp/README.md` section 9.) Backups are **one archive** with the database and the photos, not two files, so a restore cannot
   pair a database with the wrong photos, and the old `--yes` safety carries over unchanged. The
   scripts reach the volume through a throwaway container of the api image rather than the Docker
   volume's host path (which does not exist on Docker Desktop and needs root on Linux). The database
@@ -406,8 +423,9 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   `Modal`, the copy guard, rows rather than a table, and the limit enforced in the browser and the server.
 
 - **Django serves the SPA on Cloud Run** (`SPA_DIST_DIR`, `apps/core/spa.py`), so the service is one container and
-  there is no Caddy to run there. It is off by default, so Compose and the tests are unchanged; Caddy stays the
-  edge for `compose.prod.yaml` and remains the specification the module is tested against.
+  there is no Caddy to run there. It is off by default, so the dev stack and the tests are unchanged. (It began
+  as a second route beside a Caddy edge that was the specification; Caddy was removed on 15 Dec 2026 and this
+  module is now the specification, see the bullet near the top.)
 - **A small middleware with the directory in memory, not WhiteNoise.** WhiteNoise has no single-page-app
   fallback, adds `Access-Control-Allow-Origin: *` by default, redirects `/index.html`, and cannot derive a CSP
   from the HTML it serves; we would still have needed a middleware for the fallback and a second place for the
@@ -442,7 +460,7 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
 - **The backend's prefixes are reserved by a test, not by a deny list that could be forgotten**: every route in
   the URL configuration must classify as the backend's, so a new top-level route fails the suite until it moves
   under `/api` (or the list is extended on purpose).
-- **One application image for Cloud Run, and Compose is left as it was.** Django serves the SPA (`backend/apps/core/AGENTS.md`),
+- **One application image for Cloud Run, and Compose is left as it was** (at the time; the production Compose stack was removed on 15 Dec 2026). Django serves the SPA (`backend/apps/core/AGENTS.md`),
   so there is no Caddy and no second container, and the web service, the `migrate` job and the `worker` job run
   the same image with different commands. The Compose Dockerfiles, `compose.yaml`, `compose.prod.yaml` and the
   Caddyfile are untouched, so the self-hosted route keeps working and its Caddyfile stays the specification of
@@ -461,7 +479,7 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   hold a whole worker, 120 s worker timeout, a graceful stop of 8 s because Cloud Run's SIGKILL comes 10 s after
   SIGTERM, `max_requests` 1000 with jitter as a guard against slow growth after big decodes,
   `forwarded_allow_ips="*"` because Cloud Run's front end is the only peer and sets `X-Forwarded-Proto`, no
-  control socket. `compose.prod.yaml` keeps its own command line.
+  control socket.
 - **Where the memory goes sets the defaults, not a guess.** Measured: three simultaneous worst-case uploads
   peaked at about 840 MB in a 1 GiB container, matching the 850 MB the arithmetic gives (2 workers, one decode
   each at a time, 350 MB per decode, 75 MB base). 1 GiB is the floor and 2 GiB the recommendation.
@@ -554,10 +572,10 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   is a cost choice for the owner, not a limit. Whether Cloud SQL's shared-core tiers take PostgreSQL 18, and
   whether point-in-time recovery and the final backup work on them, is not verified against Google.
 - **PostgreSQL 18 everywhere** (the owner asked for it): `database_version` `POSTGRES_18` (Cloud SQL made 18
-  generally available in December 2025), `postgres:18-alpine` in both Compose files (so development, CI and
-  production run what Cloud SQL runs, which `test_tool_pins.py` requires of the two Compose files). The 18
+  generally available in December 2025), `postgres:18-alpine` in the Compose file (so development and CI
+  run what Cloud SQL runs; `compose.prod.yaml`, which `test_tool_pins.py` once required to agree, was removed on 15 Dec 2026). The 18
   image changed where it keeps its data, see the gotcha in the root `AGENTS.md`, Gotchas that apply everywhere; an existing Compose stack needs a dump
-  and a restore (`deploy/README.md`, section 5), as any PostgreSQL major version does.
+  and a restore (the old `deploy/README.md`, section 5, since removed), as any PostgreSQL major version does.
 - **The Microsoft secret is a container plus a placeholder version.** The real value never enters Terraform or
   its state. The container alone would leave the first revision unable to start, so a non-credential
   placeholder is version 1, with a variable to remove it. All secret references use `latest` (Google
@@ -777,7 +795,7 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   it skip the pull request's labels with a warning. The schedule is Singapore time, as the application's
   (`TIME_ZONE`).
 - **One operations guide, beside what it operates.** `deploy/gcp/README.md` is the single place for running the
-  Google Cloud deployment, linked from the Compose guide and the README, and it refers to the module README
+  Google Cloud deployment, linked from the README (it used to be linked from the Compose guide too), and it refers to the module README
   (`deploy/gcp/terraform/README.md`) for inputs, outputs and the IAM table instead of repeating them. It repeats
   only what a person needs while acting (the repository variables, the connection formula, the commands). It says
   how far each command was checked (flags against `gcloud --help`, behaviour in Docker, nothing against

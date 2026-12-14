@@ -1,7 +1,6 @@
 """Gunicorn settings for the Cloud Run image (deploy/gcp/Dockerfile): `gunicorn -c` this file.
 
-`compose.prod.yaml` does not use it: that image keeps its own command line (3 sync workers on port
-8000), so nothing here changes the self-hosted stack.
+The development stack does not use it (Compose is for development only).
 
 Everything is a default that an environment variable can change (Terraform sets them from variables),
 and a value that is not a whole number in range stops start-up with a message rather than being

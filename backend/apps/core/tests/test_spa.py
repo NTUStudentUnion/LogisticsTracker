@@ -1,7 +1,15 @@
-"""Django serving the built single-page app (apps/core/spa.py), checked against deploy/Caddyfile."""
+"""Django serving the built single-page app (apps/core/spa.py).
 
+`SpaMiddleware` is the specification of how the app is served: what Django owns, what is a bare 404,
+which headers go on which kind of file. The expected values are written out here, so changing the
+behaviour means changing a test on purpose. The Vite dev server must answer the same probe paths
+(`frontend/src/lib/oauthProbes.test.ts` compares its lists with this module's).
+"""
+
+import base64
 import contextlib
 import gzip
+import hashlib
 import re
 from pathlib import Path
 
@@ -29,7 +37,6 @@ from apps.core.spa import (
 )
 
 REPO = Path(__file__).resolve().parents[4]
-CADDYFILE = REPO / "deploy" / "Caddyfile"
 FRONTEND_INDEX = REPO / "frontend" / "index.html"
 
 PREPAINT = "(function () { document.documentElement.className = 'x'; })();"
@@ -98,7 +105,7 @@ class TestTheShell:
     def test_it_is_revalidated_every_time(self, spa_client):
         assert spa_client.get("/")["Cache-Control"] == "no-cache"
 
-    def test_it_carries_the_same_security_headers_as_caddy(self, spa_client):
+    def test_it_carries_the_security_headers(self, spa_client):
         response = spa_client.get("/loans/1")
         assert response["X-Content-Type-Options"] == "nosniff"
         assert response["Referrer-Policy"] == "same-origin"
@@ -144,7 +151,7 @@ class TestAssets:
         assert response["X-Frame-Options"] == "DENY"
         assert response["Content-Security-Policy"].startswith("default-src 'self'")
 
-    def test_the_brand_files_get_validators_and_no_cache_control_as_in_caddy(self, spa_client):
+    def test_the_brand_files_get_validators_and_no_cache_control(self, spa_client):
         response = spa_client.get("/brand/logo.png")
         assert response.status_code == 200
         assert response["Content-Type"] == "image/png"
@@ -173,6 +180,41 @@ class TestAssets:
         assert response.status_code == 404
         assert b'id="root"' not in response.content
         assert "Cache-Control" not in response
+
+
+class TestTheHeadersOnEveryKindOfFile:
+    """The whole header contract, per kind of file: the four security headers on all of them, and
+    the cache rule that differs (the shell and loose files are revalidated, hashed assets are kept
+    for a year, brand files carry validators only)."""
+
+    @pytest.mark.parametrize(
+        ("path", "cache_control"),
+        [
+            ("/", "no-cache"),
+            ("/loans/1", "no-cache"),
+            ("/robots.txt", "no-cache"),
+            ("/assets/app-def456.css", "public, max-age=31536000, immutable"),
+            ("/assets/index-abc123.js", "public, max-age=31536000, immutable"),
+            ("/brand/logo.png", None),
+        ],
+    )
+    def test_each_kind_has_these_headers_and_no_others_of_the_set(
+        self, spa_client, path, cache_control
+    ):
+        response = spa_client.get(path)
+        assert response.status_code == 200
+        (digest,) = inline_script_hashes(INDEX)
+        assert response["Content-Security-Policy"] == (
+            f"default-src 'self'; script-src 'self' 'sha256-{digest}'; img-src 'self' data:; "
+            "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; "
+            "form-action 'self'"
+        )
+        assert response["X-Content-Type-Options"] == "nosniff"
+        assert response["Referrer-Policy"] == "same-origin"
+        assert response["X-Frame-Options"] == "DENY"
+        assert response.get("Cache-Control") == cache_control
+        assert response["ETag"] and response["Last-Modified"]
+        assert "Access-Control-Allow-Origin" not in response
 
 
 class TestCompression:
@@ -532,137 +574,100 @@ class TestWellFormed:
         assert not is_well_formed(path)
 
 
-def caddy_path_matches(patterns: list[str], path: str) -> bool:
-    """Caddy's `path` matcher for the patterns this file uses: not case-sensitive, a pattern that
-    ends in `*` is a prefix, and any other is the whole path."""
-    lowered = path.lower()
-    return any(
-        lowered.startswith(pattern[:-1].lower())
-        if pattern.endswith("*")
-        else lowered == pattern.lower()
-        for pattern in patterns
-    )
+class TestWhoAnswersWhichPaths:
+    """The routing table, written out. Django's paths go to Django, the OAuth probe paths that
+    nothing here answers get a bare 404, and the rest is the app. This server's own OAuth endpoints
+    live elsewhere (`/oauth/authorize` is a page of the app, the rest are under `/api/oauth/`), so
+    the paths a client guesses must be told "no" and never be handed `index.html` with a 200. The
+    two discovery documents sit inside `/.well-known/oauth-*`, so the backend is checked first. The
+    Vite dev server answers the same set (`frontend/src/lib/oauthProbes.test.ts` reads these)."""
 
-
-class TestTheOAuthPathsInTheCaddyfile:
-    """Caddy (the Compose production stack) and Django (Cloud Run) must answer the same paths in the
-    same way: Django's paths go to Django, the OAuth probe paths nothing answers get a bare 404, the
-    rest is the app. Caddy's `path` matches a bare path exactly, so each endpoint has to be listed
-    twice (`/token` and `/token/*`) to cover what is beneath it, as Django does. The two discovery
-    documents sit inside `/.well-known/oauth-*`, so Django checks the backend first and the
-    Caddyfile's `@noOAuth` matcher says `not path` for them: the two matchers never both match, so
-    the order of the `handle` blocks decides nothing."""
-
-    @staticmethod
-    def caddyfile() -> str:
-        if not CADDYFILE.exists():
-            pytest.skip("deploy/ is not mounted here (the dev api container)")
-        return CADDYFILE.read_text("utf-8")
-
-    @classmethod
-    def backend_patterns(cls) -> list[str]:
-        found = re.search(r"^\s*@backend path (.+)$", cls.caddyfile(), re.M)
-        assert found, "no @backend matcher in deploy/Caddyfile"
-        return found.group(1).split()
-
-    @classmethod
-    def no_oauth_patterns(cls) -> tuple[list[str], list[str]]:
-        """The `path` and `not path` lines of the `@noOAuth { ... }` matcher."""
-        found = re.search(
-            r"^\s*@noOAuth \{\s*\n\s*path (.+)\n\s*not path (.+)\n\s*\}", cls.caddyfile(), re.M
-        )
-        assert found, "no @noOAuth { path ...; not path ... } matcher in deploy/Caddyfile"
-        return found.group(1).split(), found.group(2).split()
-
-    @classmethod
-    def caddy_kind(cls, path: str) -> str:
-        backend = caddy_path_matches(cls.backend_patterns(), path)
-        listed, excluded = cls.no_oauth_patterns()
-        no_oauth = caddy_path_matches(listed, path) and not caddy_path_matches(excluded, path)
-        assert not (backend and no_oauth), f"both matchers match {path}"
-        return BACKEND if backend else NO_OAUTH if no_oauth else SPA
-
-    def test_the_backend_matcher_lists_exactly_what_django_answers(self):
-        # `/api/*` and friends are directories; `/healthz` and the two documents are a path of
-        # their own as well as what is beneath it (Caddy's `/x` is exact, `/x/*` is beneath).
-        wanted = {"/api/*", "/static/*", "/django-admin/*", "/healthz"}
-        for document in (p for p in BACKEND_PREFIXES if p.startswith("/.well-known/")):
-            wanted |= {document, document + "/*"}
-        assert sorted(self.backend_patterns()) == sorted(wanted)
-
-    def test_the_no_oauth_matcher_lists_what_django_answers_less_the_backend_documents(self):
-        listed, excluded = self.no_oauth_patterns()
-        expected = [prefix + "*" for prefix in NO_OAUTH_STARTS]
-        for endpoint in NO_OAUTH_PATHS:
-            expected += [endpoint, endpoint + "/*"]
-        assert sorted(listed) == sorted(expected)
-        documents = [p for p in BACKEND_PREFIXES if p.startswith("/.well-known/")]
-        assert sorted(excluded) == sorted(
-            [path for document in documents for path in (document, document + "/*")]
-        )
-
-    @pytest.mark.parametrize(
-        "path",
-        [
-            # What Django's backend answers ...
-            "/api/mcp",
-            "/api/oauth/token",
-            "/api/oauth/register",
-            "/static/x.css",
+    def test_the_backend_prefixes_are_exactly_these(self):
+        assert BACKEND_PREFIXES == (
+            "/api",
+            "/static",
+            "/django-admin",
             "/healthz",
             "/.well-known/oauth-protected-resource",
-            "/.well-known/oauth-protected-resource/api/mcp",
             "/.well-known/oauth-authorization-server",
-            "/.well-known/OAuth-Authorization-Server",
-            # ... what both answer with a bare 404 ...
-            "/.well-known/oauth-openid",
-            "/.well-known/oauth-protected-resources",
-            "/.well-known/oauth-authorization-server-extra",
-            "/.well-known/openid-configuration",
-            "/.well-known/openid-configuration/extra",
-            "/authorize",
-            "/authorize/x/y",
-            "/Authorize/",
-            "/token",
-            "/token/",
-            "/token/refresh",
-            "/TOKEN/x",
-            "/register",
-            "/register/x",
-            "/Register/a/b",
-            # ... and what both leave to the app.
-            "/",
-            "/loans/42",
-            "/oauth/authorize",
-            "/settings/assistant-tutorial",
-            "/.well-known/security.txt",
-            "/.well-known/oauth",
-            "/.well-known/openid",
-            "/authorized",
-            "/tokens",
-            "/registers",
-            "/tokenize",
-            "/loans/token",
-            "/loans/authorize",
-            "/assets/register.js",
-            "/api/token",
+        )
+
+    def test_the_bare_404_paths_are_exactly_these(self):
+        assert NO_OAUTH_STARTS == ("/.well-known/oauth-", "/.well-known/openid-configuration")
+        assert NO_OAUTH_PATHS == ("/authorize", "/token", "/register")
+
+    @pytest.mark.parametrize(
+        ("path", "kind"),
+        [
+            # What Django's backend answers ...
+            ("/api/mcp", BACKEND),
+            ("/api/oauth/token", BACKEND),
+            ("/api/oauth/register", BACKEND),
+            ("/static/x.css", BACKEND),
+            ("/healthz", BACKEND),
+            ("/.well-known/oauth-protected-resource", BACKEND),
+            ("/.well-known/oauth-protected-resource/api/mcp", BACKEND),
+            ("/.well-known/oauth-authorization-server", BACKEND),
+            ("/.well-known/OAuth-Authorization-Server", BACKEND),
+            # ... what is a bare 404 ...
+            ("/.well-known/oauth-openid", NO_OAUTH),
+            ("/.well-known/oauth-protected-resources", NO_OAUTH),
+            ("/.well-known/oauth-authorization-server-extra", NO_OAUTH),
+            ("/.well-known/openid-configuration", NO_OAUTH),
+            ("/.well-known/openid-configuration/extra", NO_OAUTH),
+            ("/authorize", NO_OAUTH),
+            ("/authorize/x/y", NO_OAUTH),
+            ("/Authorize/", NO_OAUTH),
+            ("/token", NO_OAUTH),
+            ("/token/", NO_OAUTH),
+            ("/token/refresh", NO_OAUTH),
+            ("/TOKEN/x", NO_OAUTH),
+            ("/register", NO_OAUTH),
+            ("/register/x", NO_OAUTH),
+            ("/Register/a/b", NO_OAUTH),
+            # ... and what is left to the app.
+            ("/", SPA),
+            ("/loans/42", SPA),
+            ("/oauth/authorize", SPA),
+            ("/settings/assistant-tutorial", SPA),
+            ("/.well-known/security.txt", SPA),
+            ("/.well-known/oauth", SPA),
+            ("/.well-known/openid", SPA),
+            ("/authorized", SPA),
+            ("/tokens", SPA),
+            ("/registers", SPA),
+            ("/tokenize", SPA),
+            ("/loans/token", SPA),
+            ("/loans/authorize", SPA),
+            ("/assets/register.js", SPA),
+            ("/api/token", BACKEND),
         ],
     )
-    def test_both_answer_the_same_paths_in_the_same_way(self, path):
-        assert self.caddy_kind(path) == classify(path)
+    def test_each_path_is_answered_by_who_it_should_be(self, path, kind):
+        assert classify(path) == kind
 
 
 class TestTheContentSecurityPolicy:
-    def test_it_is_the_one_in_the_caddyfile_for_the_committed_index_html(self):
-        if not (CADDYFILE.exists() and FRONTEND_INDEX.exists()):
-            pytest.skip("deploy/ and frontend/ are not mounted here (the dev api container)")
-        found = re.search(r'Content-Security-Policy\s+"([^"]+)"', CADDYFILE.read_text("utf-8"))
-        assert found, "no Content-Security-Policy in deploy/Caddyfile"
-        computed = content_security_policy(FRONTEND_INDEX.read_text("utf-8"))
-        assert computed == found.group(1), (
-            "frontend/index.html and deploy/Caddyfile disagree about the CSP. If the pre-paint "
-            "script changed, put this value in the Caddyfile (and run `yarn test` for the hash): "
-            f"{computed}"
+    def test_the_directives_are_exactly_these(self):
+        assert content_security_policy("<p>no script</p>") == (
+            "default-src 'self'; script-src 'self'; img-src 'self' data:; "
+            "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; "
+            "form-action 'self'"
+        )
+
+    def test_the_script_hash_is_the_sha256_of_the_inline_script_in_the_committed_index_html(self):
+        if not FRONTEND_INDEX.exists():
+            pytest.skip("frontend/ is not mounted here (the dev api container)")
+        html = FRONTEND_INDEX.read_text("utf-8")
+        # Worked out here without the module's parser: the one inline script, as a browser hashes.
+        (text,) = re.findall(r"<script>(.*?)</script>", html, re.S)
+        digest = base64.b64encode(
+            hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).digest()
+        ).decode("ascii")
+        assert content_security_policy(html) == (
+            f"default-src 'self'; script-src 'self' 'sha256-{digest}'; img-src 'self' data:; "
+            "style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; "
+            "form-action 'self'"
         )
 
     def test_one_hash_per_inline_script_in_document_order(self):

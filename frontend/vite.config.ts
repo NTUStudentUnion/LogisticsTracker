@@ -14,7 +14,7 @@ const api = process.env.API_PROXY_TARGET ?? "http://localhost:8000";
 // The Profile page offers the dev server's address for the MCP endpoint (`/api/mcp` is proxied above).
 // An assistant that is refused there reads the two OAuth discovery documents (Django serves them, so they
 // are proxied too) and may probe other places for OAuth; Vite's single-page-app fallback would answer each
-// probe with index.html and a 200. So answer them as Caddy and Django do: a bare 404, for every method.
+// probe with index.html and a 200. So answer them as Django does (`apps/core/spa.py`): a bare 404, for every method.
 // Registered before Vite's own middleware, so it comes first.
 function oauthPaths(): Plugin {
   const notFound = (res: ServerResponse) => {

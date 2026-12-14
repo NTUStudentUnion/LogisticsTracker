@@ -8,7 +8,7 @@ in the tracker. Either way, from then on you can ask it things like "which table
 if you are on the Operations Support Committee (OSC), "approve the loans waiting for a decision".
 
 This guide is for the people who use it. Administrators should also read
-[`deploy/README.md`](../deploy/README.md) (section 7), and developers [`backend/apps/mcp/AGENTS.md`](../backend/apps/mcp/AGENTS.md)
+[`deploy/gcp/README.md`](../deploy/gcp/README.md) (section 15), and developers [`backend/apps/mcp/AGENTS.md`](../backend/apps/mcp/AGENTS.md)
 ("The MCP endpoint").
 
 - [What it is, and what it is not](#what-it-is-and-what-it-is-not)
@@ -393,7 +393,7 @@ than is stored or skip a step, and a refused step changes nothing. It tells the 
   server answers `429` and says how many seconds to wait. All of your keys share that one allowance, so a
   second key does not give you more, and an assistant on one key can use up what another is waiting for.
   The limit is counted separately in each of the
-  API's worker processes (the Compose stack runs three; the Google Cloud one runs two per instance, and
+  API's worker processes (the Google Cloud deployment runs one or two per instance, and
   there can be several instances), so you can reach a few times that; it is there to stop a looping
   assistant, not to meter use. Reading and changing share the one allowance: there is no lower limit for
   changes, so it does not slow a key that has been stolen or steered (see
@@ -456,13 +456,13 @@ Other things people meet:
 
 ## Switching it off (administrators)
 
-Details and commands are in [`deploy/README.md`](../deploy/README.md), section 7. In short:
+Details and commands are in [`deploy/gcp/README.md`](../deploy/gcp/README.md), section 15. In short:
 
 - **One person's key or connection:** they revoke the key, or disconnect the assistant, on **My profile**.
 - **All of a person's keys and connections, at once:** open **Users**, edit the person and untick **Can
   sign in**. This also stops them signing in. They come back to life if you tick it again, so a key or
   connection that has leaked needs to be revoked by its owner afterwards (or by an operator with a shell,
   see the deployment guide).
-- **Everything:** set `MCP_ENABLED=false` and recreate the `api` container. The endpoint **and the sign-in
+- **Everything:** set `mcp_enabled = false` in Terraform, apply it and run the Deploy workflow (in development, `MCP_ENABLED=false` and recreate the `api` container). The endpoint **and the sign-in
   addresses** then answer 404 to everyone. Keys and connections stay valid and work again when it is
   switched back on. The web app is unaffected, and people can still disconnect.

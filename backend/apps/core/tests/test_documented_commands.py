@@ -7,8 +7,8 @@ there, and neither shows until someone with a space in their path copies the com
   (`TF="docker run ... -v $PWD/x:/w ..."` then `$TF fmt`): the shell splits the expansion at every
   space, so Docker is handed half a path (`docker: invalid reference format: repository name (...)
   must be lowercase`). A shell function, which quotes each argument itself, does not have the
-  problem. (A variable of fixed words, such as `COMPOSE="docker compose -f compose.prod.yaml"` in
-  `deploy/backup.sh`, has no path in it and is left alone);
+  problem. (A variable of fixed words, such as `COMPOSE="docker compose -f compose.yaml"`, has no
+  path in it and is left alone);
 * `$PWD`, `${PWD}` or `$(pwd)` outside double quotes in a command (`-v $PWD:/repo`).
 
 The check reads Markdown, shell scripts and workflows as text, so it needs the whole repository: it
@@ -30,7 +30,7 @@ pytestmark = pytest.mark.skipif(
 SUFFIXES = {".md", ".sh", ".yml", ".yaml"}
 # A command line kept in a variable with something expanded into it, as in
 # NAME="docker run -v $PWD/x ..." (or single quotes). The expansion is where a path with a space
-# gets in; a variable of fixed words, such as COMPOSE="docker compose -f compose.prod.yaml", is
+# gets in; a variable of fixed words, such as COMPOSE="docker compose -f compose.yaml", is
 # meant to be split and has no path in it.
 DOCKER_IN_A_VARIABLE = re.compile(r"""\b[A-Za-z_][A-Za-z0-9_]*=\s*["']docker\s[^"']*\$""")
 # The working directory, however it is spelt (the legacy backtick form is left out: in Markdown a
@@ -103,8 +103,8 @@ def test_the_guesses_that_find_these_work():
     assert variable_command_lines(old) == [old]
     assert variable_command_lines(new) == []
     assert variable_command_lines('echo "docker run"') == []
-    # Fixed words only (deploy/backup.sh): split on purpose, and no path in it to break.
-    assert variable_command_lines('COMPOSE="docker compose -f compose.prod.yaml"') == []
+    # Fixed words only: split on purpose, and no path in it to break.
+    assert variable_command_lines('COMPOSE="docker compose -f compose.yaml"') == []
     # Unquoted: refused, whether in a string that is later split or bare.
     assert unquoted_working_directories("docker run -v $PWD:/repo image") == [
         "docker run -v $PWD:/repo image"

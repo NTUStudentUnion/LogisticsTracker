@@ -54,24 +54,18 @@ The endpoint is `POST /api/mcp`. It takes a key in a header, or the short-lived 
 hands out (authorisation code with PKCE, refresh tokens and dynamic client registration, so a hosted
 connector can set itself up). Read [`docs/mcp.md`](docs/mcp.md) for how to connect each client, example requests, what an assistant can and
 cannot do, safety advice, limits and troubleshooting. Administrators: switching it off, the rate limit and
-cutting off a leaked key are in [`deploy/README.md`](deploy/README.md), section 7.
+cutting off a leaked key are in [`deploy/gcp/README.md`](deploy/gcp/README.md), section 15.
 
 ## Deploy it
 
-There are two ways, and they run the same code.
-
-- **On a server of your own**: `compose.prod.yaml` runs the production stack (Caddy, API, worker,
-  PostgreSQL) on one Linux host with Docker. See [`deploy/README.md`](deploy/README.md) for TLS, the
-  Microsoft Entra setup, backups, upgrades and AI assistant access.
-- **On Google Cloud**: one container on Cloud Run (it serves the API and the web app), with Cloud SQL,
-  a private Cloud Storage bucket for photos and Cloud Scheduler running the worker. Terraform
-  ([`deploy/gcp/terraform/`](deploy/gcp/terraform/README.md)) builds it, and every push to `main` is
-  tested and deployed by GitHub Actions without a stored key (Workload Identity Federation): it
-  migrates the database, tests a candidate revision, moves traffic only if that passes, and rolls back by
-  itself if the live check fails. [`deploy/gcp/README.md`](deploy/gcp/README.md) is the operations guide:
-  the first set-up in order, releases, rollbacks, one-off commands, restores and teardown. It has not been
-  run against a real Google Cloud project yet, and that guide says exactly what has and has not been
-  checked.
+Production is Google Cloud; Docker Compose is for development only. It is one container on Cloud Run (it serves the
+API and the web app), with Cloud SQL, a private Cloud Storage bucket for photos and Cloud Scheduler running the
+worker. Terraform ([`deploy/gcp/terraform/`](deploy/gcp/terraform/README.md)) builds it, and every push to `main`
+is tested and deployed by GitHub Actions without a stored key (Workload Identity Federation): it migrates the
+database, tests a candidate revision, moves traffic only if that passes, and rolls back by itself if the live
+check fails. [`deploy/gcp/README.md`](deploy/gcp/README.md) is the operations guide: the first set-up in order,
+the Microsoft Entra registration, releases, rollbacks, one-off commands, restores and teardown. It has not been
+run against a real Google Cloud project yet, and that guide says exactly what has and has not been checked.
 
 ## Working on it
 
@@ -82,7 +76,6 @@ gotchas). Read it before changing anything.
 ```
 backend/    Django project (REST API, MCP endpoint, background worker)
 frontend/   React SPA
-deploy/     Caddyfile, backup and restore scripts, the Compose deployment guide
 deploy/gcp/ the Google Cloud deployment: image, release script, Terraform and its operations guide
 docs/       the AI assistant guide (mcp.md) and the decision log
 ```

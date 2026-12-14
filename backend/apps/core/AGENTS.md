@@ -4,9 +4,10 @@ Serving the built SPA from Django, where the database is, and the tests that rea
 
 ## Serving the SPA from Django (`apps/core/spa.py`)
 
-Cloud Run runs one container and has no Caddy, so Django can serve the built SPA itself. It is **off by
-default** (`SPA_DIST_DIR` empty): the dev stack (Vite), the tests and `compose.prod.yaml` (Caddy) are
-unchanged, and `deploy/Caddyfile` stays the specification. With `SPA_DIST_DIR` set to the `yarn build`
+Cloud Run runs one container with no proxy in front, so Django serves the built SPA itself. It is **off by
+default** (`SPA_DIST_DIR` empty): the dev stack (Vite) and the tests are unchanged. **`SpaMiddleware` is the
+specification** of how the app is served (routing, the bare `404`s, the response headers): until 15 Dec 2026
+a Caddyfile was another, and was removed with the production Compose stack (`docs/decisions.md`). With `SPA_DIST_DIR` set to the `yarn build`
 output (the Cloud Run image sets it to `/app/spa`), `settings.py` inserts `SpaMiddleware` straight after
 `CommonMiddleware` (so the `Host` is checked first, and a POST to a page is a `405` before the CSRF check
 can answer `403`). It reads the directory into memory at start-up; a missing directory or `index.html` stops
@@ -16,22 +17,24 @@ start-up.
 |---|---|
 | `/api` (including `/api/health` and `/api/live`), `/static`, `/django-admin`, `/healthz`, and anything beneath | Django, untouched. An unknown API path is still Django's own 404 (**HTML, not JSON**: that is how it already was, and it is not index.html), and `/api/v1/loans` still redirects to the slash form |
 | `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` (and anything beneath them) | Django (they are in `BACKEND_PREFIXES`): the OAuth discovery documents of `backend/apps/accounts/AGENTS.md`, "OAuth sign-in". The classifier checks them **before** the next row, so they are never answered with a `404` |
-| `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` (all but the two documents above) | A bare `404` for every method, as Caddy answers. These are the paths an OAuth client probes by default; this server's own endpoints live elsewhere (`/oauth/authorize` is an SPA route, the rest are under `/api/oauth/`), so a client that guesses gets a clean answer instead of the shell with a `200` (`docs/mcp.md` relies on it). **All three places that answer these paths answer the same set**: a path beneath `/token`, `/register` or `/authorize` is a 404 as well (`/token/x`; `/tokens` and `/authorized` are not), capitals do not matter, and a percent-encoded spelling is decoded first. Caddy's `path` matcher takes a bare path exactly, so `deploy/Caddyfile` lists each endpoint twice (`/token` and `/token/*`); it used to list only the bare path, so on the Compose production stack `/token/x` fell through to the shell with a `200` while Django and Vite answered `404`. The Vite dev server (the `noOAuthProbes` plugin in `frontend/vite.config.ts`, matching in `frontend/src/lib/oauthProbes.ts`) behaves the same, and forwards the two documents to the API with the exact lower-case spelling (`oauthDocumentPath`), so the development address the Profile page offers (`http://localhost:5173/api/mcp`) behaves like production for an assistant that signs in or probes. Three tests hold them together: `test_spa.py` (`TestTheOAuthPathsInTheCaddyfile`: the Caddyfile's `@backend` list holds the two documents, its `@noOAuth` block (`path ...` and `not path <the documents>`) equals `NO_OAUTH_STARTS` and `NO_OAUTH_PATHS` less the documents, and Caddy's matching of sample paths equals `classify`) and `oauthProbes.test.ts` (the same two checks against the Caddyfile, plus Django's lists) |
+| `/.well-known/oauth-*`, `/.well-known/openid-configuration*`, `/authorize`, `/token`, `/register` (all but the two documents above) | A bare `404` for every method. These are the paths an OAuth client probes by default; this server's own endpoints live elsewhere (`/oauth/authorize` is an SPA route, the rest are under `/api/oauth/`), so a client that guesses gets a clean answer instead of the shell with a `200` (`docs/mcp.md` relies on it). **Django and the Vite dev server answer the same set**: a path beneath `/token`, `/register` or `/authorize` is a 404 as well (`/token/x`; `/tokens` and `/authorized` are not), capitals do not matter, and a percent-encoded spelling is decoded first. The Vite dev server (the `noOAuthProbes` plugin in `frontend/vite.config.ts`, matching in `frontend/src/lib/oauthProbes.ts`) behaves the same, and forwards the two documents to the API with the exact lower-case spelling (`oauthDocumentPath`), so the development address the Profile page offers (`http://localhost:5173/api/mcp`) behaves like production for an assistant that signs in or probes. Two tests hold them together: `test_spa.py` (`TestWhoAnswersWhichPaths`: the constants are written out, and a table of sample paths gives the expected answer of `classify` for each) and `oauthProbes.test.ts` (the same table against the Vite plugin's `isOAuthProbe`, and the plugin's lists against `spa.py`'s constants, read as text). Keep the two tables equal |
 | a malformed path: `..` or `.` segment, `//`, a backslash, a control character or NUL | `404` |
 | any method but `GET` and `HEAD` | `405`, `Allow: GET, HEAD` |
 | a missing file under `/assets/` or `/brand/` | `404`, never the shell |
 | a file in the directory | the file |
 | anything else, and `/index.html` | `index.html` with `200`, so client-side routes and reloads work |
 
-- **Same headers as Caddy**, on every file it serves. `/assets/*`: `Cache-Control: public, max-age=31536000,
+- **The headers**, on every file it serves (`TestTheHeadersOnEveryKindOfFile` writes them out). `/assets/*`: `Cache-Control: public, max-age=31536000,
   immutable`. `/brand/*`: validators only. The shell and any other file: `no-cache`. All of them: the
   Content-Security-Policy, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` and
   `X-Frame-Options: DENY`, plus `ETag` / `Last-Modified` with `304` support. Django's own middleware adds
-  HSTS (when `SECURE_COOKIES` is on) and `Cross-Origin-Opener-Policy`, which Caddy does not.
+  HSTS (when `SECURE_COOKIES` is on) and `Cross-Origin-Opener-Policy`.
 - **The CSP is computed at start-up** from the built `index.html`: `script-src 'self'` plus the sha256 of every
-  inline script (today only the pre-paint theme script), so the hash is never typed twice. A test computes it
-  for the committed `frontend/index.html` and requires it to equal the one in `deploy/Caddyfile`, so the two
-  can never drift; change the script and the Caddyfile, `prepaint.test.ts` and that test all say so.
+  inline script (today only the pre-paint theme script), so the hash is never typed twice. A test works out the
+  expected policy for the committed `frontend/index.html` on its own (the directives written out, the hash
+  taken with `hashlib` over the one inline script it finds) and requires `content_security_policy` to equal it;
+  `prepaint.test.ts` requires the page to hold exactly one inline script. Editing the script needs no
+  other change: the hash follows it.
 - **Compression happens at build time.** `deploy/gcp/precompress.mjs` writes `.br` and `.gz` beside each
   compressible file; the middleware finds them (they are never URLs of their own) and negotiates
   `Accept-Encoding` with q-values, `Vary: Accept-Encoding`, and a different `ETag` per encoding. API responses
@@ -42,7 +45,7 @@ start-up.
 - **A backend route must live under one of the four prefixes** (`BACKEND_PREFIXES`) or the SPA would shadow it
   when it is on. `test_spa.py` walks the URL configuration and fails if one does not.
 - Tests: `apps/core/tests/test_spa.py` serves a temporary directory (headers, fallback, exclusions, methods,
-  traversal, compression, start-up errors). Its Caddyfile check reads `deploy/Caddyfile` and
+  traversal, compression, start-up errors). Its CSP check reads the committed
   `frontend/index.html` and is skipped in the dev `api` container (only `backend/` is mounted there); CI runs it,
   and so can you: `MSYS_NO_PATHCONV=1 docker run --rm --network logistics-tracker_default -v "$PWD:/repo:ro"
   -w /repo/backend -e DEBUG=true -e DATABASE_URL=postgres://tracker:tracker@db:5432/tracker
@@ -68,7 +71,7 @@ Two ways to say it, and **exactly one** may be used (both, or half of the second
 
 | Form | Variables | Used by |
 |---|---|---|
-| URL | `DATABASE_URL` (`postgres://user:password@host:5432/name`; blank counts as unset; the default is the dev stack's) | both Compose stacks, the dev stack, CI, the image build's `collectstatic` |
+| URL | `DATABASE_URL` (`postgres://user:password@host:5432/name`; blank counts as unset; the default is the dev stack's) | the dev stack, CI, the image build's `collectstatic` |
 | Parts | `DB_HOST`, `DB_NAME`, `DB_USER` (all required together), `DB_PASSWORD` (taken exactly as given, no URL encoding), `DB_PORT` (optional) | Cloud Run with Cloud SQL |
 
 For Cloud SQL `DB_HOST` is the **directory** of the unix socket Cloud Run mounts when the instance is attached,
@@ -86,8 +89,7 @@ holds at most `workers x threads` of them: the arithmetic against Cloud SQL's `m
 - The SPA served by Django (`apps/core/tests/test_spa.py`): builds a small dist directory in `tmp_path` (with a
   secret beside it for the traversal cases) and a fresh `Client` with `SpaMiddleware` in `settings.MIDDLEWARE`,
   as `settings.py` would put it. The test client reads a literal `//x` as a host, so double slashes are sent
-  encoded (`/%2Fx`); `deploy/gcp/smoke.sh` and the container checks send the real thing. The CSP-equals-Caddyfile
-  test is described above ("Serving the SPA from Django").
+  encoded (`/%2Fx`); `deploy/gcp/smoke.sh` and the container checks send the real thing. The CSP test is described above ("Serving the SPA from Django").
 - Migration safety (`apps/core/tests/test_migration_safety.py`, no database): `problems(source)` reads a
   migration's `operations` with `ast` and applies the rule in `backend/AGENTS.md`, "Conventions to follow". The test over the repository's
   migrations passes today only because the twelve that exist are grandfathered, so the rest of the file is what

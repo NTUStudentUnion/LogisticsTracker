@@ -4,13 +4,11 @@
 // client might look must be a plain 404: the single-page-app fallback would otherwise answer each with
 // index.html and a 200, which a client reads as broken metadata and fails with a baffling error.
 //
-// Three places answer these paths and must agree: Caddy in production (`deploy/Caddyfile`, `@noOAuth`
-// and `@backend`), Django when it serves the app itself on Cloud Run (`apps/core/spa.py`, `classify`),
-// and the Vite dev server, which uses this module (`vite.config.ts`). All three answer the same set:
-// matched without regard to capitals, after percent-decoding, and for the three endpoint paths also with
-// anything beneath them (`/token/x`, which Caddy lists as `/token/*` beside the bare `/token`, because
-// its `path` matcher takes a bare path exactly). This module is pure so a test can hold it to the other
-// two: it reads the Caddyfile's matchers and Django's lists and compares them, path by path.
+// Two places answer these paths and must agree: Django, which serves the app itself in production
+// (`apps/core/spa.py`, `classify`, the specification), and the Vite dev server, which uses this module
+// (`vite.config.ts`). Both answer the same set: matched without regard to capitals, after
+// percent-decoding, and for the three endpoint paths also with anything beneath them (`/token/x`, though
+// `/tokens` is not it). This module is pure so a test can hold it to Django's lists, path by path.
 
 /** The two discovery documents Django serves: they are backend paths, checked before the probes. */
 export const DOCUMENTS = [

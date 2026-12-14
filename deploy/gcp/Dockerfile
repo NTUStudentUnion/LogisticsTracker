@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 #
 # The ONE application image for Cloud Run: Django, gunicorn and the built single-page app, so there
-# is no Caddy and no second container. The web service, the `migrate` job and the `worker` job all
+# is no proxy and no second container. The web service, the `migrate` job and the `worker` job all
 # run this image (the jobs override the command).
 #
 # The build context is the REPOSITORY ROOT (it needs backend/, frontend/ and this directory):

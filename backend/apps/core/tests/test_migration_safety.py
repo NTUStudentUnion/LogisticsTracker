@@ -270,9 +270,9 @@ def test_one_unsafe_operation_among_safe_ones_is_enough():
 
 def test_the_known_example_is_caught():
     """audit 0002 added `via` as NOT NULL with a Python default only, so code from before it could
-    not write an audit entry once it was applied (see deploy/README.md, "A short window of failed
-    writes"). Nothing was deployed, so the migration is grandfathered, but it is what the rule
-    is for."""
+    not write an audit entry once it was applied (see deploy/gcp/README.md, "Migrations and the
+    previous revision"). Nothing was deployed, so the migration is grandfathered, but it is what the
+    rule is for."""
     source = migration(
         "migrations.AddField(model_name='auditentry', name='via', "
         "field=models.CharField(blank=True, default='', max_length=80))"

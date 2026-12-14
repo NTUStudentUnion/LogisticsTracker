@@ -3,7 +3,7 @@
 #   http://localhost:8000   the API directly (OpenAPI schema at /api/schema/)
 #   http://localhost:8025   Mailpit, catches every outgoing email
 #
-# Production uses compose.prod.yaml instead. Every value below can be overridden from a `.env`
+# This stack is for development only; production is Cloud Run (deploy/gcp/README.md). Every value below can be overridden from a `.env`
 # file next to this one (see .env.example); the defaults make a fresh clone work with no setup.
 
 name: logistics-tracker

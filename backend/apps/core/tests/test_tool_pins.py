@@ -10,8 +10,7 @@ The rule these tests hold:
 
 * the Terraform CLI, actionlint and ShellCheck are pinned in `.github/ci-tools/Dockerfile`, and
   nowhere else (workflows and documents ask `.github/ci-tools/image.sh` for the image);
-* the PostgreSQL that CI runs is the `db` service of `compose.yaml` (CI starts that service), and
-  `compose.prod.yaml` names the same image;
+* the PostgreSQL that CI runs is the `db` service of `compose.yaml` (CI starts that service);
 * the pinned Terraform satisfies `required_version` in `deploy/gcp/terraform/versions.tf`, and the
   guides' "Terraform X or newer" says what that constraint says;
 * Dependabot is told to look at every Dockerfile and Compose file in the repository, and the uv that
@@ -241,10 +240,8 @@ def ci_jobs() -> dict:
     return yaml.safe_load(read(WORKFLOWS / "ci.yml"))["jobs"]
 
 
-def test_compose_files_name_the_same_postgres_and_ci_starts_that_one():
+def test_the_compose_file_names_a_postgres_and_ci_starts_that_one():
     development = compose_services("compose.yaml")["db"]["image"]
-    production = compose_services("compose.prod.yaml")["db"]["image"]
-    assert development == production
     assert re.fullmatch(r"postgres:\d+(\.\d+)*(-[a-z]+)?", development), development
 
     needing_a_database = {
@@ -357,7 +354,7 @@ def test_dependabot_reads_the_compose_files():
     # Dependabot's own pattern for a Compose file name (dependabot-core, docker_compose).
     pattern = re.compile(r"(docker-)?compose(-[\w]+)?(?>\.[\w-]+)?\.ya?ml", re.I)
     compose_files = [path for path, _ in repository_files() if pattern.fullmatch(path.name)]
-    assert {path.name for path in compose_files} == {"compose.yaml", "compose.prod.yaml"}
+    assert {path.name for path in compose_files} == {"compose.yaml"}
     assert all(path.parent == ROOT for path in compose_files)
     assert "/" in dependabot_directories("docker-compose")
 

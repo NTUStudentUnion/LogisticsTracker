@@ -1,19 +1,13 @@
 # Deployment (`deploy/`, `.github/`)
 
-How the system is deployed and checked: the Compose production stack (Caddy, backups, the `deploy/` directory), the Cloud Run image, Terraform, the release script, the Deploy workflow, and the CI and Dependabot configuration. The operations guide for people is `deploy/gcp/README.md` (Google Cloud) and `deploy/README.md` (Compose). The commands for checking these locally are in the root `AGENTS.md`, section 6.
+How the system is deployed and checked: the Cloud Run image, Terraform, the release script, the Deploy workflow, and the CI and Dependabot configuration. The operations guide for people is `deploy/gcp/README.md`. Docker Compose (`compose.yaml`) is for development only; there is no other way to run production. The commands for checking these locally are in the root `AGENTS.md`, section 6.
 
 ## Deployment
 
-`compose.prod.yaml` plus `deploy/README.md` (TLS, Entra app registration for sign-in and Graph mail,
-first admin, the tested break-glass route, backups, upgrades, troubleshooting). Only Caddy is
-published. Compose refuses to start without `SECRET_KEY`, `POSTGRES_PASSWORD`, `PUBLIC_BASE_URL`
-and `ALLOWED_HOSTS`; production refuses the development `SECRET_KEY`. Cookies are HTTPS-only
-(`SECURE_COOKIES`) and the Django admin is off (`ENABLE_ADMIN`) unless set. Back up with
-`deploy/backup.sh`; restore with `deploy/restore.sh <file> --yes`.
-
-**The Cloud Run image** (`deploy/gcp/Dockerfile`, built from the repository root) is a second way to run
-the same code, not a replacement for the Compose stack: one container with Django (gunicorn, `gunicorn.conf.py`)
-serving the API and the built SPA, so there is no Caddy. Stages: `web` (`yarn build`, then
+**The Cloud Run image** (`deploy/gcp/Dockerfile`, built from the repository root) is how production runs
+(until 15 Dec 2026 a Docker Compose production stack with Caddy was a second route; it was removed, see
+`docs/decisions.md`): one container with Django (gunicorn, `gunicorn.conf.py`) serving the API and the built
+SPA, so there is no proxy in front. Stages: `web` (`yarn build`, then
 `precompress.mjs`), `python-base` (the digest-pinned python 3.13-slim that `venv` and `runtime` both start from),
 `uv` (the version-pinned uv image, a stage so Dependabot can read it), `venv`
 (`uv sync --frozen --no-dev`), `runtime` (uid 10001, `HOME=/tmp`,
@@ -23,7 +17,7 @@ no `/data/media`: photos go to Cloud Storage (`MEDIA_BACKEND=gcs`), and with `fi
 upload fails with `Permission denied` instead of filling memory that Cloud Run throws away. Its `HEALTHCHECK`
 (Docker only; Cloud Run uses its own probes) asks `/api/health`. Cloud Run reserves some URL paths that end in
 `z`, so anything probed through its front end (probes, `smoke.sh`) uses `/api/health`; `/healthz` stays for
-Docker, Compose and Caddy. Cloud Run's startup probe asks `/api/health` (the database must answer before a
+Docker and Compose. Cloud Run's startup probe asks `/api/health` (the database must answer before a
 revision takes traffic) and its liveness probe `/api/live` (no database, so an outage does not restart every
 instance); both are answered whatever `Host` the probe sends (see Gotchas, below).
 
@@ -194,105 +188,63 @@ code. The facts that the code and the guide share:
 - **Backups.** Cloud SQL automated backups (14 kept) and point-in-time recovery (7 days) for the database; a
   backup restore overwrites the instance in place, a point-in-time restore is always a **new** instance
   (`gcloud sql instances clone --point-in-time`). Photos: bucket versioning (noncurrent versions erased after 30
-  days) on top of Cloud Storage's soft delete. `deploy/backup.sh` and `restore.sh` are Compose-only. The database
-  and the photos are separate, so restoring one can leave the other out of step, as on Compose.
+  days) on top of Cloud Storage's soft delete. There are no backup scripts. The database
+  and the photos are separate, so restoring one can leave the other out of step (a database restore does
+  not touch the bucket, and a photo restored from a noncurrent version has no row unless the row is restored).
 
-**Backup and restore** cover the database **and** the photo volume in one archive,
-`logistics-YYYYMMDD-HHMMSS.tar.gz`, holding `database.sql` (a `pg_dump`) and `media/`. Both scripts
-read and write the volume through a throwaway `docker compose run --rm --no-deps -T api sh -c ...`
-container (so it works with the API stopped, runs as uid 10001 so restored files have the right
-owner, and takes the path from the container's `MEDIA_ROOT`, never a literal). The database is
-dumped before the photos are copied and the two are not one snapshot, so a change during the backup can
-leave them out of step: an upload is at worst an orphan file (for `prune_item_images`), but a *delete*
-can leave a row whose file is missing (after a restore that photo is listed and will not load; delete it
-and upload it again). Run backups when nobody is editing (the documented cron entry is 02:00). The
-script sets `umask 077`, so the archive (database plus every private photo) is mode `0600` in a `0700`
-directory; it extracts the photo copy with `tar -p` so the photos keep their own modes. An existing
-backup directory keeps its old mode (`chmod 700` it once), and copying the archive off the host needs
-the same user or `sudo`. `restore.sh` unpacks and checks the backup **before** stopping anything, then
-restores the database, empties and refills the volume (photos added since are removed), and starts
-the stack; it still refuses without `--yes`. An old database-only `.sql.gz` is still accepted and
-leaves the volume alone. With `MEDIA_BACKEND=gcs` a backup holds the database only (the bucket needs
-its own versioning or copies). Round trip verified against a real production stack (upload through
-the service layer, `backup.sh`, delete the row and its files, add a later photo, `restore.sh --yes`):
-the rows and every file came back byte for byte, the later photo and a stray file were gone, files
-were owned by uid 10001, and the file endpoint served them through Caddy (200, matching SHA-256,
-`304` on `If-None-Match`).
+Photo storage is set by `MEDIA_BACKEND` (`filesystem` by default, for development; `gcs` with `GS_BUCKET_NAME`,
+which Terraform sets), documented in `.env.example`. With `gcs` the bucket must be private (public access
+prevention on) and the service account (ADC; no key in the environment) needs object read, write and delete on
+it. The development stack keeps photos on the named volume `media`, mounted at `/data/media` in `api` only.
 
-Photo storage is set by `MEDIA_BACKEND` (`filesystem` by default; or `gcs` with `GS_BUCKET_NAME`),
-passed through by both Compose files and documented in `.env.example`. With the filesystem backend
-the files are on the named volume `media`, mounted at `/data/media` in `api` only, where the
-Compose file sets `MEDIA_ROOT` (it is not read from `.env`). The prod image runs as uid 10001 and its
-Dockerfile creates `/data/media` owned by that user: Docker gives a **new** named volume the
-ownership of the image's directory, so the volume is writable with no setup. A volume that already
-exists, or a bind-mounted host directory, keeps its own owner and needs `chown -R 10001:10001`.
-With `gcs` the bucket must be private (public access prevention on) and the service account (ADC;
-no key in the environment) needs object read, write and delete on it.
+The application enforces its own request limits: the photo upload checks its declared size before reading
+the body (`ItemImageViewSet.perform_authentication`, with the exact 10 MB limit and a plain-words `413`), and
+the MCP view bounds its own body (1 MiB). Nothing in front of the service enforces a body limit on its behalf,
+so the application's own limits are the ones that count.
 
-Caddy limits request bodies to 1 MB, except the photo upload path, which gets 12 MB (the 10 MB
-photo plus its multipart envelope). The API enforces the exact 10 MB itself. Verified against a real
-production stack: 2 MB of JSON to `/api/v1/loans/` and to `images/reorder/` and a 13 MB upload get
-Caddy's `413`; a 2 MB and a 4 MB upload reach the API; an 11.5 MB upload reaches the API, which
-refuses it with its own `413 file_too_large`.
+**The MCP endpoint (`/api/mcp`)** is part of the `api` service and needs nothing else (`deploy/gcp/README.md`,
+section 15, is the operator's guide). It needs no route of its own: Django serves it (with and without the
+trailing slash, no redirect), and the `Authorization` header reaches it untouched. The OAuth discovery
+documents (`/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, with anything
+beneath them) go to Django; every **other** path an OAuth-minded MCP client probes by default
+(`/.well-known/oauth-*`, `/.well-known/openid-configuration*`, and `/authorize`, `/token` and `/register`
+**with anything beneath them**: `/token/x` too, `/tokens` not) is a plain `404` from `SpaMiddleware`, because
+this server's own endpoints live elsewhere (`/oauth/authorize` is a SPA route and the rest are under
+`/api/oauth/`) and the single-page-app fallback would otherwise answer each probe with `index.html` and a `200`
+(the Vite dev server does the same, see `backend/apps/core/AGENTS.md`, so the development address behaves like
+production). The OAuth endpoints themselves are under `/api/*`, so they need no route of their own.
 
-**The MCP endpoint (`/api/mcp`)** is part of the `api` service and needs nothing else (`deploy/README.md`,
-section 7, is the operator's guide). It needs no route of its own in Caddy: it is under the existing `/api/*`
-proxy, Caddy passes `Authorization` through, and Caddy's 1 MB body limit applies to it as to any non-upload
-route (the view enforces its own 1 MiB as well). The OAuth discovery documents
-(`/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, with anything beneath
-them) are in the `@backend` matcher and go to Django. Caddy answers every **other** path an OAuth-minded MCP
-client probes by default (`/.well-known/oauth-*`, `/.well-known/openid-configuration*`, and `/authorize`,
-`/token` and `/register` **with anything beneath them**: `/token/x` too, `/tokens` not) with a plain `404`,
-because this server's own endpoints live elsewhere (`/oauth/authorize` is a SPA route and the rest are under
-`/api/oauth/`) and the single-page-app fallback would otherwise answer each probe with `index.html` and a
-`200` (the Vite dev server and Django's SPA middleware do the same, see `backend/apps/core/AGENTS.md`, so the development address
-and Cloud Run behave like production). `@noOAuth` is a block (`path ...` and `not path <the two documents>`)
-so that no path is ever claimed by both `handle`s, and a test parses it. The OAuth endpoints themselves are
-under `/api/*`, so they need no route of their own. All of it was checked through the repository's
-`Caddyfile` in a throwaway `caddy:2-alpine` container on the Compose network: a signed call, the
-trailing-slash path (no redirect), a `405` for `GET`, Caddy's own `413` for 1.5 MB, a chunked body reaching
-the view as `411`. The OAuth paths were checked the same way, in front of a stand-in upstream, **before and after**
-widening the matcher: `/token/`, `/token/x`, `/register/x`, `/authorize/x/y`, `/Token/x` and `/%74oken/x` were the
-shell with a `200` and are now `404` (as are `POST` and `HEAD`), while `/tokens`, `/authorized`, `/registers`,
-`/tokenize`, `/loans/token` and the app's own routes are still the shell, and `/api/...` (also `/api/token/x`),
-`/healthz` and `/static/...` are still proxied.
-
-`compose.prod.yaml` (and `compose.yaml`) pass `MCP_ENABLED` and `MCP_RATE_LIMIT_PER_MINUTE` through, and
-`.env.example` documents them (on Cloud Run they are Terraform's `mcp_enabled` and `mcp_rate_limit_per_minute`,
-and take effect with the next deploy). They are read when `api` starts, so on Compose a change needs the container
-**recreated** (`docker compose -f compose.prod.yaml up -d`); `restart` keeps its old environment. Ways to cut
-access, from narrow to wide:
+`MCP_ENABLED` and `MCP_RATE_LIMIT_PER_MINUTE` are Terraform's `mcp_enabled` and `mcp_rate_limit_per_minute` on
+Cloud Run and take effect with the next deploy (the development Compose file passes them through too, and an
+`api` container has to be **recreated**, `docker compose up -d`, to see a change: `restart` keeps its old
+environment). Ways to cut access, from narrow to wide:
 
 1. **One key or one connection:** its owner revokes the key, or disconnects the assistant, on their Profile
    page (immediate). A disconnect also revokes the assistant's access tokens at once.
 2. **All of a person's keys and connections:** deactivate the user (immediate, and it also ends their
    sign-in). This is **reversible**: reactivating them revives every key and connection that has not expired
-   or been revoked. For a connection that has leaked, an operator can run `oauth.disconnect(connection,
-   connection.user)` from a shell on the `api` container (the same call the Profile page makes; the audit entry
-   names the owner as the one who disconnected it). An administrator
-   cannot revoke another person's key in the app (revoking is the owner's act, see `backend/apps/accounts/AGENTS.md`), so for a key
-   that has leaked, revoke first: an operator can run `services.revoke_token(token, token.user)` from a
-   shell on the `api` container (`deploy/README.md` has the loop by owner, and a recipe for when only the
-   key string is known: it hashes the key typed at a hidden `getpass` prompt with `tokens.hash_token` and
-   looks the row up by `token_hash`, in an interactive shell so the key is never on a command line; the
-   audit entry names the owner as the revoker).
+   or been revoked. An administrator cannot revoke another person's key in the app (revoking is the owner's
+   act, see `backend/apps/accounts/AGENTS.md`), so for a key that has leaked, revoke first: an operator runs a
+   Cloud Run job execution that calls `services.revoke_token(token, token.user)` (and
+   `oauth.disconnect(connection, connection.user)` for a connection, the same call the Profile page makes;
+   the audit entry names the owner as the one who revoked it). `deploy/gcp/README.md`, sections 8 and 15, has
+   the commands, including one for when only the key string is known (it is hashed on the operator's machine,
+   so the key never reaches a job's recorded arguments).
 3. **Everything:** `MCP_ENABLED=false` (the endpoint **and the OAuth protocol endpoints** answer `404`; keys
    and connections stay valid and work again when it is switched back; the web app, the consent API and the
    Profile page are unaffected, so a person can still disconnect).
 
 The rate limit is per gunicorn worker, see "What the HTTP view does". Whether a key is valid is stored in the
 database, so restoring a backup restores the keys as they were then: a key revoked after the backup was taken
-works again. On Cloud Run an operator revokes a leaked key with a job execution that runs the same
-`services.revoke_token(...)` call (`deploy/gcp/README.md`, section 8). `api` logs one INFO line per tool call
-(tool name, the key's id, write or not, failed or not) and never an argument, a result or a key.
+works again. `api` logs one INFO line per tool call (tool name, the key's id, write or not, failed or not) and
+never an argument, a result or a key.
 
 **One upgrade had a short window in which writes fail, and the migration rule exists so that none does again.**
 `migrate` runs while the old `api` and `worker` are still up, and the release that added `audit_auditentry.via`
 made it `NOT NULL` with no database default, so the old code could not insert an audit entry until it was
-replaced (`deploy/README.md` section 5 says to stop `api` and `worker` first if that matters on Compose, and to
-roll back that one by restoring the backup). Nothing was deployed then, so it is history; every later migration
-is held to the rule in `backend/AGENTS.md` (a new `NOT NULL` column needs a `db_default`), on Compose and on Cloud Run
-alike.
+replaced. Nothing was deployed then, so it is history (`deploy/gcp/README.md`, "Migrations and the previous
+revision", says what it means for a rollback across those two migrations); every later migration is held to the
+rule in `backend/AGENTS.md` (a new `NOT NULL` column needs a `db_default`).
 
 ## CI and Dependabot
 
@@ -305,8 +257,8 @@ alike.
   it. Every job has a `timeout-minutes` and every checkout has `persist-credentials: false` (nothing here
   pushes). Jobs:
   - `backend`: lint, format, migrations, schema, tests (on PostgreSQL); `frontend`: type-check, lint, format,
-    tests, build; `contract`: regenerated API types must equal the committed file; `docker`: both Compose files
-    parse and the production images build. The jobs that need a database (`backend`, `contract`, `image`) start
+    tests, build; `contract`: regenerated API types must equal the committed file; `docker`: the Compose file
+    parses and the development images build. The jobs that need a database (`backend`, `contract`, `image`) start
     the **`db` service of `compose.yaml`** with `docker compose up --detach --wait db` (its healthcheck is what
     `--wait` waits for) rather than a `services:` container, so the PostgreSQL version has one home that
     Dependabot updates (section 6 of the root `AGENTS.md`, "Tool versions"); `DATABASE_URL` is `postgres://tracker:tracker@127.0.0.1:5432/
@@ -344,33 +296,16 @@ alike.
   minor ignored because of the `~5.9` pin) and `uv` (`/backend`, minor and patch grouped). Commit messages use
   the repository's Conventional Commits (`ci(deps):`, `build(docker):`, `build(deploy):`, `build(deps):`). CI runs
   on every Dependabot pull request; nothing merges itself. The schema check only proves the file is well-formed,
-  and `test_tool_pins.py` proves it names every directory with a Dockerfile and the Compose files: **Dependabot
+  and `test_tool_pins.py` proves it names every directory with a Dockerfile and the Compose file: **Dependabot
   itself cannot be run outside GitHub**. What it reads was checked against its documentation and its published
   source (dependabot-core: the `docker` ecosystem parses `FROM image:tag [@sha256:digest] [AS name]` lines and
-  does not parse `COPY --from=`; the `docker-compose` ecosystem matches `compose.yaml` and `compose.prod.yaml` by
+  does not parse `COPY --from=`; the `docker-compose` ecosystem matches `compose.yaml` by
   name; the `github-actions` ecosystem skips `docker://` references), but whether it reads the literal
   `tag@sha256:digest` `FROM` lines of `deploy/gcp/Dockerfile`, the new tool file, the Terraform lock file (with all
   five platforms' hashes) and `uv.lock` as hoped is unverified; a pull request that breaks CI is how it will show.
 
 ## Gotchas
 
-- **Caddy's body limits do not nest.** `request_body max_size` wraps the body reader, so a small
-  site-wide limit plus a larger one inside a route still caps that route at the small one.
-  `deploy/Caddyfile` therefore has two directives with exclusive matchers: 12 MB for the upload path
-  (`POST /api/v1/items/<id>/images/`) and 1 MB for everything else. A new upload route needs its own
-  matcher there, and any proxy in front of Caddy needs the same allowance. The limit is lazy: Caddy
-  only trips when something reads past it, so a request the API rejects without reading the body (a
-  `401`, say) is answered by the API, not by a `413`.
-- **GNU tar reads `C:/...` as a remote host.** `tar -f C:/x.tar` fails with "Cannot connect to C"
-  under Git Bash on Windows, so `deploy/backup.sh` and `restore.sh` pass archives through stdin and
-  stdout (`tar -xf - < file`) instead of `-f <path>`. Keep it that way if you edit them, and test
-  them with `MSYS_NO_PATHCONV=1` set so Git Bash does not rewrite `/data/...` arguments for docker.
-- **File modes cannot be checked on Windows.** NTFS under Git Bash stores no POSIX modes, so a
-  `backup.sh` archive made there looks `0644` and the photos inside show `0600`, whatever the script
-  did. Test permission changes on a Linux filesystem: a container of the API image run as uid 10001
-  (`docker run --user 10001 ... logistics-tracker-backend`) with a stand-in `docker` script on `PATH`
-  that answers the `compose exec`/`run` calls is enough, and was how the `0600` archive, the `0700`
-  directory and `tar -p` were checked.
 - **Do not probe a path that ends in `z` through Cloud Run.** The documentation reserves "some paths ending
   with `z`" and tells you to avoid all of them; forum reports show its front end answering `/healthz` itself with
   a 404 that never reaches the container. Use `/api/health` (same view) for anything that goes through it.

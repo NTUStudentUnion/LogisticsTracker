@@ -43,7 +43,8 @@ Code, VS Code or Cursor session. `claude mcp add` was checked against
 `claude mcp add --help` (2.1.346) and Claude Code's documentation, VS Code's file against its documentation,
 and Cursor's file not at all (its documentation addresses redirected to another product's site, so the page
 could not be read). Also not verified: the Inspector's web page and releases after 2.13.0; the rate limit across several gunicorn workers or Cloud Run instances; and a
-production stack beyond the Caddy and gunicorn checks recorded in `deploy/gcp/AGENTS.md`.
+production stack beyond the gunicorn checks recorded in `deploy/gcp/AGENTS.md` (the Caddy checks of that time
+concerned the Compose production stack, removed on 15 Dec 2026).
 
 ## The Cloud Run image and the deployment pipeline
 
@@ -53,7 +54,8 @@ real credentials, Cloud Run's front end, Workload Identity Federation and GitHub
 `--network none`, reaching Postgres only through a shared unix socket directory, and `pg_stat_activity` showed
 every app connection as a unix socket one; the web service with PORT 8080, uid 10001, `--read-only`, tmpfs
 `/tmp`, 1 GiB and 1 CPU (about 150 MB idle); `smoke.sh` 9 of 9; headers compared with `deploy/Caddyfile` line by
-line (the same, plus Django's HSTS and `Cross-Origin-Opener-Policy`, and no `header -Server`: gunicorn names
+line (the Caddyfile has since been removed with the Compose production stack; Django's own headers are now the
+specification and `test_spa.py` writes them out) (the same, plus Django's HSTS and `Cross-Origin-Opener-Policy`, and no `header -Server`: gunicorn names
 itself); `//`, `..`, `%2e%2e`, backslash, NUL and dotfile paths all `404` or the shell, none a file; a `SIGTERM`
 while a 520 KB asset was being read slowly through a tiny receive window let the response finish (all
 bytes) and the container exit with status 0 in under 6 seconds, inside Cloud Run's 10; three simultaneous

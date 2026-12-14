@@ -11,7 +11,7 @@ https://modelcontextprotocol.io/specification (latest revision **2026-07-28**; r
 2025-06-18 and 2025-03-26 are served too). The product decision behind it is in section 2 of the root `AGENTS.md`; the guide for
 the people who use it (making a key, connecting each client, example requests, safety, limits and a
 table of what each status means) is `docs/mcp.md`; running it and cutting a key off is
-`deploy/README.md`, section 7. **Keep `docs/mcp.md` equal to this section**: when a tool, a limit, a
+`deploy/gcp/README.md`, section 15. **Keep `docs/mcp.md` equal to this section**: when a tool, a limit, a
 status code or a setting changes, change it there too.
 
 | File | Role |
@@ -62,8 +62,8 @@ is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_n
    whatever their access, share one allowance and two people never do. Only calls with a valid key are
    charged, so junk cannot use up a person's allowance, and a refused call still counts, so a loop that
    ignores `429` stays refused. **It is a backstop, not a quota:** the default cache is each process's own
-   memory, so the production image's three gunicorn workers each count separately (a person may make about
-   three times the limit), a restart forgets the counts, and a Cloud Run deployment adds instances. A
+   memory, so the production image's gunicorn workers (one or two per instance) each count separately (a person may make
+   about that many times the limit), a restart forgets the counts, and a Cloud Run deployment adds instances. A
    shared `CACHES` backend makes it exact; nothing else here changes. **It fails open:** if the cache raises
    (a shared cache that is down), the call is served and a warning is logged (the kind of error and the
    person's id, nothing a client sent), because a backstop must not be what takes the endpoint down.
@@ -82,7 +82,7 @@ transaction is rolled back. What is logged is the tool name, the key's id, wheth
 whether it failed: **never a body, an argument, a result or a key** (a test feeds a request through and
 greps the log).
 
-**Settings** (`config/settings.py`, from the environment; both Compose files pass them through and
+**Settings** (`config/settings.py`, from the environment; the dev Compose file passes them through and
 `.env.example` documents them): `MCP_ENABLED` (default `true`; `true/false/1/0/yes/no/on/off`) and
 `MCP_RATE_LIMIT_PER_MINUTE` (default `120`; `0` turns the limit off). Blank means the default; anything
 that is not a clear answer stops start-up with `ImproperlyConfigured` rather than silently switching a
@@ -257,7 +257,7 @@ There is deliberately **no tool for managing access keys**: keys are made and re
 a signed-in person (a test checks no tool name mentions them), so an assistant cannot widen its own
 access.
 
-**What a stolen or steered key can do (the worst case; `docs/mcp.md` and `deploy/README.md` say the same to
+**What a stolen or steered key can do (the worst case; `docs/mcp.md` and `deploy/gcp/README.md` say the same to
 users and operators, keep the three in step).** A key is its owner, so the worst a *Read and act* key of
 OSC staff can do is everything staff can: and nothing in the endpoint limits it beyond the owner's role.
 

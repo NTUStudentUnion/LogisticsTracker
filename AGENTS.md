@@ -27,7 +27,7 @@ in a file beside the code it describes.
 | `backend/apps/core/AGENTS.md` | Serving the SPA from Django, where the database is, and the tests that read the whole repository | touch `apps/core`, the SPA serving, the database settings or a migration |
 | `backend/apps/inventory/AGENTS.md` | Equipment photos: processing, storage, rules, serving | touch photos or media storage |
 | `frontend/AGENTS.md` | Design system, colour tokens, dark mode, structure, conventions, pickers, photo and assistant-access screens, tests, gotchas | change anything under `frontend/` |
-| `deploy/gcp/AGENTS.md` | Deployment: Compose production stack (Caddy, backups), Cloud Run image, Terraform, release script, Deploy workflow, CI, Dependabot, gotchas | touch `deploy/`, `.github/`, a Dockerfile or a Compose file |
+| `deploy/gcp/AGENTS.md` | Deployment: Cloud Run image, Terraform, release script, Deploy workflow, CI, Dependabot, gotchas | touch `deploy/`, `.github/`, a Dockerfile or a Compose file |
 | `docs/decisions.md` | Decisions made while building, with their reasons | are about to reverse a design choice |
 | `docs/verification.md` | Dated records of what was verified by hand, and what was not | want to say something was tested against a real client or Google Cloud |
 
@@ -75,8 +75,8 @@ person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guid
   reminders, OSC alerts and weekly digest. Every user can opt in or out per event type in their
   settings. Sending goes through Microsoft Graph (`sendMail`) with an SMTP fallback; console/Mailpit in dev. **On Google
   Cloud the owner chose Amazon SES through its SMTP interface** (Terraform's `email_transport = "smtp"`, sender
-  `logistics@ntusu.org`); Microsoft Entra ID still handles sign-in there. Graph remains in the code and in the
-  Compose route.
+  `logistics@ntusu.org`); Microsoft Entra ID still handles sign-in there. Graph remains in the code and in
+  Terraform (`email_transport = "graph"`, the default).
 - **Design**: the NTUSU brand system (https://claude.ai/artifact/Q2sfb6jdRiz8etantp7dVF).
   Formal pairing 2: Garet (headings) + Poppins (body). Primary blue `#171B60`, primary red `#86090F`.
   British English, dates like `3 Nov 2020`, times like `08:30am`. See `frontend/AGENTS.md`.
@@ -119,7 +119,7 @@ person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guid
 | Images and media | Pillow (decode, re-encode, strip metadata); Django `STORAGES` with the filesystem (default) or Google Cloud Storage (`django-storages[google]`), chosen by `MEDIA_BACKEND` |
 | Frontend | React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS (NTUSU tokens), Radix UI primitives |
 | Package managers | `uv` (backend, `uv.lock`), **Yarn classic 1.x** (frontend, `yarn.lock`) |
-| Packaging | Docker everywhere: dev and production Compose stacks, multi-stage Dockerfiles, and one application image for Cloud Run (`deploy/gcp/Dockerfile`: Django serves the SPA) |
+| Packaging | Docker for development (the Compose stack, `compose.yaml`, development only) and one application image for production on Cloud Run (`deploy/gcp/Dockerfile`: Django serves the API and the built SPA) |
 | Infrastructure (Google Cloud) | Terraform (`deploy/gcp/terraform/`, providers `google`, `random` and `time`, versions pinned in `.terraform.lock.hcl`): Cloud Run service and jobs, Cloud SQL for PostgreSQL, Cloud Storage, Secret Manager, Artifact Registry, Cloud Scheduler, Workload Identity Federation. An operator applies it by hand (`terraform apply`); the pipeline never runs Terraform. The operations guide is `deploy/gcp/README.md` |
 | CI and deployment | GitHub Actions: `ci.yml` (the reusable quality gate) and `deploy.yml` (every push to `main`: CI, build and push the image, then `deploy/gcp/release.sh`). Google Cloud trusts the workflow through Workload Identity Federation (no key, no secret), narrowed to this repository, the `main` branch and the `production` environment; Dependabot keeps the dependencies current, and the versions of the tools CI runs (Terraform, actionlint, ShellCheck) are written once, in `.github/ci-tools/Dockerfile`, where it can read them |
 
@@ -128,12 +128,12 @@ person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guid
 ```
 AGENTS.md              this file
 README.md              short human intro and quick start
-compose.yaml           DEV stack (hot reload, Mailpit, bind mounts, `media` volume for photos)
-compose.prod.yaml      PRODUCTION stack (built images, Caddy, restart policies, `media` volume)
+compose.yaml           the DEV stack, and the only Compose file (hot reload, Mailpit, bind mounts, `media` volume
+                       for photos). Production is not Compose: it is Cloud Run, from `deploy/gcp/Dockerfile`
 .env.example           every environment variable, documented
 backend/               Django project (commands in section 6, architecture in `backend/AGENTS.md`)
 frontend/              React SPA
-deploy/                Caddyfile, backup and restore scripts (database and photos), deployment notes
+deploy/                everything about running it in production, all under `deploy/gcp/`
 deploy/gcp/            Google Cloud (Cloud Run): `Dockerfile` (the one application image), `gunicorn.conf.py`,
                        `precompress.mjs` (build step), `smoke.sh` (checks a running instance), `release.sh`
                        (migrate, stage, smoke-test, promote: what the Deploy workflow runs), and `README.md`, the
@@ -218,6 +218,9 @@ Everything runs in Docker, so no Python is needed on the host. Frontend commands
 
 ### The dev stack
 
+Docker Compose (`compose.yaml`) is for development only. Production is Google Cloud Run, built from
+`deploy/gcp/Dockerfile` (see "The Cloud Run image" below and `deploy/gcp/README.md`).
+
 ```sh
 docker compose up --build           # db, migrate + seed, api, worker, frontend, mailpit
 docker compose down -v              # stop everything and wipe the database AND the photos
@@ -230,7 +233,7 @@ The dev `api` runs as root, so the volume needs no setup; the production image d
 
 | URL | What |
 |---|---|
-| http://localhost:5173 | The SPA (Vite; proxies `/api`, `/static`, `/django-admin` and the two OAuth discovery documents to the API; answers the other OAuth probe paths with a bare `404`, like Caddy and Django, see the "Serving the SPA from Django" table in `backend/apps/core/AGENTS.md`). Changing `vite.config.ts` needs the `frontend` container restarted |
+| http://localhost:5173 | The SPA (Vite; proxies `/api`, `/static`, `/django-admin` and the two OAuth discovery documents to the API; answers the other OAuth probe paths with a bare `404`, like Django, see the "Serving the SPA from Django" table in `backend/apps/core/AGENTS.md`). Changing `vite.config.ts` needs the `frontend` container restarted |
 | http://localhost:8000 | The API directly; schema at `/api/schema/` |
 | http://localhost:8000/api/mcp | The MCP endpoint for AI assistants (`POST` only, needs an access key; also reachable through Vite at `http://localhost:5173/api/mcp`, which is what the Profile page offers). Not in the schema. See `backend/apps/mcp/AGENTS.md` |
 | http://localhost:8025 | Mailpit, which catches all outgoing email |
@@ -292,8 +295,7 @@ sh deploy/gcp/tests/release.test.sh                                 # the deploy
 `release.test.sh` needs `sh` and `jq`, and no Google Cloud: on a Windows host run it in a container
 (`MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/repo:ro" -w /repo alpine:3 sh -c 'apk add --no-cache jq >/dev/null
 && sh deploy/gcp/tests/release.test.sh'`). Run shellcheck over **every** script, as CI does:
-`docker run --rm -v "$PWD:/mnt" -w /mnt "$(sh .github/ci-tools/image.sh shellcheck)" .github/ci-tools/*.sh deploy/*.sh
-deploy/gcp/*.sh deploy/gcp/tests/*.sh deploy/gcp/tests/bin/gcloud`; and lint the workflows with `docker run --rm -v
+`docker run --rm -v "$PWD:/mnt" -w /mnt "$(sh .github/ci-tools/image.sh shellcheck)" .github/ci-tools/*.sh deploy/gcp/*.sh deploy/gcp/tests/*.sh deploy/gcp/tests/bin/gcloud`; and lint the workflows with `docker run --rm -v
 "$PWD:/repo" -w /repo "$(sh .github/ci-tools/image.sh actionlint)"` (it finds `.github/workflows` from the repository
 root). The images are the pinned ones: see "Tool versions" below for where, and why, they are not typed here.
 
@@ -352,20 +354,20 @@ version has **one home that it does read**, and everything else derives from tha
 | Tool | Home (what Dependabot reads) | Who uses it |
 |---|---|---|
 | Terraform CLI, actionlint, ShellCheck | `.github/ci-tools/Dockerfile`: one `FROM <image>:<tag> AS <name>` line each (its own `docker` entry in `dependabot.yml`, its own pull request, commit prefix `ci(deps)`) | `sh .github/ci-tools/image.sh NAME` prints the image (`--tag` prints just the tag). `ci.yml` runs actionlint and ShellCheck with it and hands the tag to `hashicorp/setup-terraform`; the commands in this file and the guides use it too |
-| PostgreSQL that CI tests against | the `db` service of `compose.yaml` (the `docker-compose` entry; `compose.prod.yaml` must name the same image) | the `backend`, `contract` and `image` jobs run `docker compose up --detach --wait db` instead of a `services:` container, so CI tests the version development runs |
+| PostgreSQL that CI tests against | the `db` service of `compose.yaml` (the `docker-compose` entry) | the `backend`, `contract` and `image` jobs run `docker compose up --detach --wait db` instead of a `services:` container, so CI tests the version development runs |
 | uv in the images | a `FROM ghcr.io/astral-sh/uv:<version> AS uv` stage in `backend/Dockerfile` and in `deploy/gcp/Dockerfile` | `COPY --from=uv` (the same grouped docker pull request bumps both; the test requires them to agree) |
 | Terraform's lower bound | `required_version` in `deploy/gcp/terraform/versions.tf` (a range, not a pin) | the pinned Terraform must satisfy it; the guides say "Terraform 1.9 or newer", which must be what it says |
 
 `backend/apps/core/tests/test_tool_pins.py` enforces this: the tracked file pins exactly the tools that are used,
 each with a literal tag; no workflow or document types `hashicorp/terraform:...`, `rhysd/actionlint:...` or
 `koalaman/shellcheck:...`; no workflow names an image by hand (a heuristic over `docker run` lines and
-`image:`/`container:` keys); the two Compose files name one PostgreSQL and the CI jobs that need a database
+`image:`/`container:` keys); the Compose file names a PostgreSQL and the CI jobs that need a database
 start it; the pinned Terraform satisfies `required_version` and the guides' "or newer" matches it; the two
 Dockerfiles that install Python packages name one uv and every `COPY --from=` names a stage; and
 `dependabot.yml` has an entry for every directory that holds a Dockerfile and for the Compose files. **To add a
 tool:** add a `FROM` line to `.github/ci-tools/Dockerfile`, use it through `image.sh`, and add its name to
 `EXPECTED_TOOLS` in that test. Floating major tags in one-off commands in these guides (`alpine:3`,
-`python:3.13-slim`, `caddy:2-alpine`) are not pins: nothing in CI or in a release runs them.
+`python:3.13-slim`) are not pins: nothing in CI or in a release runs them.
 
 ## Gotchas that apply everywhere
 
@@ -378,7 +380,7 @@ tool:** add a `FROM` line to `.github/ci-tools/Dockerfile`, use it through `imag
 - **Bind mounts and file watching.** Docker Desktop does not forward file events, so the dev
   container turns Vite polling on (`VITE_USE_POLLING`).
 - **The `postgres:18` image stores its data under `/var/lib/postgresql`, not `.../data`.** Its `PGDATA` is
-  `/var/lib/postgresql/18/docker` and its declared volume is `/var/lib/postgresql`, so both Compose files mount
+  `/var/lib/postgresql/18/docker` and its declared volume is `/var/lib/postgresql`, so the Compose file mounts
   `pgdata` there. A volume that holds PostgreSQL 17 files is **refused with an explicit error** and the `db`
   container exits (checked against a throwaway volume: nothing is lost, and nothing starts), so a 17 stack is
   moved by dump, `docker volume rm` of the old `pgdata` and restore, or in development `docker compose down -v`.

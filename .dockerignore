@@ -15,15 +15,11 @@
 **/.env
 **/.env.*
 
-# Documentation, the original spreadsheet, backups, Compose and the self-hosted edge
+# Documentation, the original spreadsheet and Compose
 docs
 backups
 compose.yaml
-compose.prod.yaml
 **/*.md
-deploy/backup.sh
-deploy/restore.sh
-deploy/Caddyfile
 deploy/gcp/terraform
 deploy/gcp/tests
 deploy/gcp/*.sh

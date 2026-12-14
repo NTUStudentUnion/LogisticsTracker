@@ -2,10 +2,8 @@
 
 The operations guide for the Google Cloud deployment: how to set it up the first time, how a release works,
 how to roll back, look at logs, run a one-off command, get back in when nobody can sign in, restore from a
-backup and tear it all down. The Compose deployment on a server of your own is a different route, described in
-[`../README.md`](../README.md); use that one if you have a host and would rather run Docker than pay for Google
-Cloud services. The two run the same code and the same database layout, and nothing here changes how Compose
-works.
+backup and tear it all down. This is the only way the application is deployed: Docker Compose (`compose.yaml`)
+is for development only.
 
 Where the other documents sit:
 
@@ -14,7 +12,6 @@ Where the other documents sit:
 | This file | Operating the deployment: first set-up, releases, rollbacks, restores, break-glass, teardown. |
 | [`terraform/README.md`](terraform/README.md) | The Terraform module: every input and output, who may do what, the database and photo details. This guide refers to it rather than repeating it. |
 | [`AGENTS.md`](AGENTS.md) | The engineering record of the deployment: what the code guarantees, the CI jobs and the gotchas. [`../../docs/decisions.md`](../../docs/decisions.md) says why it was built this way. |
-| [`../README.md`](../README.md) | Compose, Microsoft Entra ID and the first administrator in detail, and AI assistant access keys (section 7). |
 
 **Read "What has not been verified" (the last section) before you rely on any of this.** The Terraform module,
 the pipeline and every Google command below have been checked as far as they can be without a Google Cloud
@@ -202,16 +199,24 @@ required reviews and the CI checks (section 11 says why this is the real gate).
 
 ### 1.4 Microsoft sign-in
 
-Sign-in and email use one Entra app registration. Sections 2 and 3 of [`../README.md`](../README.md) walk through it
-(single tenant, the `Mail.Send` application permission and restricting it to one mailbox). Here the differences are
-the address and where the secret goes.
+Sign-in uses one Entra app registration (and so does email, if you send it through Microsoft Graph). Create it in
+the Entra admin centre (Identity > Applications > App registrations > New registration).
 
-1. **Register the redirect URI.** On the app registration, Authentication, add a **Web** platform with the exact
+1. **Register the app.** Supported account types: *single tenant* (this directory only). Copy the *Directory
+   (tenant) ID* into `microsoft_tenant_id` and the *Application (client) ID* into `microsoft_client_id` (section
+   1.5). `microsoft_tenant_id` must name your own directory: the site refuses to start if it is `common`,
+   `organizations` or `consumers`, and a sign-in whose token comes from any other tenant is refused
+   (`wrong_tenant`). That matters because sign-in finds the invitation by the email claims in the token, and
+   only your own directory's administrators control those: in a multi-tenant setup anyone could create a tenant
+   of their own, give an account the address of a pending invitation (the first administrator's, say) and sign
+   in as them.
+2. **Register the redirect URI.** On the app registration, Authentication, add a **Web** platform with the exact
    value of `terraform output -raw microsoft_redirect_uri` (the public address plus `/api/auth/microsoft/callback`).
    Microsoft refuses sign-in from an address that is not listed. Register it again if `public_base_url` or
    `custom_domain` ever changes.
-2. **Put the client secret into Secret Manager.** Create a client secret on the app registration and copy its
-   **value** (not the *Secret ID*), which Microsoft shows once:
+3. **API permissions.** `User.Read` (delegated) is there by default and is all that sign-in needs.
+4. **Put the client secret into Secret Manager.** Create a client secret on the app registration (Certificates &
+   secrets) and copy its **value** (not the *Secret ID*), which Microsoft shows once:
 
    ```sh
    printf '%s' 'THE-CLIENT-SECRET-VALUE' | gcloud secrets versions add "$NAME-microsoft-client-secret" \
@@ -220,8 +225,26 @@ the address and where the secret goes.
 
    That line puts the value in your shell history. To avoid it, write the value to a file outside the repository,
    use `--data-file=THAT-FILE`, and delete the file. The value never goes into Terraform, its state or git.
-3. Note the secret's **expiry date**. Sign-in and email stop working the day it expires (section 8 says what to
+5. Note the secret's **expiry date**. Sign-in and email stop working the day it expires (section 8 says what to
    do), so put a reminder in a calendar.
+
+Sign-in is **invite-only**: someone who authenticates with Microsoft but has not been invited is turned away.
+People are invited under *Users* in the application (section 1.7).
+
+**Sending email through Microsoft Graph** (`email_transport = "graph"`, the default) uses the same app
+registration, with one more permission:
+
+1. API permissions > Add > Microsoft Graph > **Application permissions** > `Mail.Send`, then **Grant admin
+   consent** (a tenant administrator has to do this).
+2. `email_from_address` is a mailbox in the tenant (a shared mailbox such as `logistics@your-domain` works well).
+3. `Mail.Send` as an application permission can send as *any* mailbox in the tenant. Restrict it to the one mailbox
+   with an Exchange Online [application access policy](https://learn.microsoft.com/graph/auth-limit-mailbox-access)
+   (or RBAC for Applications), so a leaked secret cannot impersonate other people.
+
+To send through SMTP instead (the owner's deployment uses Amazon SES this way), set `email_transport = "smtp"` and
+the `smtp_*` settings; `terraform/README.md` has them. Whichever you use, if email is not arriving, *Email outbox*
+in the application (administrators) shows every message, its status and its last error, and lets an administrator
+retry it.
 
 ### 1.5 Second apply: Microsoft and the first administrator
 
@@ -255,7 +278,8 @@ administrator. When it finishes, the application's address (the *Deploy to Googl
 ### 1.7 Sign in
 
 Open the address and choose *Sign in with Microsoft* with the account named in `initial_admin_email`. Then invite
-everyone else under *Users*, as in section 3 of [`../README.md`](../README.md). Check that things work:
+everyone else under *Users* and give them roles and committees. `initial_admin_email` only matters while no
+administrator exists. Check that things work:
 
 ```sh
 ROOT=$(git rev-parse --show-toplevel)       # the clone's root, so this works from any directory inside it
@@ -359,6 +383,17 @@ Four things to know:
   newest images whatever their age, and deletes untagged ones after 7 days and anything else after 90 days; a
   revision whose image has been cleaned away cannot start new instances, so roll back to a recent one.
 - A rollback is not a setting change: Terraform will not undo it.
+
+**Migrations and the previous revision.** The `migrate` job runs while the previous revision is still serving, and
+a rollback puts old code on the newer schema, so every migration must work under the code that is live when it is
+applied: add first, remove in a later release, and give a new `NOT NULL` column a `db_default` (the rule is in
+`backend/AGENTS.md`, "Conventions to follow", and `backend/apps/core/tests/test_migration_safety.py` refuses the
+ones that break it). Two early migrations predate the rule and are the exception: `audit` 0002 (the audit log's
+`via` column) and `accounts` 0002 (a person's theme) added `NOT NULL` columns with no database default, so the code
+that does not know them cannot write an audit entry (or a user) once they are applied, and every request that
+changes something answers `500`. Nothing had been deployed when this was found, so it is history; but it means that
+**rolling back across those two migrations by switching the revision alone does not work**: restore a database
+backup taken before them (section 9) instead.
 
 ## 4. Looking at it
 
@@ -523,7 +558,21 @@ concurrent requests each is enough for a handful of people using it together; ra
 need more, then `gunicorn_workers`, `gunicorn_threads` and `max_instances` with it. Memory is
 the same kind of limit: each worker may decode one photo at a time, up to about 425 MB at the 40-megapixel limit,
 so `memory` (default `2Gi`, at least `1Gi`) and `gunicorn_workers` move together and the plan checks that too. A big
-upload on a small instance is the usual cause of a `503` from an instance that ran out of memory. Cloud SQL's
+upload on a small instance is the usual cause of a `503` from an instance that ran out of memory.
+
+Decoding a photo takes memory in proportion to its *pixels*, not its file size, so the 10 MB upload limit does not
+bound it; the bound is `MAX_PIXELS` (40 megapixels) in `backend/apps/inventory/images.py`. Measured on the API
+image, on top of the roughly 75 MB each process already uses:
+
+| Upload | Extra memory while it is processed |
+|---|---|
+| A typical 12 megapixel phone photo (JPEG or PNG) | about 80 MB |
+| A 40 megapixel PNG without transparency | about 200 MB |
+| A 40 megapixel PNG **with** transparency (the worst case) | about 350 MB (Pillow copies the picture to resize it) |
+
+A process decodes one photo at a time, so the worst case is one such decode per gunicorn worker. To make it
+smaller, lower `MAX_PIXELS` (memory scales with it: 20 megapixels roughly halves the figures; a larger photo is then
+refused with a message asking the person to shrink it). Cloud SQL's
 maintenance window (Sundays 19:00 UTC by default) restarts the database for about a minute; requests during it
 fail and then recover.
 
@@ -533,7 +582,7 @@ People have no passwords. A broken Microsoft setup locks everyone out, administr
 force; stop at the first that fits.
 
 **The Microsoft client secret expired or is wrong.** Create a new secret on the app registration and add it as a
-new version (section 1.4, step 2). The service reads `latest` when an instance starts, so it reaches users once
+new version (section 1.4, step 4). The service reads `latest` when an instance starts, so it reaches users once
 instances are replaced. A new secret version does not make a new revision by itself, and running the Deploy workflow
 again on the commit that is already live may not make one either (section 6, "Rotating a secret", explains why and
 has the steps): after the workflow, check that a revision newer than the new secret exists and has the traffic, and
@@ -599,8 +648,8 @@ gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait \
 
 Deactivating the person cuts their keys and connections off too, but reactivating them revives every one that has
 not expired or been revoked. To switch the whole endpoint, sign-in included, off, `mcp_enabled = false`, apply,
-deploy. Section 7 of
-[`../README.md`](../README.md) has the rest of the guidance (what a stolen key can do).
+deploy. Section 15 has the rest of the guidance (the settings, what a stolen key can do, finding a key from its
+string).
 
 ## 9. Backups and restores
 
@@ -613,8 +662,7 @@ deploy. Section 7 of
 | Terraform's state | The state bucket's versioning. | Until you delete it. |
 | The generated secrets | They are in Terraform's state, and Secret Manager keeps versions. | |
 
-`deploy/backup.sh` and `deploy/restore.sh` are for the Compose deployment only. They do not touch Cloud SQL or
-Cloud Storage.
+There are no backup scripts in the repository: the commands below are Google's own.
 
 **What these do not protect against.** Versioning does not survive someone deleting the bucket or the project, or
 disabling versioning (an account with `roles/storage.admin` can), and the Cloud SQL backups belong to the same
@@ -758,9 +806,9 @@ assistant calls them before it has anything). To close
   no CORS), and only the runtime account can read them. Browsers never see the bucket; the application serves each
   photo after checking the person's permission.
 - **The state bucket holds secrets** (section 1.1). Restrict it to the people who run Terraform.
-- **Cookies and headers.** Production runs with `DEBUG=false`, HTTPS-only cookies and the same security headers as
-  the Compose deployment's Caddy. The Django admin is off unless `enable_django_admin` is set.
-- **AI assistant keys.** Section 7 of [`../README.md`](../README.md) and `../../docs/mcp.md` cover what a key can do.
+- **Cookies and headers.** Production runs with `DEBUG=false`, HTTPS-only cookies and the security headers that
+  Django's SPA middleware adds (`backend/apps/core/AGENTS.md`). The Django admin is off unless `enable_django_admin` is set.
+- **AI assistant keys.** Section 15 and `../../docs/mcp.md` cover what a key can do.
   On Cloud Run the per-person rate limit (`MCP_RATE_LIMIT_PER_MINUTE`, 120 by default, shared by all of a person's keys) is counted in each gunicorn
   worker's own memory, so the real ceiling is about that figure times two workers times the number of running
   instances. It is a brake, not a quota. A shared cache would make it exact; none is deployed.
@@ -788,6 +836,10 @@ All of these are what the code and Google's documentation predict; none was obse
 | A photo upload fails with `403` or `Permission denied`. | The runtime account cannot reach the bucket, or `MEDIA_BACKEND` is not `gcs`. | Terraform sets both; look for drift, `terraform plan`. |
 | Big uploads get a `503`. | The instance ran out of memory. | Raise `memory` (section 7), apply, deploy. |
 | `FATAL: remaining connection slots are reserved ...` in the logs. | More connections than the database tier allows. | Lower `max_instances` or raise `database_tier`; the plan normally refuses this. |
+| An assistant gets `401` from `/api/mcp`. | The key is missing, mistyped, revoked, expired, or its owner is deactivated; the application deliberately does not say which. | The person checks **My profile**, or makes a new key. |
+| An assistant gets `404` from `/api/mcp`. | The address is wrong (it must end `/api/mcp`), or `mcp_enabled` is `false`. | Section 15. |
+| An assistant gets `403` from `/api/mcp`. | The request carried an `Origin` that is neither `PUBLIC_BASE_URL` nor in `CSRF_TRUSTED_ORIGINS`. Desktop assistants send none; a browser-based one on another site is refused on purpose. | Use a desktop or server-side client. |
+| An assistant gets `429` from `/api/mcp`. | Its owner went over `mcp_rate_limit_per_minute` (all of a person's keys share the one allowance). | It should wait for `Retry-After`; if it is looping, stop it. |
 | A change to a setting did nothing. | The new revision takes no traffic until a deploy. | Run the Deploy workflow (section 2). |
 
 ## 13. Custom domain
@@ -821,6 +873,114 @@ be restored into a new instance in that time. The enabled APIs stay on. The stat
 module: delete it by hand if the project goes too. Names are not free again at once: a Cloud SQL instance name
 cannot be reused for about a week, and a Workload Identity pool or provider ID not for 30 days. Remove the GitHub
 repository variables and the Entra redirect URI as well.
+
+## 15. AI assistant access (MCP)
+
+People can let an AI assistant (Claude Code, an editor such as VS Code or Cursor, or any program that speaks the
+Model Context Protocol) look things up and carry out the loan and storage steps **as themselves**. Each person
+either signs a Claude connector in (they paste `PUBLIC_BASE_URL` plus `/api/mcp` into Claude, sign in on the
+tracker's consent screen and choose *Read only* or *Read and act*) or makes an *access key* on their own **My
+profile** page and gives it to the assistant, which sends it in an `Authorization: Bearer` header to the same
+address. The user guide is [`../../docs/mcp.md`](../../docs/mcp.md); the design is in `backend/apps/mcp/AGENTS.md`.
+
+**There is nothing to install or register.** It is part of the service: no extra container and no Entra app
+registration. The Django application serves `/api/mcp` (with and without the trailing slash: a redirect would turn
+the POST into a GET and drop the key) and passes the `Authorization` header through.
+
+- **Sign-in (OAuth) needs `PUBLIC_BASE_URL` to be right.** Every address in the discovery documents
+  (`/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource`) is built from it, never
+  from the request, so a wrong value, or `http` where people use `https`, makes every connector fail with an error
+  that looks like an address mismatch. The consent screen is the application's own page (`/oauth/authorize`); the
+  protocol endpoints are under `/api/oauth/`. After a `401`, an OAuth client may also probe `/authorize`, `/token`,
+  `/register` (and any path beneath those, such as `/token/x`) and other `/.well-known/oauth-*` paths; the
+  application answers those with a plain `404` instead of the web app's `index.html`
+  (`backend/apps/core/AGENTS.md`). Registration is open by design (that is how a connector sets itself up) and is
+  bounded: 60 a minute for the whole site, 5000 clients, unused ones removed after 30 days.
+- The key is checked by the application. Only a hash of it is stored, so a database backup holds no usable key.
+
+### Settings
+
+Terraform's `mcp_enabled` (default `true`) and `mcp_rate_limit_per_minute` (default `120`) reach the service as
+`MCP_ENABLED` and `MCP_RATE_LIMIT_PER_MINUTE`, and take effect with the next deploy (section 6).
+
+- `mcp_enabled = false` makes `/api/mcp` **and the OAuth endpoints** answer `404` to everyone, as if they were not
+  there. Keys and connections stay valid and work again when it is switched back. The web app and the Profile page
+  are unaffected, so a person can still disconnect.
+- `mcp_rate_limit_per_minute` is the number of requests each **person** may make a minute, all of their keys
+  together (a batch counts one per message), so giving someone more keys does not give them more speed. Past it the
+  application answers `429` with `Retry-After`. `0` turns the limit off.
+
+**The rate limit is a backstop, not a quota.** It is counted in each gunicorn worker's own memory, so a person can
+make about the limit times the number of workers times the number of running instances; a restart forgets the
+counts; and it is a fixed one-minute window, so a burst of up to twice the limit is possible across a boundary.
+That is enough to stop an assistant that is stuck in a loop. A shared cache (Redis or Memcached, behind Django's
+`CACHES` setting in `backend/config/settings.py`) would make it exact; none is deployed. If the cache is ever
+unreachable the limit **fails open**: requests are served uncounted and the log shows `MCP rate limit not applied,
+the cache is unavailable`.
+
+### Cutting off a key
+
+| Situation | What to do | Effect |
+|---|---|---|
+| The person still has the key, or can reach the app | They open **My profile** and choose **Revoke** (a key) or **Disconnect** (an assistant that signed in) | Immediate; that one key or connection only. |
+| The person is not around, or you want every key and connection of theirs gone | The two jobs in section 8 ("A leaked AI assistant access key or connection") | Immediate; every working key and connection of that person. |
+| Someone should lose all access for now | **Users**, edit the person, untick **Can sign in** | Immediate; all their keys and connections stop working and they cannot sign in. **Reversible**: ticking it again brings back every one that has not expired or been revoked. |
+| Everything must stop | `mcp_enabled = false`, `terraform apply`, then the Deploy workflow | `/api/mcp` **and the OAuth endpoints** answer `404` to everyone. Keys and connections stay valid and work again when you set it back. |
+
+An administrator cannot revoke another person's key from the application: revoking is the owner's act, and
+deactivating the person is the administrator's tool. For a key that has leaked, **revoke first** (section 8), because
+a deactivated person's keys work again when they are reactivated.
+
+**A key has leaked and you have only the key** (a secret scanner flagged an `lt_pat_...` string in a repository or
+a chat, say). Only the key's SHA-256 hash is stored, so look the row up by hashing what you were given. Do **not**
+put the key itself in a job's arguments: they are recorded with the execution. Hash it on your own machine, where it
+never leaves your shell, and give the job only the digest:
+
+```sh
+printf 'Key: '; stty -echo; read -r KEY; stty echo; echo        # paste it; nothing is shown
+HASH=$(printf '%s' "$KEY" | sha256sum | cut -d' ' -f1); unset KEY    # macOS: shasum -a 256
+gcloud run jobs execute "$NAME-worker" --region "$REGION" --wait \
+  "--args=^#^manage.py#shell#-c#from apps.accounts import oauth, services; from apps.accounts.models import AccessToken; t = AccessToken.objects.select_related('user').get(token_hash='$HASH'); print(t.user.email, t.name, t.status); services.revoke_token(t, t.user); t.connection_id and oauth.disconnect(t.connection, t.user)"
+```
+
+(The last statement ends the whole connection for a token that came from signing in; otherwise the assistant could
+refresh it.) The `get` fails with `DoesNotExist` if no stored key matches (a mistyped or already deleted key). Then
+treat the owner's account as exposed for the key's lifetime: its changes are in the audit log under the key's name
+and prefix, but what it merely read is not recorded anywhere (below), so you cannot show that nothing was read.
+Revoking is permanent and writes a `token.revoked` audit entry; because the service only lets an owner revoke, the
+entry names the key's owner as the person who revoked it. Note in your own records that you did it.
+
+### Seeing what a key did
+
+Every **change** an assistant makes is in the **Audit log** (needs `audit.view`), with a "via MCP" marker, the key's
+name and its first eight characters (`MCP: Laptop assistant (AbCd1234)`, the same characters the key list on **My
+profile** shows after `lt_pat_`, so two keys with one name can be told apart); the search box matches either.
+
+**What a key only looked at is not recorded anywhere.** The read tools write nothing to the audit log, the service's
+log holds only the tool's name, and a person's key list shows only *when* a key was last used (at most once a
+minute). A refused or failed change is not in the audit log either, because it was rolled back. So a clean audit log
+does not show that a leaked key read nothing: it could have listed every loan with its contact names, emails and
+phone numbers. Revoke a key you doubt, and treat what its owner could see as exposed.
+
+The service's log has one line for every tool call, such as `INFO apps.mcp.server: MCP tool call: tool=whoami
+token=35 write=False error=False` (the number is the key's id), and never an argument, a result or a key. gunicorn's
+access log leaves the query string out, so a key put in a URL by mistake is not recorded there either; **Cloud Run's
+own request log does record the full URL**, so such a key is readable by whoever may read the project's logs, and
+the remedy is the same as for any leaked key: revoke it.
+
+**A key can act as fast as the rate limit allows**, and the limit is the same for reading and for changing. A stolen
+or steered *Read and act* key of a staff member could approve, reject or hand over every open request, each with its
+emails, in a minute or two, and a member's key could send hundreds of loan requests (each emails the Operations
+Support Committee). The note or reason on a decision is emailed to the loan's contact word for word, and the
+contact's address is whatever the request named, so such a key can email any text to any address from the union's own
+sender. Deactivating the person stops it at once; so does switching the endpoint off, once the new setting has been
+deployed.
+
+### After restoring a backup
+
+Whether a key is valid is stored in the database, so a restore returns the keys as they were when the backup was
+taken: a key revoked afterwards works again, and so does a person deactivated afterwards (if the backup predates it).
+After a restore, look at **Users** and ask people to check **My profile**.
 
 ## What has not been verified
 
