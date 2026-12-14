@@ -13,7 +13,7 @@ there, and neither shows until someone with a space in their path copies the com
 
 The check reads Markdown, shell scripts and workflows as text, so it needs the whole repository: it
 is skipped where only `backend/` is mounted (the dev `api` container) and runs in CI, and with the
-repository mounted (AGENTS.md, section 12).
+repository mounted (deploy/gcp/AGENTS.md, "CI and Dependabot").
 """
 
 import re

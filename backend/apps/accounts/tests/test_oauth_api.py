@@ -381,7 +381,8 @@ class TestConnections:
         assert OAuthConnection.objects.get().revoked_at is None
 
     def test_only_list_and_delete_are_allowed(self, signed_in, member):
-        # a verb with no entry in `permission_map` is denied, so none can leak (AGENTS.md, s. 7)
+        # a verb with no entry in `permission_map` is denied, so none can leak
+        # (backend/AGENTS.md, Conventions to follow)
         _approve_and_trade(member, oauth.register_client({"redirect_uris": [CALLBACK]}))
         one = f"{LIST}{OAuthConnection.objects.get().pk}/"
         client, csrf = signed_in

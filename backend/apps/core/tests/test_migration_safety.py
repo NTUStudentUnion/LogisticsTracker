@@ -165,10 +165,10 @@ def migration_files() -> dict[str, Path]:
 
 HELP = """
 A migration runs while the previous release is still serving, and a rollback leaves it under the old
-code, so it may only expand the schema (see AGENTS.md, "Migrations must be safe for the previous
-release"). Split the change over two releases: add the new shape now and remove the old one in a
-later release. A new NOT NULL column needs `db_default=` (or `null=True`). If the migration really
-is safe, say why on a line of its own: `# deploy-safe: <reason>`.
+code, so it may only expand the schema (see backend/AGENTS.md, "Migrations must be safe for the
+previous release"). Split the change over two releases: add the new shape now and remove the old one
+in a later release. A new NOT NULL column needs `db_default=` (or `null=True`). If the migration
+really is safe, say why on a line of its own: `# deploy-safe: <reason>`.
 """
 
 

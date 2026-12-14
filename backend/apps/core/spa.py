@@ -26,7 +26,7 @@ has already been checked against `ALLOWED_HOSTS` and a POST never reaches the CS
    404. Any method but GET and HEAD is a 405. A file that is in the dist directory is served; any
    other path is `index.html` with a 200, so client-side routes and reloads work.
 
-Design decisions (also in AGENTS.md section 15):
+Design decisions (also in docs/decisions.md):
 
 - **No WhiteNoise for the SPA.** WhiteNoise has no single-page-app fallback, adds CORS headers by
   default, redirects `/index.html`, and cannot compute a CSP from the HTML it serves. The dist

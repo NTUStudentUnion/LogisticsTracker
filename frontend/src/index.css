@@ -20,7 +20,7 @@
  * RULE: a component never hard-codes a colour. It uses a semantic token (bg-surface, text-ink-muted,
  * border-line-strong ...). Each token has a light value here and a dark value in the `.dark` block
  * below, and both are checked against WCAG AA by src/theme/contrast.test.ts. The vocabulary is
- * documented in AGENTS.md section 8. Brand primary blue is #171b60 and primary red is #86090f; the
+ * documented in frontend/AGENTS.md. Brand primary blue is #171b60 and primary red is #86090f; the
  * light theme uses them as they are, the dark theme uses lighter tints of them wherever the originals
  * would fail contrast on a dark surface.
  *

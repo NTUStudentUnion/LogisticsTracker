@@ -9,7 +9,7 @@ that they had drifted apart:
 
 These tests read the Terraform, the workflows, `release.sh` and the settings as text. They need the
 whole repository, so they are skipped where only `backend/` is mounted (the dev `api` container) and
-run in CI, and with the repository mounted (AGENTS.md, section 12).
+run in CI, and with the repository mounted (backend/apps/core/AGENTS.md, Testing).
 """
 
 import re

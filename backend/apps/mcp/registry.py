@@ -7,7 +7,7 @@ the server needs to decide who may use it (the permission codes, and whether it 
 that both `tools/list` (what to show) and `tools/call` (what to allow) apply, so the two cannot
 disagree, and `tests/test_registry.py` walks the whole registry to prove it.
 
-To add a tool, see "How to add an MCP tool" in AGENTS.md.
+To add a tool, see "How to add an MCP tool" in backend/apps/mcp/AGENTS.md.
 """
 
 import re

@@ -30,7 +30,7 @@ MAX_REQUEST_BYTES = MAX_UPLOAD_BYTES + 64 * 1024
 # hold far more pixels than this), and processing one peaks at roughly 200 MB over the process's own
 # memory (350 MB for RGBA). Each worker process decodes one photo at a time (`_DECODING`, below), so
 # the worst case is one such peak per worker, not per thread: see "Memory" in deploy/README.md and
-# AGENTS.md ("Equipment photos") before raising this.
+# backend/apps/inventory/AGENTS.md ("Equipment photos") before raising this.
 MAX_PIXELS = 40_000_000
 
 FULL_EDGE = 2048

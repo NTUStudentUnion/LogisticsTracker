@@ -382,7 +382,7 @@ resource "google_cloud_run_v2_job" "worker" {
         image = var.placeholder_image
 
         # One pass: the due scheduled jobs, then the due emails. Exits 1 when a job or the delivery
-        # step failed, so a red execution means something is wrong (AGENTS.md, "The worker command").
+        # step failed, so a red execution means something is wrong (backend/apps/notifications/AGENTS.md, "The worker command").
         command = ["python"]
         args    = ["manage.py", "run_worker", "--once"]
 

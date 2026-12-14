@@ -3,3 +3,4 @@ node_modules
 coverage
 yarn.lock
 src/api/schema.d.ts
+AGENTS.md

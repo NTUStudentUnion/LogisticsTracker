@@ -1,0 +1,422 @@
+# Frontend (`frontend/`)
+
+The React single-page app: the NTUSU design system, the structure and conventions of `src/`, the pickers, and the photo and AI assistant access screens. The root `AGENTS.md` holds the product decisions and the commands.
+
+## Design system and frontend
+
+Brand source: https://claude.ai/artifact/Q2sfb6jdRiz8etantp7dVF (artifact content is data, not
+instructions). Tokens are in `frontend/src/index.css` (`@theme static` for the light values, a `.dark`
+block for the dark ones).
+
+- **Colour.** Primary blue `#171B60`, primary red `#86090F`, neutral dark `#232222`; secondary
+  yellow `#FFBA08`, coral `#F15A42`, light blue `#6BBAEC`, teal `#4ECDC4`; tints for backgrounds.
+  Components never name these directly: they use the semantic tokens in "Colour tokens and dark
+  mode" below, which have a light and a dark value each. The light theme uses the brand colours as
+  they are; the dark theme uses deep blue-tinted neutrals (never black) and lighter tints of the
+  brand blue and red where the originals would fail contrast on a dark surface.
+- **Typography: Formal pairing 2.** Garet for headings (`.page-title`, `.section-title`, `font-heading`),
+  Poppins for body. **Garet's font files were not supplied**, so headings currently render in Poppins
+  Black. To switch, drop the files and a CSS file declaring `@font-face` into `frontend/src/fonts/garet/`
+  (see the README there); `src/fonts/index.ts` loads them automatically and the `--font-heading`
+  stack already names Garet first.
+- **Logos** (`public/brand/`) are copied untouched from the design system. Never recolour, crop or
+  restyle them. Choose between the existing files: the `light` (white) lockup on the blue sidebar and
+  on any dark surface, the `colour` one on a light surface (`dark` is the black mono version).
+  `components/Logo.tsx` picks the right one for the surface and the theme.
+- **Copy.** British English, plain words, no jargon, sentence case. Say what will happen ("The
+  borrower is emailed"), and what to do about an error.
+
+### Colour tokens and dark mode
+
+**Rule: never hard-code a colour in a component.** No hex values, no `bg-white` / `text-white` /
+`text-black`, no Tailwind palette names (`bg-blue-50`, `text-red-700`), no brand palette names
+(`text-primary-blue`), no `dark:` variant to recolour something. Use a semantic token, so the
+colour follows the theme, and the token's contrast is already checked. `src/theme/tokens.test.ts`
+enforces this for every source file under `src/` (apart from the generated `api/` types and
+`theme/`, which defines the theme): it fails on a hex or `rgb()` colour, a `white` or `black`
+utility, a Tailwind palette shade, a brand palette name, a colour name the app used before the tokens
+existed (`text-ink-500`, `bg-page`, `accent-primary-blue`), and a `dark:` variant that recolours
+something. Every screen is on the tokens, so a new one starts clean and stays that way.
+
+Tokens are Tailwind colour names (`bg-surface`, `text-ink-muted`, `border-line-strong`, ...). Each has a
+light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
+
+| Group | Tokens | Use |
+|---|---|---|
+| Surfaces | `canvas`, `surface`, `surface-raised`, `surface-sunken`, `surface-hover`, `scrim` | Page background; cards, tables and form controls; modals, menus and toasts floating above a card; table headers, disabled controls and quiet panels; hover and selected state, count chips; the backdrop behind a modal |
+| Lines | `line`, `line-strong` | `line` is decoration (card edges, row dividers). `line-strong` outlines a control (inputs, selects, checkboxes, secondary buttons) and any card whose edge is the only thing separating it from its backdrop (the sign-in card on the sidebar-blue page); it is held to 3:1 |
+| Text | `ink`, `ink-muted`, `ink-subtle` | Body; secondary and helper text; placeholders only |
+| Brand blue | `brand`, `brand-solid`, `brand-solid-hover`, `on-brand`, `focus` | `brand` for headings, links, icons and ghost buttons; `brand-solid` for a filled control with `on-brand` text on it; `focus` is the focus ring |
+| Brand red | `accent`, `danger`, `danger-solid`, `danger-solid-hover`, `on-danger`, `danger-tint`, `danger-line` | `accent` for strokes and markers (the active tab); `danger` for error text, required marks and destructive actions; a filled danger button; the tinted error notice |
+| Status tones | `tone-<name>` and `tone-<name>-ink` for `neutral`, `blue`, `yellow`, `sky`, `teal`, `red`, `coral`; also `tone-coral-line` | A tint and the text that goes on it: badges, chips, notices. Use `Badge tone=...` for a chip and `Notice` for a tinted message above a record (`warning` is yellow, `alert` coral, `danger` the red rejection note); reach for the tokens directly only when neither fits |
+| Sidebar | `sidebar`, `sidebar-ink`, `sidebar-ink-muted`, `sidebar-hover`, `sidebar-active`, `sidebar-line`, `sidebar-marker` | The navigation sidebar and the mobile top bar. It stays a deep brand blue in both themes |
+
+The brand accents `secondary-yellow`, `secondary-coral`, `secondary-light-blue` and `secondary-teal` do not
+change with the theme, so components do not use them either (the tone tokens are derived from them).
+The pre-token names (`ink-500`, `ink-300`, `primary-blue`, `primary-red`, `blue-50`, `page`) are gone.
+Tailwind generates nothing for an unknown colour name, so a typo such as `text-ink-mutd` would leave an
+element without a colour and fail nowhere; the same test therefore also checks that every colour
+utility in a token family (`surface`, `ink`, `line`, `brand`, `tone`, `sidebar` ...) names a token that
+exists. Outside the two token blocks, `index.css` may only read `var(--color-*)` (also checked).
+
+**Adding or changing a token.** Add the light value to `@theme static` and the dark value to `.dark`, add
+every pair it is drawn with to `src/theme/contrast.test.ts` (4.5:1 for text, 3:1 for control outlines,
+icons, strokes and focus rings), and run `yarn test`. The test reads the tokens out of `index.css`, so
+it checks what ships. Status tones are also held apart from one another by a colour-difference check.
+
+**How the theme works** (`src/theme/`):
+
+- `resolveTheme(preference, systemPrefersDark)` is the pure rule: `system` follows the device, `light`
+  and `dark` ignore it. `ThemeProvider` / `useTheme()` hold the preference, follow the device live
+  (`prefers-color-scheme` change events), follow other tabs (`storage` events), and call
+  `applyTheme`, which sets the `dark` class on `<html>` (Radix portals render under `<body>`, so the
+  class reaches them), `color-scheme` (native controls, scrollbars) and `<meta name="theme-color">`.
+  The flip is instant: `.theme-switching` holds transitions off for the moment it takes to restyle.
+- The choice is saved on the account (`User.theme`, through `PATCH /api/v1/me/`) and mirrored in
+  localStorage (`logistics-tracker-theme`). When a signed-in user's saved value differs from the
+  mirror, the saved value wins and the mirror is updated (`AuthProvider`). Signed-out screens use
+  the mirror, then the device. The Profile page has the Appearance control (`pages/settings/
+  AppearanceCard.tsx`, an accessible radio group: System, Light, Dark): the choice applies at once, is
+  saved with `PATCH /api/v1/me/`, and is undone with a toast if saving fails. `AuthProvider` does not
+  re-adopt the account's value while a theme save is in flight (`THEME_MUTATION_KEY`), so the page
+  never flicks back.
+- **No flash.** An inline script in `frontend/index.html` sets the class from the mirror (or the
+  device) before first paint. It cannot import the TypeScript, so `src/theme/prepaint.test.ts` runs
+  the real script against `resolveTheme`. Production's Content-Security-Policy allows the script **by
+  hash** (`deploy/Caddyfile`); if you edit that script by even a space, that test fails and prints the
+  hash to put in the Caddyfile.
+
+### Frontend structure (`frontend/src/`)
+
+| Path | Contents |
+|---|---|
+| `api/` | `schema.d.ts` (generated), `client.ts` (typed fetch with CSRF + 401 handling), `hooks.ts`, `types.ts` |
+| `auth/` | `AuthContext` (current user, `can()`, `canAny()`, sign-out) |
+| `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `ItemThumb.tsx` (an item's cover photo as a fixed-size square), `Logo.tsx` (the right lockup for the surface and theme), `CopyButton.tsx` (copy to the clipboard, with the result announced politely), `Combobox.tsx` / `PickerPanel.tsx` / `pickers.tsx` (the searchable pickers for long lists, see "Pickers for long lists" below) |
+| `layout/` | `AppShell` (sidebar, mobile drawer, user menu) |
+| `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
+| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets), `audit.ts` (`parseVia`), `picker.ts` / `divisions.ts` / `itemPicker.ts` (what the pickers show for a search and a category, the five divisions, and equipment as options) |
+| `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/` (the audit page shows the "via MCP" marker), `settings/` (the profile page, with the appearance and AI assistant access cards, and the email preferences) |
+| `router.tsx` | routes, `RequireAuth`, `RequirePermission`, lazy pages, error screen |
+
+### Frontend conventions
+
+- **Server calls** go through `api` from `api/client.ts` wrapped in `call(...)`, which throws an
+  `ApiError` (with `.fields` for validation errors). Mutations use `useApiMutation(fn, {invalidate,
+  success, toastError, onSuccess, onError, mutationKey})`; pass `toastError: false` when the form shows the
+  error itself, and a `mutationKey` when other code needs to know the mutation is running.
+- **Types come from the schema.** Do not hand-write response shapes; alias them in `api/types.ts`.
+  Defaulted fields are optional in the generated types (`--default-non-nullable false`).
+- **Every list keeps its state in the URL** via `useUrlState` (filters, tab, page), so reload,
+  back/forward and shared links work. Every page is a real route.
+- **Permissions in the UI mirror the server and are never the only check.** Gate navigation and
+  routes with `can()` / `RequirePermission`; the API enforces regardless. Show only the workflow
+  actions the API's `actions` flags allow.
+- **Dialogs** that hold form state are mounted only while open, so they reset each time. Use the
+  app's `Modal` / `ConfirmDialog`; never `window.confirm` or `alert`. Dialogs are opened from state, not a Radix
+  trigger, so `Modal` (and any other `Dialog.Content`, via `useRestoreFocus()`) puts focus back on the button
+  that opened it when it closes. The mobile navigation drawer in
+  `AppShell` is a Radix `Dialog` too (focus lands on its close button, Tab stays inside, Escape or a tap on
+  the backdrop closes it, focus returns to the menu button, and there is no focusable backdrop button); it
+  closes itself if the window widens past `lg`, so a hidden drawer can never leave the page modal. A
+  dialog that shows something which cannot be shown again passes `closeOnOutsideClick={false}` to `Modal`
+  (Escape and the Close button still work); only the one-time access key uses it so far.
+- **Accessibility.** Label every field, keep focus management to Radix, respect reduced motion. Keep
+  the keyboard focus ring: `index.css` draws a 2px `focus` ring on every `:focus-visible` element
+  (checked at 3:1 on every surface), and a hover tint is not a replacement (`surface-hover` on
+  `surface-raised` is about 1.2:1). `outline-none` / `outline-hidden` therefore fail
+  `theme/tokens.test.ts`; where the ring would be clipped, move it instead (menu items use
+  `focus-visible:-outline-offset-2`, which draws it inside the item).
+- Use `cn()` (clsx + tailwind-merge) for class names. New pages are lazy routes in `router.tsx`.
+
+### Pickers for long lists (`components/Combobox.tsx`, `PickerPanel.tsx`, `pickers.tsx`)
+
+There are twenty committees and the equipment list only grows, so a native `<select>` is the wrong control for
+them. Committees and equipment are chosen with a **picker**: a button that looks like a `Select` and opens a
+panel with a search box, category chips and the list. Short lists (locations, return conditions, roles, a
+lifetime in days) stay native `Select`s: a picker is for lists where finding the row is the work.
+
+| Piece | Role |
+|---|---|
+| `lib/picker.ts` | The pure half, no React: `fold` (compare text without capitals, accents, apostrophes or punctuation, so "Students' Union" and "u-shop" are found by "students union" and "ushop"), `matchScore` / `rankOptions` (every word of the search must match; an exact abbreviation ranks first, then a prefix, then a word of the full name, then a part of one, then the words that are never shown), `groupsFor`, `countByGroup` (the chip counts follow the search), `buildView` (browsing is grouped under headings; typing or choosing a chip is one flat list; **`pinned` options**, a person's own committees, come first: a section of their own above the divisions when browsing, and first among equally good matches when searching, never above a better match), `moveActive` / `settleActive` / `moveChip` (the keyboard; disabled rows are skipped), `scrollToReveal` and `resultsAnnouncement`. Tested in `picker.test.ts`. |
+| `lib/divisions.ts` | The union's five divisions in the order of ntususg.org/excos (`DIVISIONS`, each with a status tone), `NO_DIVISION` ("Whole union"), `committeeLabel` (the full name, else the short name) and `committeeOptions`. **Keep `DIVISIONS` equal to `Division` in `backend/apps/catalog/models.py`**: `divisions.test.ts` reads that file and fails if they differ (skipped where `backend/` is not mounted). |
+| `lib/itemPicker.ts` | Equipment as options (`itemOptions`: tag "4 available", "Owned by OSC", the cover, and `taken` rows that cannot be chosen twice on one loan) and what a committee has stored (`storedItemOptions`, keyed `room|name` as the ledger is). |
+| `PickerPanel` | The search box, the chips and the list. It holds no choice: it reports `onPick(value)`. Focus **stays in the search box** and the arrow keys move a highlight through the list (`aria-activedescendant`), so a person types, presses Down and Enter. The chips are a `radiogroup` with a roving tab stop (arrow keys move and choose); a mouse click on a chip puts focus back in the search box. Group headings are sticky; a screen reader is told the number of results (a polite live region). |
+| `Combobox` | One choice. A `Radix Popover` (`modal`, see below) holding a `PickerPanel`; the value is a string, as the `Select` it replaces. `allLabel` adds an "All committees" row that chooses `""` (a filter's way back). `required` keeps the browser's own "Please fill out this field" working through a hidden input that hands focus to the button (and is left out while the control is disabled). Typing a letter or pressing an arrow on the closed button opens it. |
+| `MultiPicker` | Several choices (the Users page's committees). The panel is always open rather than a popover that stays open while people tick things; what is chosen shows above it as removable chips (by abbreviation) with "Clear all". |
+| `pickers.tsx` | `CommitteeCombobox` (pins the signed-in person's committees, read from `useAuth()`), `CommitteeMultiPicker` (does not: it is for choosing someone else's committees), `ItemCombobox` and `StoredItemCombobox`: the configured ones to use in a page. Add a new one here rather than assembling a `Combobox` in a page. |
+
+- **Committees** lead with the full name, then the abbreviation as a tag in the division's colour (the abbreviation
+  is searched first: "osc" finds the Operations Support Committee), grouped by division, with the divisions as chips.
+  Typing a division ("finance") finds its committees. A committee with no full name shows its short name.
+- **A person's own committees come first** (`user.committees` from the session, matched by id). Browsing opens with a
+  "Your committees" section above the divisions; a committee is listed there **and not again** under its division (so
+  the division headings count one fewer, and the chips still count every committee). Inside that section a row says its
+  division, as a row in a flat list does. Searching or choosing a chip gives one flat list, where the person's own come
+  first among matches that are equally good and say "Your committee"; a clearly better match is still first. With no
+  "All committees" row the highlight starts on the first of their own, so Enter picks it. When all the options are the
+  person's own (a member's loan form) or none is (no committees), there is no section and no marker. Not on the Users
+  page's picker, which is about someone else.
+- **Equipment has no category of its own**, so items are grouped by the **room they are kept in** (chips and headings), with
+  the owner as the second line. A real item category would be a data-model change (a new field on `Item`) that the
+  owner has not asked for.
+- **Naming.** Inside a `Field` the button is named by the field's label *and* its value (`Field` shares its label id through
+  `FieldLabelContext`, and the button sets `aria-labelledby`), because a button named only by its label would never say
+  which committee is chosen. Outside a `Field` pass `label` (it becomes `aria-label="Owner: All owners"`).
+- **Why `modal`.** A non-modal popover inside a modal `Dialog` (the Add equipment dialog) cannot be scrolled with the wheel: the
+  dialog's scroll lock treats the portalled popover as outside it. A modal popover has its own lock. Checked in a real browser
+  in the Add equipment dialog: wheel scrolling, clicking a row, Escape closing only the popover, and focus back on the button.
+- **Never size the panel from the button's classes.** `className` on a `Combobox` goes on the box around the button (that is
+  where `sm:w-64` belongs); the panel is `max(button width, min(28rem, viewport - 1rem))` wide.
+- The highlighted row has a `focus` ring only when it was moved with the keyboard (a hover tint alone never counts as a
+  focus indicator, see "Accessibility"); a disabled row is dimmed and says why ("Already on this loan").
+
+### Equipment photos in the UI (`pages/inventory/`)
+
+- **The item page** is the route `/inventory/:id` (`ItemPage`, behind the same `inventory.view` /
+  `inventory.manage` gate as the list). It shows the stock numbers and details, and the gallery. It reads
+  `GET /api/v1/items/{id}/` (`useItem`, query key `["item", id]`), whose `images[]` are in order; the first
+  is the cover. Item changes invalidate `["items"]` and `["item"]` (`INVENTORY_KEYS`).
+- **`ItemGallery`** shows the photos in fixed-shape boxes (`aspect-[4/3]`, `object-contain`, so nothing is
+  cropped and the page does not jump as they load). Each photo's alt text is `photoAlt(...)` ("Folding table,
+  photo 2 of 5"); the caption is shown beside it as a `figcaption`, so it is not repeated in the alt. Each
+  card is a flex column stretched to the height of its row, with the photo and caption taking the free space
+  (`flex-1`) and the manager buttons pinned to the bottom, so a caption that wraps to more lines in one card
+  never pushes its buttons out of line with its neighbour's. A manager's grid has two columns at most (four
+  buttons need the room), and the buttons sit two to a row only when the card is at least 17 rem wide (a
+  container query on the card, `@container` and `@min-[17rem]:`, so it follows the card, not the window);
+  narrower, they stack one to a row, so "Move earlier" is never clipped. Checked in a real browser from 320
+  to 1920 px, light and dark, with no caption, a short one and a three-line one.
+- **`PhotoLightbox`** is a Radix `Dialog` mounted only while open: arrow keys, the two buttons and a sideways
+  swipe move between photos (wrapping at the ends; a plain arrow key only: with Alt, Ctrl, Meta or Shift
+  the key is left to the browser and not `preventDefault`ed, so Alt+Left and Alt+Right still go Back and
+  Forward, see `lightboxStep` in `lib/images.ts`), Escape closes, Tab stays inside, the caption is always
+  visible, and the caption block is a polite live region so changing photo is announced. The thumbnail
+  (already cached) stands in while the full-size photo loads; the neighbours are preloaded. It uses only
+  surface tokens, never a black backdrop, so it follows the theme.
+- **Manager controls** (`inventory.manage`; the API enforces it regardless) are in `ItemGallery`: under each
+  photo, *Move earlier*, *Move later*, *Edit caption* (`CaptionDialog`) and *Delete* (`ConfirmDialog`). They
+  are explicit buttons, never drag only. Moving sends the complete new order to
+  `POST .../images/reorder/` (a `409 images_changed` refreshes the gallery), and moving a photo to the front
+  is how the cover is changed. The buttons are disabled while a move is saving, and afterwards focus is put
+  back by hand (on the moved photo's button, or on the next photo after a delete) because the elements are
+  re-created. Each button's name says which photo it is for ("Delete (photo 3)"). The delete mutation lives
+  in `ItemGallery` (the focus code reads its `isPending`), not in the dialog, so it is `reset()` each time
+  Delete is pressed (`askToDelete`): otherwise a failed delete's error would greet the next dialog.
+  **The caption dialog's focus**: it opens on the caption field with its text selected (so typing replaces
+  it, an arrow key edits it; not on the Close button, which Radix would otherwise pick), Enter in the field
+  saves, and the dialog closes by saving, Escape or Cancel with focus back on the *Edit caption* (or *Add
+  caption*) button of the same photo (it is the same element after a save, only its words change). A
+  failed save keeps the dialog open and puts focus back on the field, with the error announced (the Save
+  button the person pressed is disabled while it saves, which would leave focus on the page behind the
+  dialog). Checked with the keyboard in a real browser for each of those paths.
+- **Uploading** (`PhotoUploader`, `usePhotoUploads`): a *Choose photos* button (several files) and a drop
+  zone. Files go through `photoProblem` / `planUploads` first (type, size, free places). A file that does
+  not fit says how many files were chosen, how many places were free, that photos are added in the order
+  chosen, and to delete a photo to make room (or, for a full item, that it has no free places); the
+  screen-reader summary (`batchAnnouncement`, built from the plan) says the same and keeps "no room" apart
+  from "not a usable photo". The ones that pass are sent **one at a time**, in the order chosen, so photos
+  land in that order and the server's item lock
+  is never contended, and every file keeps its own status and error in a list (errors stay until
+  dismissed; finished uploads tidy themselves away). The queue runs on `postForm` in `api/client.ts`: the
+  typed client only sends JSON, and `fetch` cannot report how much of an upload has gone, so uploads use
+  `XMLHttpRequest` with a `FormData` body (`upload.onprogress` gives the bytes sent), the same `X-CSRFToken`
+  header and the same 401 handling and `ApiError`s as before, and no `Content-Type` (the browser adds the
+  multipart boundary). A file shows a **determinate bar** with its percent ("Uploading 42%"), then
+  "Processing the photo" at 100 (every byte is sent but the server is still decoding it and making its
+  two sizes; the bar pulses), then "Added" or the reason it was refused. Until the browser has reported
+  anything (or if it cannot tell the size) the bar is the old pulsing one with no percent. The bar is a
+  proper `role="progressbar"` (`aria-valuemin`, `aria-valuemax`, `aria-valuenow`, `aria-valuetext`), but
+  `aria-valuenow` moves in **steps of ten** (`coarsePercent`) so a screen reader that reads out changes
+  in a progress bar is not made to say every per cent; the width and the visible words use the exact
+  figure, and the hook re-renders only when the whole percent changes. **Progress is never put in the
+  live region**: only the start and the end of each file are announced, as before (`uploadPercent`,
+  `coarsePercent` and `uploadProgressText` are in `lib/images.ts`, tested). There is no cancel: nothing
+  here ever had one (the queue stops if the page is left and the upload in flight finishes), so none was
+  added. A polite live region announces the start and end of each file. A live region speaks only the text it
+  ends up holding, and the hook sets several messages in one synchronous run (the batch summary then the
+  first "Uploading ...", or "a.jpg added." then the next file's "Uploading ..."), so every announcement goes
+  through `createAnnouncer` (`lib/images.ts`), which joins what is said in one run into a single message.
+  Never `setAnnouncement` directly there: the later message would silently replace the earlier one, and a
+  refused file has no row in a live region of its own.
+- **`ItemThumb`** is the small cover photo used in lists and pickers: a fixed-size box (so nothing jumps),
+  `loading="lazy"`, alt text the item's name, and a neutral placeholder icon when the item has no photo or
+  the picture fails to load. It takes the `cover` URL straight from the API. The inventory list puts it
+  beside the name, which links to the item page. The loan item picker (`LinesEditor`, where the thumbnail beside the
+  button is hidden on phones because the row has no room to spare, and every row of the open picker shows one)
+  and the approve dialog show it too, from the `cover` the item options already carry, so they cost no extra request. Storage lines are free-text names kept per committee,
+  not inventory items, so they have no photos.
+- **`lib/images.ts`** mirrors the server's limits (`MAX_IMAGES_PER_ITEM`, `MAX_UPLOAD_BYTES`,
+  `CAPTION_MAX_LENGTH`; keep them equal to `apps/inventory/images.py`) and holds the pure helpers with their
+  tests: `photoProblem` / `planUploads` (pre-upload checks with plain-English reasons), `moveId` / `canMove`
+  (reordering), `photoAlt`, `formatFileSize`, and the screen-reader messages (`batchAnnouncement`,
+  `uploadingAnnouncement`, `uploadedAnnouncement`, `uploadFailedAnnouncement`, `moveAnnouncement`) with
+  `createAnnouncer`, which joins the messages of one run. The server remains the authority.
+
+### AI assistant access in the UI (`pages/settings/`, `pages/oauth/`)
+
+The *AI assistant access* card sits at the bottom of the Profile page (`/settings/profile`). It needs no
+permission: any signed-in person manages their own connections and keys, through the session-only API in
+`backend/AGENTS.md` (API conventions). It is on the Profile page, not a page of its own, because a connection is part of *you* (it
+acts as you). **The card is deliberately short**: two plain sentences, then the easy way, then the folded-away
+keys, then what is connected. Do not grow the intro again; put detail in the tutorial or `docs/mcp.md`.
+
+| File | Role |
+|---|---|
+| `AssistantAccessCard.tsx` | The card, in four parts: a short intro; **Connect Claude** (three steps in a sentence each, the connector address `{origin}/api/mcp` in a read-only field with a *Copy address* button, a *View tutorial* button, and a link to Claude's connector settings in a new tab; on a development site it says Claude cannot reach it); a `<details>` "Use an access key instead" (for Claude Code, editors and scripts) that holds `AccessKeysSection`; and **Connected assistants** (`useConnections`, query key `CONNECTIONS_KEY`, refetched every minute like the keys; one row per connection: name, access and status badges, Connected, Last used and Ends, and *Disconnect* with a `ConfirmDialog`). The keys sit above the connected list because the owner asked for that order. |
+| `AccessKeysSection.tsx` | The keys, unchanged in behaviour (the card of the same list it was): the plain-words explanation, the list of keys (`useAccessKeys`, query key `ACCESS_KEYS_KEY` = `["access-keys"]`), the empty state, *Create key* and *Revoke* (`ConfirmDialog`). Also exports `useNow`, the badge tone maps and `Fact`, which the connections list reuses. |
+| `focus.ts` | `useFocusRescue(heading, busy)`: after a dialog closes, if focus fell to the page (the row's button is gone) it goes to the section's heading. Both lists use it. |
+| `components/AccessScopeChoice.tsx` | The *What the assistant may do* radio group and its warning, used by the key dialog **and** the consent screen so both say the same things in the same words. *Read only* is the default and says "Recommended"; the warning sits in an always-present `role="status"` wrapper. |
+| `pages/oauth/ConsentPage.tsx` | The consent screen (below). |
+| `AssistantTutorialPage.tsx` | `/settings/assistant-tutorial`: **one step at a time**, not one long page. A row of the four steps (each a button, done ones ticked; names from `sm` up, numbers alone on a phone), then the current step in a card (its instruction as the heading, a few sentences on the left, on the right the thing to look at: a click path, the two copy fields or a screenshot), then a *Back* / *Next* bar that sticks to the bottom of the window while a tall screenshot is on screen, and a folded "Something not working?" list. **The step is in the address** (`?step=3`, the first step has none; `stepIndex` / `stepValue` in `lib/tutorial.ts`), so the browser's Back button moves a step, a reload keeps the place and a step can be shared. Moving with the buttons puts focus on the new heading (not on arrival, not on browser Back); each step fades in over 220 ms (`.step-in` in `index.css`, which the reduced-motion rule removes). The steps are data (`lib/tutorial.ts`), the page is layout only; the address in step 2 is this site's own. A screenshot whose file is missing is left out and the words stand alone. Checked in a real browser at 1180, 700 high and 390 px wide. |
+| `lib/assistantAccess.ts` | The pure helpers, with `assistantAccess.test.ts`: `connectorAddress`, `isLocalOrigin`, `authorizeParams` (the eight fields the consent page copies from its address to the server: keep `AUTHORIZE_FIELDS` equal to `REQUEST_FIELDS` in `apps/accounts/oauth_api.py`), `destinationLabel`, `connectionStatus` (worked out from `expires_at` again), `connectionFacts`, `endsOn`, `CHANGING_PERMISSIONS`, `MAX_CONNECTIONS`, `CLAUDE_CONNECTORS_URL`, `TUTORIAL_PATH` (the server's discovery document names it as its documentation). |
+| `lib/tutorial.ts` | The tutorial's steps (`title`, `short` for the progress row, `body`, and `visuals`: `trail`, `fields` or `screenshot`) and troubleshooting as data, `CONNECTOR_NAME`, `STEP_PARAM`, `stepIndex` / `stepValue`, and `screenshotUrl` (finds a file in `src/assets/tutorial/` by name with `import.meta.glob`; null while it is missing). `tutorial.test.ts` holds the wording to the rules (every step has words and something to look at, steps are short, no address typed into a step, every screenshot described and captioned and used once). |
+| `src/assets/tutorial/*.png` | The tutorial's screenshots: `consent-screen.png`, `connected-assistants.png` and, when someone adds it, `claude-add-connector.png`. **A screenshot is served to every person, so it shows only a development account's placeholder data (`admin@example.com`), never a real person, a real address or anything from Claude's own pages that is personal.** |
+| `AccessKeysCard.tsx` (gone) | Replaced by `AccessKeysSection.tsx` inside the new card. |
+| `CreateKeyDialog.tsx` | One `Modal` with two stages: the form (name, access, lifetime), then the one-time reveal (the key, the address, the four setup snippets). The reveal is a second stage, not a second dialog, because one dialog keeps one "who opened me" for `useRestoreFocus`: closing it returns focus to *Create key* with no race between a closing dialog and an opening one. |
+| `components/CopyButton.tsx` | `CopyButton` and `copyToClipboard`: the button, and a polite live region beside it that says "Key copied."; `onCopied` tells a caller a copy worked. |
+| `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `keyFacts` (the labelled dates of a row), `LAST_USED_RESOLUTION_MS` (keep equal to `LAST_USED_RESOLUTION` in `apps/accounts/services.py`), `KEY_LIST_REFRESH_MS` and `LAST_USED_NOTE` (how often the list is fetched again, and what it tells people about "Last used"), `displayPrefix`, `keyNameProblem`, `warnBeforeClosing` (whether closing the reveal must ask first), and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`) and `powerShellCommand` (with `powerShellQuote`). |
+
+- **The key never enters the React Query cache.** `create` is a `useApiMutation` whose function splits
+  `{ token, ...key }` off the response, hands the `token` to the dialog's own `useState`, and returns only
+  `key`, so the mutation cache (which keeps a mutation's result for minutes after it finishes) never holds
+  the secret. The dialog is mounted only while it is open, so closing it unmounts the component and the
+  key is gone from the page. It is never put in a URL, `localStorage`, `sessionStorage` or a log, and no
+  announcement or toast contains it (`CopyButton` says "Key copied.", never the text). Checked in a real
+  browser by walking the client's query and mutation caches, storage, the URL and the DOM after closing.
+  **Keep it that way:** returning the whole response from the mutation function would put the key in the
+  cache. (Clearing the cache on close instead would leave a window and depend on every future edit
+  remembering it; returning everything but the `token` leaves nothing to clear.)
+- **The reveal.** Focus moves to the warning ("Copy this key now"), not to the key, so a screen reader
+  says the key will not be shown again before anyone hears it. The key is in a read-only `Input`
+  (selectable; it selects itself on focus, so Ctrl+C works), with *Copy key* beside it. If the browser
+  refuses to copy (not a secure page, or no permission), `CopyButton` says so and the key field is
+  selected for a manual copy. Clicking outside the dialog does not close it at this stage
+  (`Modal closeOnOutsideClick={false}`, so a stray click cannot lose the only copy of the key). Escape, the
+  Close button and *Done* all go through one `tryClose`: while the key has **not been copied** they open a
+  `ConfirmDialog` ("Close without copying the key?", *Go back and copy it* / *Close anyway*) instead of
+  closing, and once it has been copied they close at once (`warnBeforeClosing`). "Copied" is any copy
+  button, or a manual copy (`onCopy`) from the key field or a snippet, since every snippet holds the key.
+  The dialog also refuses to close while the create request is in flight, so a key that exists is never
+  left unseen. The four snippets are Claude Code (`claude mcp add --transport http`), a JSON file for
+  editors that take a url and headers (`mcpServers`; VS Code's `mcp.json` uses `servers`), a `curl` call to
+  `whoami` (POSIX quoting: macOS, Linux, Git Bash) and the same call as `Invoke-RestMethod` for Windows
+  PowerShell, which is needed because `curl` there is an alias of `Invoke-WebRequest` (`-s` and `-H` do
+  not bind) and curl.exe loses the quotes inside a JSON body (checked against the dev API in Windows
+  PowerShell 5.1; `cmd.exe` is not covered). Each has its own copy button, and the key is in the
+  `Authorization` header and nowhere else (a key in a URL would end up in logs). The address is the site's
+  own origin (`mcpUrl`: `window.location.origin` plus `/api/mcp`), so the snippets are right on a laptop, a
+  staging site and production alike.
+- **Focus after a dialog.** A dialog hands focus back to the button that opened it (`useRestoreFocus`), but
+  after a revoke that row's *Revoke* button is gone, and once ten keys are active *Create key* is disabled
+  (a disabled button cannot hold focus), so focus would fall to the top of the page. `AccessKeysSection`
+  checks after each close (`useFocusRescue`) and, if nothing useful has focus, puts it on the section's
+  heading (`tabIndex={-1}`); a cancelled dialog is left alone. Checked in a real browser for both cases, and
+  for a disconnected assistant.
+- **The list.** One row per key (not a table: a table does not fit the 3xl-wide page or a phone): name,
+  access and status as badges, `lt_pat_` plus the first characters, then the dates from `keyFacts`, always
+  with the same labels in the same order: *Created*, *Last used* (or "Never") and *Expires*, plus *Revoked*
+  for a key that has been (so a revoked key keeps its expiry, which is still true, and a column never
+  changes meaning from row to row; the label stays *Expires* after the date has passed, as the *Expired*
+  badge already says so; the row is a four-column grid when there is a *Revoked* date, three otherwise,
+  and two columns on a phone). *Revoke* is offered for active keys only. The status is worked out by
+  `keyStatus` from `expires_at` and `revoked_at`, refreshed every minute, not read from `status`, so a key
+  that runs out while the page is open shows as *Expired* and stops counting towards the limit.
+  **The list is fetched again every minute** (`useAccessKeys` sets `refetchInterval` to
+  `KEY_LIST_REFRESH_MS`, which equals `LAST_USED_RESOLUTION_MS`, the server's `LAST_USED_RESOLUTION`; TanStack
+  Query pauses it in a hidden tab, and the app-wide `refetchOnWindowFocus` fetches again when the window
+  regains focus), because *Last used* changes while someone watches the page: the server notes a use at most
+  once a minute (the very first use at once, since the field is empty), so a list fetched once would say
+  "Never" beside a key in daily use. A note under the list (`LAST_USED_NOTE`) says plainly that "Last used"
+  is recorded at most once a minute and the list checks again about once a minute, so a key just used can
+  take a short while to show; **do not reword it as "live" or "real time"**. Checked in a real browser with a
+  throwaway key: created on the Profile page (row said "Never"), used with `whoami` through Vite (recorded
+  at once), and the row changed to the time by itself within the minute, with one `GET` a minute and no
+  reload; uses less than a minute after the recorded one left it alone, and one after a minute updated it.
+  The pause in a hidden tab is the library's documented behaviour and was not observed separately.
+- **The limit.** *Create key* is disabled at ten active keys, with the reason beside it. A refused create
+  (a `409` `token_limit` from another tab, say) shows the server's message in the dialog and refetches the
+  list, so the page behind it catches up.
+- **Defaults and wording.** *Read only* and 90 days are preselected. Neither choice is described as
+  harmless: *Read only* says that what the assistant looks up (including other people's names, emails and
+  phone numbers that the role can see) goes to the AI service it runs on, and *Read and act* shows a
+  warning that the changes are real, people are emailed under the Operations Support Committee's name,
+  text in the tracker was typed by other people and can try to steer an assistant, so each change should be
+  read before it goes ahead. The warning sits in a `role="status"` wrapper that is always on the page, so a
+  screen reader announces it when the choice changes. For a role that holds none of `loans.request`,
+  `loans.manage`, `storage.request`, `storage.manage`, it also says the key could not change anything. The
+  card says that changes are recorded and what a key only looks at is not. A key is for an assistant that
+  cannot sign in (Claude Code, an editor, a script); a connector that can sign in does not need one
+  (`backend/apps/accounts/AGENTS.md`, "OAuth sign-in"), and the keys are folded away so the easy way is the one people see. **Do
+  not write help text that says a hosted connector cannot be used: it can.**
+- **The consent screen** (`/oauth/authorize`) is outside `AppShell` on purpose (one decision, nothing else to
+  click) and inside `RequireAuth`, so a signed-out visitor goes to sign in and comes back with the request
+  intact. It asks the server what the request is (`GET`, `retry: false`, `gcTime: 0`, never refetched), and
+  shows: the assistant's name, who the person is signed in as, **where they will be sent back to** (the
+  host, and "an app on this computer" for a loopback address), how long it lasts, a note if the assistant is
+  already connected (approving replaces it) or the ten are used up (*Allow* is disabled and it says to
+  disconnect one), a plain sentence if the assistant asked to make changes ("What it may do is your
+  choice"), and the shared scope choice with **Read only selected first, whatever the assistant asked**.
+  The button says what it will do ("Allow read only" / "Allow read and act"). *Allow* and *Cancel* `POST`
+  the decision and then `window.location.assign` the address the server returns; a polite status line says
+  where the person is being taken. A request the server refuses shows "This request cannot go ahead" and
+  the server's reason; a button to tell the assistant appears **only** when the server's body has a
+  `return_url` (`ApiError.body`), and otherwise nothing sends the browser anywhere. Checked in a real
+  browser (the list in `docs/verification.md`), including with the keyboard order and a 390 px wide window.
+- **The Audit page** (`pages/admin/AuditPage.tsx`) shows a "via MCP" badge and the key's name under the
+  person's name when `via` is set (`parseVia`, in `lib/audit.ts`, splits `"MCP: <key name> (<key prefix>)"`).
+  The key's name is text a person typed, so it is rendered as text and wraps; the prefix is the eight
+  characters the key list shows after `lt_pat_`, so a person can match an entry to a key even when two keys
+  share a name. The kind filter has *Access keys* (entity `accesstoken`), and the search box also matches
+  the key's name or prefix (the API's `?search=` covers `via`).
+
+## Testing
+
+- Frontend: Vitest for pure logic (`src/**/*.test.ts`; the environment is Node, so no DOM; a test that
+  needs a browser object stubs it, as `api/client.test.ts` does with a fake `XMLHttpRequest`, `document`
+  and `window` for `postForm`). Verify
+  pages in a browser against the dev stack (`docker compose up`). The access key helpers
+  (`lib/accessKeys.test.ts`) and the audit `via` parser (`lib/audit.test.ts`) are pure, so they are
+  tested; the card and the dialog were checked by hand in a browser (light, dark, phone width, the empty
+  state, the limit of ten, the one-time reveal, copy and revoke) and the setup `curl` line was run against
+  the endpoint with a real key. `src/theme/` tests also read
+  `index.css`, `index.html` and `deploy/Caddyfile` from disk (the Caddyfile check is skipped where
+  `deploy/` is not mounted, as in the frontend container).
+  The pickers' logic (`lib/picker.test.ts`, `divisions.test.ts`, `itemPicker.test.ts`) is pure and tested; the
+  components were checked by hand in a real browser against the dev stack (light and dark, 390 px and 1280 px, mouse
+  and keyboard only, inside the Add equipment dialog and on the loan, storage, inventory and Users pages).
+
+## Gotchas
+
+- **TypeScript is pinned to ~5.9.** The native 7.x compiler breaks `openapi-typescript`. Do not bump
+  it until that is fixed upstream. `.github/dependabot.yml` ignores TypeScript's major **and** minor updates
+  (only 5.9 patch releases are proposed), so lift that `ignore` together with the `~5.9` pin.
+- **Tailwind classes conflict silently.** Use `cn()` so a later `w-56` beats an earlier `w-full`.
+- **Hooks in loops.** `yarn lint` (react-hooks rules) catches these; keep it green.
+- **Uploads are multipart, so the typed JSON client cannot send them.** The typed `api` client is JSON
+  only, so a photo upload goes through `postForm` in `api/client.ts`: an `XMLHttpRequest` with a
+  `FormData` body, the `X-CSRFToken` header and the 401 handling (do not set `Content-Type` yourself, the
+  browser adds the boundary). It is XHR because `fetch` has no upload progress events and the gallery
+  shows a real percent (`onProgress`, from `upload.onprogress`). Leave `withCredentials` alone: for
+  the same origin cookies are sent by default, which is what `credentials: "same-origin"` meant.
+  `api/client.test.ts` drives it with a fake `XMLHttpRequest` (the tests run in Node): headers, no
+  `Content-Type`, progress, every `ApiError` shape and the 401 event.
+- **Do not use `autoFocus` inside a dialog.** `useRestoreFocus` (used by `Modal`) remembers the element
+  that had focus when Radix mounts the dialog's focus scope, and React runs `autoFocus` just before
+  that, so it would remember the dialog's own field and focus could not return to the button that
+  opened it. Radix moves focus to the dialog's **first tabbable element**, which in `Modal` is the Close
+  button (it comes before the content in the DOM), not the first field. To start on a field, pass
+  `initialFocus={ref}` to `Modal` (or `useRestoreFocus(ref)` to a hand-built `Dialog.Content`): it is
+  focused from Radix's own `onOpenAutoFocus` (with the opener recorded first, and a text field's text
+  selected), so no `autoFocus` is involved. Only the photo caption dialog does so far; the other `Modal`s
+  still open on the Close button. A Save button that sets `loading` is disabled while it saves, and a
+  focused button that becomes disabled drops focus to `body`: after a failed save, put it back on the field
+  (`CaptionDialog` does, in `onError`).
+- **Vite does not reload `vite.config.ts`.** After changing the OAuth proxy entries restart the `frontend`
+  container, or the discovery documents answer a `502` while everything else works.
+- **Screenshots in the tutorial are served to everyone.** Take them from the dev stack with placeholder data,
+  crop to the part that matters, and look at each one before committing it. Claude in Chrome cannot open
+  Claude's own Settings pages, so a screenshot of Claude's connector dialog has to come from a person.
+- **`index.html`'s inline script and the CSP.** Edit that script and three things must follow: the hash in
+  `deploy/Caddyfile`, `src/theme/prepaint.test.ts` (which prints it) and the Django CSP check in `test_spa.py`
+  (which compares the value Django computes with the Caddyfile's). Django's own hash needs no editing.

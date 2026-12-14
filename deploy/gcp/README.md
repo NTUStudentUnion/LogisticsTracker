@@ -13,7 +13,7 @@ Where the other documents sit:
 |---|---|
 | This file | Operating the deployment: first set-up, releases, rollbacks, restores, break-glass, teardown. |
 | [`terraform/README.md`](terraform/README.md) | The Terraform module: every input and output, who may do what, the database and photo details. This guide refers to it rather than repeating it. |
-| [`../../AGENTS.md`](../../AGENTS.md) | The engineering record: why it was built this way (sections 7, 13 and 15). |
+| [`AGENTS.md`](AGENTS.md) | The engineering record of the deployment: what the code guarantees, the CI jobs and the gotchas. [`../../docs/decisions.md`](../../docs/decisions.md) says why it was built this way. |
 | [`../README.md`](../README.md) | Compose, Microsoft Entra ID and the first administrator in detail, and AI assistant access keys (section 7). |
 
 **Read "What has not been verified" (the last section) before you rely on any of this.** The Terraform module,
@@ -294,7 +294,7 @@ How GitHub's runner delivers a cancel to this script has not been observed ("Wha
 | Step | If it fails |
 |---|---|
 | 1. Read which revisions serve traffic now. | Nothing was changed. |
-| 2. Run the `migrate` job on the new image, and wait. | No new revision exists; the previous one keeps serving. Migrations that ran stay applied, which is safe because every migration is written to work under the previous release (section 7 of `../../AGENTS.md`). |
+| 2. Run the `migrate` job on the new image, and wait. | No new revision exists; the previous one keeps serving. Migrations that ran stay applied, which is safe because every migration is written to work under the previous release (`../../backend/AGENTS.md`, "Conventions to follow"). |
 | 3. Create the new revision with **no traffic** and a tag (`candidate`). | The previous revision keeps serving. |
 | 4. Smoke-test the candidate at its tag's address (`smoke.sh`, 9 checks). | Traffic never moved. The candidate stays tagged and untouched, so you can look at it. |
 | 5. Move 100% of the traffic to it. | The script puts traffic back on the previous revision. |
@@ -829,7 +829,7 @@ guide from what you see.
 
 **What was checked.** The image built (`docker build -f deploy/gcp/Dockerfile .`) and run as Cloud Run runs it
 (read-only file system, `/tmp` in memory, uid 10001) against a throwaway PostgreSQL (the unix-socket form that
-Cloud SQL uses was checked earlier: `../../AGENTS.md`, section 13), `smoke.sh` against it (10 checks with
+Cloud SQL uses was checked earlier: `../../docs/verification.md`), `smoke.sh` against it (10 checks with
 `SMOKE_ALSO_HEALTHZ`), the three probe paths with a `Host` that is not in `ALLOWED_HOSTS` (`/api/health`,
 `/healthz` and `/api/live` answer `200`; every other path `400`) and `/api/live` still answering `200` while
 the database was stopped (`/api/health` `503`), the migrate and worker jobs' exact commands,

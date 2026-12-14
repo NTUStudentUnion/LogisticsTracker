@@ -59,7 +59,7 @@ locals {
 
   memory_mb = endswith(var.memory, "Gi") ? tonumber(trimsuffix(var.memory, "Gi")) * 1024 : tonumber(trimsuffix(var.memory, "Mi"))
 
-  # Memory the worst case needs (AGENTS.md, "Equipment photos"; deploy/gcp/gunicorn.conf.py): each
+  # Memory the worst case needs (backend/apps/inventory/AGENTS.md, "Equipment photos"; deploy/gcp/gunicorn.conf.py): each
   # worker decodes one photo at a time, at most about 75 MB (the process) + 350 MB (a 40-megapixel
   # PNG with transparency) = 425 MB, plus every request thread may hold an upload of up to 10 MB in /tmp.
   memory_needed_mb = var.gunicorn_workers * 425 + local.request_concurrency * 10

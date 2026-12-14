@@ -1,0 +1,83 @@
+# What has been verified, and what has not
+
+Dated records, moved out of the engineering notes so those stay short. They say which clients, images and tools were run by hand, against what, and what was not tried.
+
+## AI assistant access (MCP and OAuth)
+
+**What has been verified with real clients, and what has not.** On 13 Dec 2026, against the dev stack:
+
+- Python SDK 2.3.0 (modes `auto`, `legacy` and `2026-07-28`, negotiating 2026-07-28, 2025-11-25 and
+  2026-07-28), Python SDK 1.30.0 and TypeScript SDK 1.32.2 (2025-11-25) connected, listed the tools, called
+  them, and got `-32602` for an unknown tool (and, before the fix recorded in `docs/decisions.md`, for bad arguments,
+  which they now get as an `isError` result).
+- With a member's key, staff's key and a read-only key the SDKs also took a loan from request to final
+  return and a storage entry from request to completion through the write tools, were refused where they
+  should be (a member's `approve_loan`, a read-only key's `request_loan`, a take-out larger than what is
+  stored, a missing `reason`), and the emails reached Mailpit through the worker. The dev data that run left
+  (an item "MCP live stool", a few loans and entries, two "mcp-live-*" users) is harmless and its keys were
+  revoked.
+- The Inspector CLI 2.13.0 listed the tools and called `whoami` and `search_inventory`.
+- `curl` (Git Bash, and Windows PowerShell's `curl.exe`) was run for the commands in `docs/mcp.md` and for
+  most of the refusals in its troubleshooting table; the kill switch, the rate limit and the `-32020` header
+  mismatch were checked in the earlier verification step and not repeated.
+
+**OAuth, verified on 14 Dec 2026 against the dev stack through Vite** (`http://localhost:5173`): Python SDK
+2.3.0 completed the whole flow by itself (the `401`, both discovery documents, dynamic registration, PKCE,
+the token exchange, `tools/list` and `whoami`) with a scripted consent, once choosing *Read only* (12 tools,
+no write tool, although the client had asked for both scopes) and once *Read and act* (23 tools,
+`can_act` true). The real consent page was driven in a browser (Playwright, the dev login): a signed-out
+visitor is sent to sign in and back with the request intact, an unknown client gets "This request cannot go
+ahead" with no way out to anywhere, *Read only* is selected first even for an assistant that asked to act,
+choosing *Read and act* shows the warning and sends `scope_choice`, and the redirect carried the code, the
+`state` and `iss`; a token from that code worked at `/api/mcp`, showed in the Profile list with "Last used",
+was disconnected from the Profile page (focus lands on the list's heading), and stopped working at once with
+the `401` challenge. Narrow phone width and the dark theme were looked at.
+
+**Not verified:** a real claude.ai connector (it adds connectors from Anthropic's servers, which cannot reach a
+development machine, so the address on the live site is the thing to try first after the first deploy); the
+OAuth flow from Claude Code, VS Code or Cursor; the refresh path against a real client (the SDK's token lasted
+an hour; the path is tested in `test_oauth_http.py`); Claude's own connector settings (the tutorial's step 1
+has no screenshot: Claude in Chrome refuses to open Claude's Settings pages, so it is in words, and the page
+picks up `src/assets/tutorial/claude-add-connector.png` if one is added). Also not verified: a live Claude
+Code, VS Code or Cursor session. `claude mcp add` was checked against
+`claude mcp add --help` (2.1.346) and Claude Code's documentation, VS Code's file against its documentation,
+and Cursor's file not at all (its documentation addresses redirected to another product's site, so the page
+could not be read). Also not verified: the Inspector's web page and releases after 2.13.0; the rate limit across several gunicorn workers or Cloud Run instances; and a
+production stack beyond the Caddy and gunicorn checks recorded in `deploy/gcp/AGENTS.md`.
+
+## The Cloud Run image and the deployment pipeline
+
+Verified for real on 13 Dec 2026 (Docker Desktop; **not** on Google Cloud, so Cloud SQL, Cloud Storage with
+real credentials, Cloud Run's front end, Workload Identity Federation and GitHub Actions are untested):
+`docker build` (image 388 MB on disk, 86 MB compressed); `migrate` and `seed_defaults` as a one-shot job on
+`--network none`, reaching Postgres only through a shared unix socket directory, and `pg_stat_activity` showed
+every app connection as a unix socket one; the web service with PORT 8080, uid 10001, `--read-only`, tmpfs
+`/tmp`, 1 GiB and 1 CPU (about 150 MB idle); `smoke.sh` 9 of 9; headers compared with `deploy/Caddyfile` line by
+line (the same, plus Django's HSTS and `Cross-Origin-Opener-Policy`, and no `header -Server`: gunicorn names
+itself); `//`, `..`, `%2e%2e`, backslash, NUL and dotfile paths all `404` or the shell, none a file; a `SIGTERM`
+while a 520 KB asset was being read slowly through a tiny receive window let the response finish (all
+bytes) and the container exit with status 0 in under 6 seconds, inside Cloud Run's 10; three simultaneous
+40-megapixel PNG uploads with transparency (the documented worst case) peaked at about 840 MB of the 1 GiB limit
+and all returned 201 with no out-of-memory kill, so 1 GiB works but with little to spare and 2 GiB is the number
+to give it; the photo path (`add_image`, read, delete) against `fsouza/fake-gcs-server` through
+`STORAGE_EMULATOR_HOST`; and in a real browser (Playwright, a `DEBUG` build bound to `127.0.0.1` with the dev
+login) a deep-link reload, sign-in, adding an item, uploading a photo that then displayed from the bucket, the
+brand logos, no console errors apart from the expected 401 and 404, the pre-paint theme script running under the
+CSP **by hash** (with the bundle blocked, a dark device still got the `dark` class) and an injected inline
+script being refused.
+
+The pipeline as a whole was then checked end to end as far as it can be without a project, from a clean
+`docker build --no-cache` of the image (the numbers above held): the three probe paths against a `Host` that is not
+in `ALLOWED_HOSTS` (`/api/health`, `/healthz` and `/api/live` `200`, every other path `400`; `/` was the liveness
+probe before this check found that), `/api/live` answering `200` while the database was stopped
+(`/api/health` `503`), the worker job's exact command (exit 0, and exit 1 when the database cannot be reached),
+`release.sh` against the fake `gcloud` (199 of 199 under busybox `ash` and under `dash`), `actionlint`, `shellcheck`
+and `terraform fmt`, `validate` and `test` (21 runs), every `gcloud` flag in the scripts, workflows and
+documents against `gcloud` 595.0.0's `--help`, every `uses:` tag and `with:` input against the action's own
+`action.yml`, every repository path in the documents, and `apps/core/tests/test_deploy_contract.py` (`backend/apps/core/AGENTS.md`).
+What none of that can show (a real `terraform apply`, Workload Identity Federation, Cloud Scheduler calling the
+Cloud Run Admin API, Cloud SQL's `public` schema rights and the Cloud SQL connector end to end, real Cloud Storage
+with Application Default Credentials, the `Host` Cloud Run's probes really send, which address `gcloud` reports
+for the live service (the smoke test of step 6 needs it in `ALLOWED_HOSTS`; the guide's smoke test is given
+`public_base_url`, not `service_url`), a rotation replacing instances, and the first runs of the workflows and
+Dependabot on GitHub) is listed in `deploy/gcp/README.md`, "What has not been verified".

@@ -19,7 +19,7 @@ The rule these tests hold:
 
 They read the repository as text, so they need the whole repository: they are skipped where only
 `backend/` is mounted (the dev `api` container) and run in CI, and with the repository mounted
-(AGENTS.md, section 12). PyYAML comes with drf-spectacular.
+(deploy/gcp/AGENTS.md, "CI and Dependabot"). PyYAML comes with drf-spectacular.
 """
 
 import os

@@ -8,8 +8,8 @@ in the tracker. Either way, from then on you can ask it things like "which table
 if you are on the Operations Support Committee (OSC), "approve the loans waiting for a decision".
 
 This guide is for the people who use it. Administrators should also read
-[`deploy/README.md`](../deploy/README.md) (section 7), and developers [`AGENTS.md`](../AGENTS.md)
-(section 7, "The MCP endpoint").
+[`deploy/README.md`](../deploy/README.md) (section 7), and developers [`backend/apps/mcp/AGENTS.md`](../backend/apps/mcp/AGENTS.md)
+("The MCP endpoint").
 
 - [What it is, and what it is not](#what-it-is-and-what-it-is-not)
 - [Who can use it](#who-can-use-it)

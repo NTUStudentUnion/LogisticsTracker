@@ -5,7 +5,8 @@ keeps the settings screen short. Account emails such as invitations are *transac
 sent with `category=None` and cannot be switched off.
 
 To add a category: add it here, send with `service.send(category="...")`, and mention it in
-AGENTS.md. No migration is needed (preferences are keyed by the category string).
+backend/apps/notifications/AGENTS.md. No migration is needed (preferences are keyed by the category
+string).
 """
 
 from dataclasses import dataclass

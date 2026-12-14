@@ -7,7 +7,7 @@ import { tokenNames } from "./testkit";
 /**
  * "Never hard-code a colour in a component." A hard-coded colour does not follow the theme, so it is
  * wrong in one of the two, and nobody has checked its contrast. Components use the semantic tokens in
- * index.css (bg-surface, text-ink-muted, border-line-strong, ...); AGENTS.md section 8 lists them.
+ * index.css (bg-surface, text-ink-muted, border-line-strong, ...); frontend/AGENTS.md lists them.
  *
  * This scans every source file for the things that sneak colour in:
  *  - hex colours, `rgb()` and `hsl()`

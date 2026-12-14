@@ -1,5 +1,5 @@
 # The equipment photo bucket. The application stores each photo as two WebP files under
-# items/<item id>/ (AGENTS.md, "Equipment photos") through django-storages with Application Default
+# items/<item id>/ (backend/apps/inventory/AGENTS.md, "Equipment photos") through django-storages with Application Default
 # Credentials, and serves them itself, after checking the person's permission, from
 # /api/v1/items/<id>/images/<id>/file/. Nothing links to the bucket, so it is private in every way
 # Cloud Storage can express:

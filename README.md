@@ -75,8 +75,9 @@ There are two ways, and they run the same code.
 
 ## Working on it
 
-[`AGENTS.md`](AGENTS.md) is the guide for contributors and AI coding agents: architecture, commands,
-conventions, the commit rules and the gotchas. Read it before changing anything.
+[`AGENTS.md`](AGENTS.md) is the guide for contributors and AI coding agents: the product decisions, the commands,
+the commit rules, and an index of the `AGENTS.md` files beside each area's code (architecture, conventions and
+gotchas). Read it before changing anything.
 
 ```
 backend/    Django project (REST API, MCP endpoint, background worker)

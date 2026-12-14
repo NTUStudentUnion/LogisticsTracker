@@ -7,7 +7,7 @@ Everything is a default that an environment variable can change (Terraform sets 
 and a value that is not a whole number in range stops start-up with a message rather than being
 guessed at. The numbers are chosen from three limits; work through them again if you change any:
 
-1. Memory. Decoding a photo is what uses memory (AGENTS.md, "Equipment photos"): about 75 MB for a
+1. Memory. Decoding a photo is what uses memory (backend/apps/inventory/AGENTS.md, "Equipment photos"): about 75 MB for a
    worker process, plus 80 MB for a 12 megapixel phone photo and up to 200 MB (350 MB with transparency)
    for the largest picture accepted (40 megapixels). A process decodes one photo at a time
    (`apps/inventory/images.py`), so the worst case is one peak per worker, however many threads it has:

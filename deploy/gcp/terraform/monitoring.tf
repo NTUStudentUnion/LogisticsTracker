@@ -6,7 +6,7 @@
 #   1. the site: an uptime check asks /api/health (which also asks the database) from several places
 #      and an alert opens when more than one of them fails for a few minutes;
 #   2. the worker: an alert opens when an execution of the worker job fails (the job exits 1 when a
-#      scheduled job or the delivery step raised: AGENTS.md, section 11);
+#      scheduled job or the delivery step raised: backend/apps/notifications/AGENTS.md);
 #   3. the mail: an alert opens when the worker logs that a message "failed for good", that is after
 #      six refused attempts, after which it is only sent again by a manual retry from the outbox.
 #

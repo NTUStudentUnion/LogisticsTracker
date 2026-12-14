@@ -137,7 +137,7 @@ describe("the other places that answer the same paths", () => {
 
   // Caddy's `path` matcher, for the patterns the Caddyfile uses: not case-sensitive, a pattern ending in
   // `*` is a prefix, and any other is the whole path. A bare `/token` therefore does not cover `/token/x`;
-  // `/token/*` has to be listed as well. (Checked against a real Caddy: see AGENTS.md, section 13.)
+  // `/token/*` has to be listed as well. (Checked against a real Caddy: see deploy/gcp/AGENTS.md.)
   const caddyMatches = (patterns: string[], path: string): boolean => {
     const lowered = path.toLowerCase();
     return patterns.some((pattern) =>

@@ -268,7 +268,7 @@ Those migrations (`audit` 0002, and `accounts` 0002 for the person's theme, in t
 exception. From now on every migration must work under the release that is still serving (add first, remove
 in a later release; a new `NOT NULL` column needs `db_default=`), and a test
 (`backend/apps/core/tests/test_migration_safety.py`) refuses the ones that do not, so an upgrade after that
-release should not meet this window. The rule is in `AGENTS.md`, section 7. It matters more on Google Cloud,
+release should not meet this window. The rule is in `backend/AGENTS.md` ("Conventions to follow"). It matters more on Google Cloud,
 where the `migrate` job always runs while the previous revision is serving and a rollback puts old code on the
 new schema ([`gcp/README.md`](gcp/README.md), sections 2 and 3); nothing has been deployed there yet, so nobody
 has met this window on it.
@@ -320,7 +320,7 @@ speaks the Model Context Protocol) look things up and carry out the loan and sto
 themselves**. Each person either signs a Claude connector in (they paste `${PUBLIC_BASE_URL}/api/mcp` into
 Claude, sign in on the tracker's consent screen and choose *Read only* or *Read and act*) or makes an *access
 key* on their own **My profile** page and gives it to the assistant, which sends it in an `Authorization:
-Bearer` header to the same address. The user guide is [`docs/mcp.md`](../docs/mcp.md); the design is in `AGENTS.md` (section 7, "The MCP endpoint").
+Bearer` header to the same address. The user guide is [`docs/mcp.md`](../docs/mcp.md); the design is in `backend/apps/mcp/AGENTS.md` ("The MCP endpoint").
 
 **There is nothing to install or register.** It is part of the `api` service, so there is no extra
 container, no Entra app registration and no Caddy route:
