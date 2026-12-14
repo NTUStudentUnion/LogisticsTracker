@@ -645,6 +645,11 @@ and is not part of the REST API.
   `accounts.logfilters.RedactAccessKeys`, which rewrites `lt_pat_...` in a record to `lt_pat_[removed]`.
   `test_log_redaction.py` covers the filter, the configured handler and the Dockerfile format, and was checked
   to fail without either. Found when the api log was grepped for `lt_pat_` after the verification run.
+  **On Cloud Run this holds for gunicorn's own log only.** Cloud Run itself writes a request log entry for
+  every request (`run.googleapis.com/requests`) with the full URL, query string included, and nothing in the
+  application can change that. A key sent in a URL there is therefore readable by whoever may read the
+  project's logs; the remedy for such a key is the same as for any leaked one, revoke it. (From Cloud Logging's
+  `HttpRequest.requestUrl`, which is documented to include the query portion; not seen in a real project's log.)
 
 ### OAuth sign-in for assistants (`apps/accounts/oauth*.py`, `apps/mcp/oauth_views.py`)
 
@@ -2000,7 +2005,10 @@ erased after 30 days); four secrets (`SECRET_KEY` and the database password gene
 Microsoft client secret and the SMTP password empty containers filled by hand, each with a placeholder first
 version so a revision can start); the runtime, deployer and scheduler service accounts; a Workload Identity pool and provider for GitHub
 Actions; the Cloud Run service and the `migrate` and `worker` jobs; and the Cloud Scheduler job that runs the
-worker every minute. Facts the pipeline depends on:
+worker on `worker_schedule` (every minute by default). Once `alert_email` is set (after the first deploy has
+worked, not before) it also creates monitoring (`monitoring.tf`): an email channel, an uptime check on
+`/api/health` and three alerts (the site not answering, a failed worker execution, an email that "failed for
+good"). Facts the pipeline depends on:
 
 - The repository variables come from **one output**: `terraform output -raw github_repository_variables` prints
   `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`,
@@ -3033,6 +3041,52 @@ Recorded so they can be revisited; none contradict section 2.
 - **The worker schedule is on by default** even though the worker job cannot run the placeholder image: a
   forgotten "paused" flag would silently stop all email, while a few failed executions before the first deploy
   are visible and harmless.
+- **Email queued before the SMTP login is real is lost, so the order of the first deploy matters** (found by an
+  independent review before the first apply). With `EMAIL_TRANSPORT=smtp`, a blank `SMTP_USER` makes Django
+  connect without logging in (`username: SMTP_USER or None`, `backend/config/settings.py`) and a placeholder
+  password makes the login fail; either way the server refuses each message, each refusal is a `TransportError`,
+  and after six attempts the row is `failed` for good. The Terraform description used to say "email stays off";
+  it does not. The defence is ordering and a refusal: nothing can queue mail before somebody signs in (Microsoft
+  sign-in is the only way in, and the Deploy workflow is skipped until the repository variables are set), so
+  the real SMTP password goes into Secret Manager straight after the first apply, **the repository variables are
+  set last**, and `smtp_secret_placeholder = false` is refused while `smtp_username` is blank.
+- **Monitoring is opt-in (`alert_email`) and is enabled after the first deploy.** Nothing in the first design
+  watched the deployment: a failed worker run, an email that failed for good and a site that stopped answering
+  were all silent. `monitoring.tf` adds an uptime check on `/api/health` (it asks the database, from several
+  places, every five minutes) and three alert policies, emailed to one address. It stays off until the address is
+  set because, before the first deploy, the placeholder worker image fails every scheduled run and a custom
+  domain's certificate can take a day, so every alert would be noise. A billing budget is **not** included: it
+  needs rights on the billing account that the account applying the module may not have, and it was declined.
+  The metric and resource types were checked against Google's own metric descriptors; the filters have not been
+  run against a project.
+- **The owner's deployment runs one instance of one worker with four threads** (`gunicorn_workers = 1`,
+  `gunicorn_threads = 4`, `max_instances = 1` in the git-ignored `terraform.tfvars`; the module's defaults are
+  unchanged, so the tests and this file's numbers for them still hold). A review pointed out that on db-f1-micro
+  the defaults give each instance only two concurrent requests while Django serves every asset itself, so one page
+  load can start extra instances. One instance with four threads takes four requests at once, never scales out on
+  a page load, and holds 2 x 1 x 4 + 12 = 20 of the 25 connections during a release. The price is no second
+  instance if that one crashes (Cloud Run starts another) and no more than four requests at a time.
+- **Django keeps serving the SPA's static files** (the owner considered a CDN, a public bucket and doing nothing
+  and chose to leave it). The files are compressed at build time, immutable for a year and held in memory, so a
+  first visit costs a few dozen small requests and a later one almost none, and the photos must stay behind the
+  API anyway. A Google load balancer with Cloud CDN and a backend bucket is the clean upgrade (about $18 a month
+  from Google's list prices, not re-checked; it also replaces the preview-only domain mapping, and moving to it is
+  a DNS change); a public bucket on another origin was rejected because it would change the build, the
+  Content-Security-Policy and CORS and break the "one address, nothing public" design. Firebase Hosting in front
+  was ruled out: it removes every cookie except `__session` from requests it forwards to Cloud Run, which would
+  break the session and CSRF cookies.
+- **GitHub's Free plan cannot gate production, and the owner accepted that.** The organisation is on the Free
+  plan and the repository is private, where branch protection and required reviewers on an environment are not
+  available (the REST API answers `403`, "Upgrade to GitHub Pro or make this repository public"). So anyone with
+  write access to the repository can push to `main` and run code that deploys as the deployer and, through the
+  application, reads the database, the secrets and the photos. The owner chose to stay private and accept it;
+  on 15 Dec 2026 only the owner had write access (the other organisation members have none). The mitigation is
+  to keep write access to people who may deploy. Because an environment without reviewers protects nothing, and
+  because whether a Free private repository's OIDC token carries the `environment` claim at all is not known,
+  `github_environment = null` in the owner's `terraform.tfvars` removes it from the Workload Identity condition
+  (the branch and the repository, by name and numeric ID, still must match). If a deploy is refused on the
+  environment, the workflow's `environment: production` is the next thing to look at. Free private repositories
+  also get only 2,000 Actions minutes a month, and this CI runs seven or more jobs per push.
 - **The rollout is one script, not a column of workflow steps.** `deploy/gcp/release.sh` holds the sequence, the
   checks and the rollback, because that logic (migrate fails: nothing deployed; smoke fails: traffic does not
   move; the live check fails: traffic goes back) is exactly what has to be proved, and workflow YAML can only be
