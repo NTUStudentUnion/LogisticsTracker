@@ -16,8 +16,10 @@ locals {
     "sqladmin.googleapis.com",             # Cloud SQL, and Cloud Run's built-in connection to it
     "secretmanager.googleapis.com",        # the four secrets
     "artifactregistry.googleapis.com",     # the container image repository
-    "cloudscheduler.googleapis.com",       # starts the worker job every minute
+    "cloudscheduler.googleapis.com",       # starts the worker job on its schedule
     "storage.googleapis.com",              # the photo bucket (and the Terraform state bucket)
+    "monitoring.googleapis.com",           # the uptime check and the alerts (monitoring.tf, when alert_email is set)
+    "logging.googleapis.com",              # the service's logs, and the alert on an email that failed for good
   ])
 }
 

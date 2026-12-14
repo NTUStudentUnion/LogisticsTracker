@@ -34,6 +34,22 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # email_from_address  = "logistics@example.edu.sg"
 # initial_admin_email = "first.admin@example.edu.sg"
 
+# Email through an SMTP server instead of Microsoft Graph, for example Amazon SES's SMTP interface. The user name
+# is not secret; the password goes in the secret NAME-smtp-password, never here. Set the user name AND put the
+# real password in the secret before anyone can use the application: until then every message is refused and,
+# after six attempts, marked failed for good.
+# email_transport         = "smtp"
+# smtp_host               = "email-smtp.ap-southeast-1.amazonaws.com"
+# smtp_username           = "AKIAEXAMPLEEXAMPLE"
+# smtp_secret_placeholder = false   # only once the real password is in the secret
+
+# --- Monitoring (off until an address is given) -------------------------------------------------------------
+
+# An uptime check on /api/health and alerts for the site, a failed worker run and an email that failed for good.
+# Set it after the first deploy has worked: before that the placeholder worker image fails every scheduled run.
+# alert_email       = "operations@example.edu.sg"
+# uptime_check_host = null   # the run.app host while a custom domain's certificate is still being issued
+
 # --- Size and cost -------------------------------------------------------------------------------------
 
 # database_tier = "db-f1-micro"   # shared-core: cheapest, no SLA, 25 connections. db-custom-1-3840 for one you rely on.
@@ -53,7 +69,9 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # --- GitHub Actions ------------------------------------------------------------------------------------
 
 # github_branch        = "main"
-# github_environment   = "production"   # the deploy job must say `environment: production`
+# github_environment   = "production"   # the deploy job must say `environment: production`. null drops the rule: on
+#                                       # GitHub's Free plan a private repository has no required reviewers, so the
+#                                       # environment protects nothing there
 # (github_repository_id is above, with the required settings)
 
 # --- Safety ----------------------------------------------------------------------------------------------

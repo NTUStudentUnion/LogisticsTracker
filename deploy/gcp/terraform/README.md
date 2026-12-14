@@ -25,8 +25,9 @@ apply will find anything that is wrong; "What has not been verified" lists what 
 | `service_accounts.tf`, `iam.tf` | The runtime and scheduler accounts, the deployer account, and the deployer's roles. |
 | `workload_identity.tf` | The Workload Identity pool and the GitHub Actions provider, with the attribute condition. |
 | `cloud_run.tf` | The web service, the `migrate` job and the `worker` job, the settings they are given, and the public-access grant. |
-| `scheduler.tf` | The Cloud Scheduler job that starts the worker job (every minute by default), and, with `worker_on_demand`, the runtime account's right to start it too. |
+| `scheduler.tf` | The Cloud Scheduler job that starts the worker job (every minute by default; every 15 minutes with `worker_on_demand`), and, with `worker_on_demand`, the runtime account's right to start it too. |
 | `domain.tf` | An optional custom-domain mapping (off by default). |
+| `monitoring.tf` | Optional, on once `alert_email` is set: an email channel, an uptime check on `/api/health`, and alerts for the site not answering, a failed worker run and an email that failed for good. |
 | `locals.tf` | The addresses, `ALLOWED_HOSTS` and the sizing arithmetic that the checks use. |
 | `outputs.tf` | The values to paste into GitHub, the Microsoft redirect URI and the rest (below). |
 | `tests/` | `terraform test` files that plan the module against mock providers. |
@@ -213,16 +214,18 @@ full description and a validation that says what is accepted, and this table is 
 |---|---|---|---|
 | `microsoft_tenant_id` | `string` | `""` | The Entra directory (tenant) ID (MS_TENANT_ID). |
 | `microsoft_client_id` | `string` | `""` | The Entra app registration's application (client) ID (MS_CLIENT_ID). |
-| `email_from_name` | `string` | `"NTUSU LogisticsTracker"` | The display name on the application's emails (EMAIL_FROM_NAME). |
+| `email_from_name` | `string` | `"NTUSU Logistics Tracker"` | The display name on the application's emails (EMAIL_FROM_NAME). |
 | `email_transport` | `string` | `"graph"` | How email is sent (EMAIL_TRANSPORT): `graph` (Microsoft Graph, a mailbox in the tenant, the `Mail.Send` application permission) or `smtp` (any SMTP server, for example Amazon SES's SMTP interface). Sign-in is Microsoft either way. |
 | `smtp_host` | `string` | `""` | The SMTP server (SMTP_HOST), required for `smtp`. For Amazon SES: `email-smtp.REGION.amazonaws.com`, in the region where the sender is verified. |
 | `smtp_port` | `number` | `587` | The SMTP port (SMTP_PORT), STARTTLS. |
-| `smtp_username` | `string` | `""` | The SMTP user name (SMTP_USER), not a secret. For Amazon SES: the access key ID of the IAM user made for sending. The password is the secret `NAME-smtp-password`. |
+| `smtp_username` | `string` | `""` | The SMTP user name (SMTP_USER), not a secret. For Amazon SES: the access key ID of the IAM user made for sending. The password is the secret `NAME-smtp-password`. Email does **not** stay off while this is blank or the secret holds its placeholder: the server refuses each message, and after six attempts it is marked failed for good (only a manual retry sends it). Fill both before anyone can use the application. `smtp_secret_placeholder = false` is refused without it. |
 | `email_from_address` | `string` | `""` | The sender address (EMAIL_FROM_ADDRESS). With `graph`: a mailbox in the tenant that `Mail.Send` may send as. With `smtp`: an address the SMTP service may send as (Amazon SES: one on a verified domain or a verified address). |
 | `initial_admin_email` | `string` | `""` | The email address invited as the first administrator when the migrate job finds no administrator (INITIAL_ADMIN_EMAIL). |
 | `enable_django_admin` | `bool` | `false` | Serve the Django admin at /django-admin/ (ENABLE_ADMIN): the break-glass way in, to be switched on only while it is needed (`deploy/gcp/README.md`, "If nobody can sign in"). |
 | `mcp_enabled` | `bool` | `true` | Serve the AI assistant endpoint at /api/mcp (MCP_ENABLED). |
 | `mcp_rate_limit_per_minute` | `number` | `120` | Requests per person per minute at /api/mcp, all of a person's access keys together (MCP_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. |
+| `alert_email` | `string` | `""` | Where alerts go. Blank creates no monitoring. Set it **after the first deploy has worked**: before that the placeholder worker image fails every scheduled run, and a custom domain may not have its certificate yet. |
+| `uptime_check_host` | `string` | `null` | The host the uptime check asks. Null is the public address. Set it to the run.app host while a custom domain's certificate is still being issued, then back to null. |
 
 ### Jobs and the worker schedule
 

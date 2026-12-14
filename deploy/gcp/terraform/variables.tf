@@ -683,6 +683,30 @@ variable "mcp_rate_limit_per_minute" {
   }
 }
 
+# --- Monitoring -----------------------------------------------------------------------------------
+
+variable "alert_email" {
+  description = "Where alerts are emailed. Blank (the default) creates no monitoring at all. Set it and the module adds an uptime check on /api/health, an alert when the site stops answering, an alert when a worker execution fails, and an alert when an email has failed for good (monitoring.tf). Turn it on after the first deploy has worked: before that the placeholder worker image fails every scheduled run, and the custom domain may not have its certificate yet, so the alerts would only be noise."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.alert_email == "" || can(regex("^[^@\\s]+@[^@\\s]+$", var.alert_email))
+    error_message = "alert_email must be blank or an email address."
+  }
+}
+
+variable "uptime_check_host" {
+  description = "The host name the uptime check asks (only used with alert_email). Null, the default, is the public address (the custom domain when there is one). While a custom domain's certificate is still being issued (up to a day), set it to the run.app host so the check does not fail for that reason, then set it back to null."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.uptime_check_host == null || can(regex("^[A-Za-z0-9.-]+$", coalesce(var.uptime_check_host, "x")))
+    error_message = "uptime_check_host must be a host name, with no scheme, path or port."
+  }
+}
+
 # --- Cloud Run jobs and Cloud Scheduler -----------------------------------------------------------
 
 variable "jobs_cpu" {

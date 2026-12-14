@@ -372,6 +372,85 @@ run "refuses_a_host_that_is_a_url" {
   expect_failures = [var.smtp_host]
 }
 
+run "there_is_no_monitoring_until_an_alert_address_is_given" {
+  command = plan
+
+  assert {
+    condition     = length(google_monitoring_notification_channel.email) == 0 && length(google_monitoring_uptime_check_config.site) == 0 && length(google_monitoring_alert_policy.site_down) == 0 && length(google_monitoring_alert_policy.worker_failed) == 0 && length(google_monitoring_alert_policy.mail_failed) == 0
+    error_message = "Monitoring must be off by default, so an undeployed project emails nobody."
+  }
+}
+
+run "an_alert_address_turns_on_the_uptime_check_and_three_alerts" {
+  command = plan
+
+  variables {
+    alert_email   = "operations@example.org"
+    custom_domain = "logistics.example.edu.sg"
+  }
+
+  assert {
+    condition     = length(google_monitoring_notification_channel.email) == 1 && google_monitoring_notification_channel.email[0].labels.email_address == "operations@example.org"
+    error_message = "One email channel, to the address given."
+  }
+
+  assert {
+    condition     = google_monitoring_uptime_check_config.site[0].monitored_resource[0].labels.host == "logistics.example.edu.sg" && google_monitoring_uptime_check_config.site[0].http_check[0].path == "/api/health" && google_monitoring_uptime_check_config.site[0].http_check[0].use_ssl
+    error_message = "The uptime check asks the public address's /api/health over TLS."
+  }
+
+  assert {
+    condition     = length(google_monitoring_alert_policy.site_down) == 1 && length(google_monitoring_alert_policy.worker_failed) == 1 && length(google_monitoring_alert_policy.mail_failed) == 1
+    error_message = "Three alerts: the site, the worker and the mail."
+  }
+
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.worker_failed[0].conditions[0].condition_threshold[0].filter, "job_name=\"logistics-tracker-worker\"") && strcontains(google_monitoring_alert_policy.worker_failed[0].conditions[0].condition_threshold[0].filter, "result=\"failed\"")
+    error_message = "The worker alert is about failed executions of the worker job, not of the migrate job."
+  }
+
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.mail_failed[0].conditions[0].condition_matched_log[0].filter, "failed for good after") && strcontains(google_monitoring_alert_policy.mail_failed[0].conditions[0].condition_matched_log[0].filter, "job_name=\"logistics-tracker-worker\"")
+    error_message = "The mail alert matches the worker's 'failed for good' log line."
+  }
+}
+
+run "the_uptime_check_can_ask_another_host" {
+  command = plan
+
+  variables {
+    alert_email       = "operations@example.org"
+    custom_domain     = "logistics.example.edu.sg"
+    uptime_check_host = "logistics-tracker-123456789012.asia-southeast1.run.app"
+  }
+
+  assert {
+    condition     = google_monitoring_uptime_check_config.site[0].monitored_resource[0].labels.host == "logistics-tracker-123456789012.asia-southeast1.run.app"
+    error_message = "uptime_check_host overrides the public address, for the days a certificate is still being issued."
+  }
+}
+
+run "refuses_an_alert_address_that_is_not_an_email" {
+  command = plan
+
+  variables {
+    alert_email = "operations"
+  }
+
+  expect_failures = [var.alert_email]
+}
+
+run "refuses_an_uptime_host_that_is_a_url" {
+  command = plan
+
+  variables {
+    alert_email       = "operations@example.org"
+    uptime_check_host = "https://example.org/health"
+  }
+
+  expect_failures = [var.uptime_check_host]
+}
+
 run "explicit_public_base_url_wins" {
   command = plan
 
