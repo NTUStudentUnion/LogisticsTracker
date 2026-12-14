@@ -343,9 +343,14 @@ variable "photo_noncurrent_retention_days" {
 # --- Secrets ------------------------------------------------------------------------------------
 
 variable "smtp_secret_placeholder" {
-  description = "Put a placeholder in the first version of the SMTP password secret, for the same reason as microsoft_secret_placeholder: a revision cannot reference a secret that has no versions. Add the real SMTP password with `gcloud secrets versions add`, then set this to false and apply. Never set it to false before the real value exists. Only email_transport = \"smtp\" uses the secret; with \"graph\" it stays a placeholder and does no harm."
+  description = "Put a placeholder in the first version of the SMTP password secret, for the same reason as microsoft_secret_placeholder: a revision cannot reference a secret that has no versions. Add the real SMTP password with `gcloud secrets versions add`, then set this to false and apply. Never set it to false before the real value exists. Only email_transport = \"smtp\" uses the secret; with \"graph\" it stays a placeholder and does no harm. While the secret still holds the placeholder the SMTP server refuses every message, and a message is marked failed for good after six refusals (see smtp_username)."
   type        = bool
   default     = true
+
+  validation {
+    condition     = var.email_transport != "smtp" || var.smtp_secret_placeholder || var.smtp_username != ""
+    error_message = "smtp_secret_placeholder = false says the real SMTP password is in the secret, which only works with a user name: set smtp_username as well."
+  }
 }
 
 variable "microsoft_secret_placeholder" {
@@ -623,7 +628,7 @@ variable "smtp_port" {
 }
 
 variable "smtp_username" {
-  description = "The SMTP user name (SMTP_USER). Not a secret. For Amazon SES it is the access key ID of the IAM user made for sending (the matching SMTP password goes in the secret NAME-smtp-password). Blank until it exists: email stays off."
+  description = "The SMTP user name (SMTP_USER). Not a secret. For Amazon SES it is the access key ID of the IAM user made for sending (the matching SMTP password goes in the secret NAME-smtp-password). Email does NOT stay off while this is blank or the secret still holds its placeholder: the application connects without logging in (or with the wrong password), the SMTP server refuses each message, and after six attempts a message is marked failed for good and is only sent again by a manual retry from the outbox. So set the user name and put the real password in the secret before anyone can use the application."
   type        = string
   default     = ""
 

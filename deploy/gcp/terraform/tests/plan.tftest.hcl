@@ -324,6 +324,34 @@ run "refuses_smtp_without_a_host" {
   expect_failures = [var.smtp_host]
 }
 
+run "refuses_a_real_smtp_password_without_a_user_name" {
+  command = plan
+
+  variables {
+    email_transport         = "smtp"
+    smtp_host               = "email-smtp.ap-southeast-1.amazonaws.com"
+    smtp_secret_placeholder = false
+  }
+
+  expect_failures = [var.smtp_secret_placeholder]
+}
+
+run "a_real_smtp_password_with_a_user_name_plans" {
+  command = plan
+
+  variables {
+    email_transport         = "smtp"
+    smtp_host               = "email-smtp.ap-southeast-1.amazonaws.com"
+    smtp_username           = "AKIAEXAMPLEEXAMPLE"
+    smtp_secret_placeholder = false
+  }
+
+  assert {
+    condition     = length(google_secret_manager_secret_version.smtp_password_placeholder) == 0 && local.web_env.SMTP_USER == "AKIAEXAMPLEEXAMPLE"
+    error_message = "With the real password in and a user name set, there is no placeholder and the user name reaches the application."
+  }
+}
+
 run "refuses_an_unknown_email_transport" {
   command = plan
 
