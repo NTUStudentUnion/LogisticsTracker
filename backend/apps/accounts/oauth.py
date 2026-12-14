@@ -41,7 +41,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Exists, Max, OuterRef, Q
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -66,10 +66,15 @@ CONNECTION_LIFETIME = timedelta(days=90)
 MAX_ACTIVE_CONNECTIONS = 10
 
 # Registration is open to anyone who can reach the server (that is what dynamic registration is), so
-# what it will hold is bounded: how many clients exist, how long one that nobody ever used is kept,
-# and how big each is.
+# what it will hold is bounded: how many clients exist, how long one that nobody ever approved is
+# kept, and how big each is. A client a person has connected is never removed to make room.
 MAX_CLIENTS = 5000
-UNUSED_CLIENT_LIFETIME = timedelta(days=30)
+# A real assistant registers and the person approves it within minutes, so a client nobody approved
+# in half a day was abandoned (or is junk) and is removed.
+UNAPPROVED_CLIENT_LIFETIME = timedelta(hours=12)
+# Each registration removes at most this many clients (the expired ones, and, when the table is
+# full, the oldest unapproved ones), so its work stays small whatever is in the table.
+CLIENT_CLEANUP_BATCH = 20
 CLIENT_NAME_MAX_LENGTH = OAuthClient._meta.get_field("name").max_length
 MAX_REDIRECT_URIS = 5
 MAX_REDIRECT_URI_LENGTH = 512
@@ -283,6 +288,27 @@ def clean_client_name(value: object) -> str:
     return text[:CLIENT_NAME_MAX_LENGTH].strip() or DEFAULT_CLIENT_NAME
 
 
+def _unapproved_clients(now):
+    """Clients that may be removed to keep the table small: nobody has ever approved them (no
+    connection, past or present) and no authorisation code of theirs is still in flight."""
+    return OAuthClient.objects.filter(
+        ~Exists(OAuthConnection.objects.filter(client=OuterRef("pk"))),
+        ~Exists(OAuthCode.objects.filter(client=OuterRef("pk"), expires_at__gt=now)),
+    )
+
+
+def _remove_clients(clients, limit: int) -> None:
+    """Delete the oldest `limit` of `clients`. A client whose row somebody holds (a person approving
+    it at this moment: `approve` locks it) is skipped, never waited for."""
+    ids = list(
+        clients.select_for_update(skip_locked=True, of=("self",))
+        .order_by("created_at", "id")
+        .values_list("pk", flat=True)[:limit]
+    )
+    if ids:
+        OAuthClient.objects.filter(pk__in=ids).delete()
+
+
 def register_client(metadata: Mapping) -> OAuthClient:
     """Register an assistant app. Only public clients that use PKCE, and only the details that
     matter (a name and where to send people back to) are kept; anything else is ignored."""
@@ -315,18 +341,29 @@ def register_client(metadata: Mapping) -> OAuthClient:
 
     now = timezone.now()
     with transaction.atomic():
-        OAuthClient.objects.filter(
-            created_at__lt=now - UNUSED_CLIENT_LIFETIME, connections__isnull=True
-        ).delete()
-        if OAuthClient.objects.count() >= MAX_CLIENTS:
-            raise OAuthError(
-                "temporarily_unavailable", "Too many assistants are registered. Try later.", 503
-            )
-        return OAuthClient.objects.create(
-            client_id=secrets.token_urlsafe(24),
-            name=clean_client_name(metadata.get("client_name")),
-            redirect_uris=cleaned,
+        _remove_clients(
+            _unapproved_clients(now).filter(created_at__lt=now - UNAPPROVED_CLIENT_LIFETIME),
+            CLIENT_CLEANUP_BATCH,
         )
+        total = OAuthClient.objects.count()
+        if total >= MAX_CLIENTS:
+            # Full: make room by removing the oldest clients nobody has approved, so that filling
+            # the table with junk cannot keep a real assistant from registering. Only when every
+            # client is in use is the answer "try later".
+            room = min(total - MAX_CLIENTS + 1, CLIENT_CLEANUP_BATCH)
+            _remove_clients(_unapproved_clients(now), room)
+        client = None
+        if OAuthClient.objects.count() < MAX_CLIENTS:
+            client = OAuthClient.objects.create(
+                client_id=secrets.token_urlsafe(24),
+                name=clean_client_name(metadata.get("client_name")),
+                redirect_uris=cleaned,
+            )
+    if client is None:  # raised after the commit, so the clearing that was done is kept
+        raise OAuthError(
+            "temporarily_unavailable", "Too many assistants are registered. Try later.", 503
+        )
+    return client
 
 
 # --- The authorisation request and the person's answer ------------------------------------------
@@ -400,6 +437,13 @@ def approve(user: User, request: AuthorizationRequest, scope: str) -> str:
     if scope not in TokenScope.values:
         raise DomainError("Choose either read only or read and act.", code="bad_scope")
     User.objects.select_for_update().get(pk=user.pk)  # two approvals made together count once
+    # Hold the client's row, so that registration cannot remove an unapproved client from under
+    # this approval (it skips a row that is held); one removed a moment ago is refused cleanly.
+    if not OAuthClient.objects.select_for_update().filter(pk=request.client.pk).first():
+        raise DomainError(
+            "This assistant is no longer registered. Start again from the assistant.",
+            code="unknown_client",
+        )
     others, _ = connection_count(user, request)
     if others >= MAX_ACTIVE_CONNECTIONS:
         raise Conflict(

@@ -122,7 +122,7 @@ key's. Only how it is obtained and how long it lasts differ.
 
 | File | Role |
 |---|---|
-| `models.py` | `OAuthClient` (an assistant that registered itself: name, redirect URIs, last used), `OAuthConnection` (one person's consent for one client: `scope`, an eight-character stable `prefix` that names it in the audit log, `refresh_hash` and `previous_refresh_hash`, `expires_at`, `revoked_at`) and `OAuthCode` (a single-use authorisation code, hashed). `AccessToken.connection` is a nullable FK; an OAuth access token is an `AccessToken` row that has one. |
+| `models.py` | `OAuthClient` (an assistant that registered itself: name, redirect URIs; it has no "last used" field, and whether a client was ever approved is read from its connections), `OAuthConnection` (one person's consent for one client: `scope`, an eight-character stable `prefix` that names it in the audit log, `refresh_hash` and `previous_refresh_hash`, `expires_at`, `revoked_at`) and `OAuthCode` (a single-use authorisation code, hashed). `AccessToken.connection` is a nullable FK; an OAuth access token is an `AccessToken` row that has one. |
 | `oauth.py` | **All the rules**, so the web page and the protocol views cannot disagree: the discovery documents, redirect rules, `register_client`, `parse_authorization_request`, `approve` / `deny`, `exchange_code`, `refresh`, `disconnect`, `revoke_by_token`, `listed_connections`. Secrets live in memory here only; the functions that hold them carry `@sensitive_variables()`. |
 | `oauth_api.py` | The consent screen's API, session sign-in only: `GET`/`POST /api/v1/oauth/authorization/` and `GET /api/v1/me/connections/`, `DELETE /api/v1/me/connections/{id}/` (`backend/AGENTS.md`, API conventions). |
 | `apps/mcp/oauth_views.py` | The endpoints an assistant itself calls, plain Django like the MCP view: the two discovery documents, `POST /api/oauth/register`, `POST /api/oauth/token`, `POST /api/oauth/revoke`. They answer `404` when `MCP_ENABLED` is off. |
@@ -141,9 +141,16 @@ key's. Only how it is obtained and how long it lasts differ.
    `mcp:act`, `authorization_response_iss_parameter_supported`, and `service_documentation` (the tutorial).
    Every address is built from `settings.PUBLIC_BASE_URL`, never from the request's `Host`.
 3. **Registration** (RFC 7591) is open, which is what dynamic registration is, so it is bounded: a global
-   limit of 60 registrations a minute (`ratelimit.charge_shared`), at most 5000 clients, a client nobody ever
-   used is pruned after 30 days, at most five redirect URIs of 512 characters each, a body of at most 16 KB
-   (`411` without `Content-Length`, `413` over). A client proves nothing about who it is, and the consent
+   limit of 60 registrations a minute (`ratelimit.charge_shared`), at most 5000 clients, at most five redirect
+   URIs of 512 characters each, a body of at most 16 KB (`411` without `Content-Length`, `413` over). **Filling
+   the table with junk cannot lock real assistants out** (`register_client`): a client that nobody ever approved
+   (no connection, past or present, and no authorisation code still in flight) is removed after 12 hours
+   (`UNAPPROVED_CLIENT_LIFETIME`), and when the table is full the oldest such clients are removed to make room.
+   A client a person has connected is never removed this way. Each registration deletes at most
+   `CLIENT_CLEANUP_BATCH` (20) clients, so its work stays small however full the table is; `503` is answered
+   only when every client is in use. The clearing is committed even when the answer is `503`. `approve` locks the
+   client's row and the clearing skips a locked row, so a client cannot vanish from under an approval (one
+   removed a moment earlier is refused with `unknown_client`). A client proves nothing about who it is, and the consent
    screen says so: it shows the name the client gave and **where the answer goes**.
 4. **Redirect rules** (`clean_redirect_uri`): `https` to any host; `http` only to a loopback address (the
    port may vary, RFC 8252); an app's own scheme (`cursor://`, `vscode://`) except a denylist (`javascript`,

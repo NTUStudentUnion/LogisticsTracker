@@ -215,10 +215,22 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   it keeps the safe default in the person's hands rather than in a client's.
 - **Open dynamic registration, bounded.** Claude's connector registers itself (RFC 7591), so registration has
   to be open, and an open endpoint that stores rows is a way to fill the database. It is limited globally
-  (60 a minute, 5000 rows, unused ones pruned after 30 days, small bodies) rather than per caller, because
+  (60 a minute, 5000 rows, small bodies) rather than per caller, because
   behind Cloud Run's front end the caller's address is not one to trust. Only public clients and only PKCE
   `S256` exist: there is no client secret to leak, and a client that cannot do PKCE is refused. What the
   screen shows is the **destination of the answer** next to the name, because a name proves nothing.
+- **A full registration table makes room instead of refusing.** The first version pruned only unapproved clients
+  older than 30 days and answered `503` at the cap, so one caller at the allowed 60 a minute filled the 5000 rows
+  in about 85 minutes and nobody could register an assistant for up to a month (existing connections kept
+  working). Now a client nobody ever approved (no connection, past or present, and no unexpired authorisation
+  code) is kept for 12 hours (a person approves within minutes; half a day covers a tab left open) and, at the
+  cap, the oldest such clients are removed to make room, so junk is evicted before anything real and a client
+  somebody has connected is never touched. `503` remains for the case where every client is in use. The work is
+  bounded (at most 20 deletions a registration, no unbounded `DELETE`), and no column was needed: "ever
+  approved" is a question about the client's connections. (The documents used to list an `OAuthClient.last_used_at`
+  that the model never had; they were corrected.) A flood still costs the oldest *unapproved* clients 83 minutes
+  after registering at the allowed rate, which is the point where a real assistant that has registered but not yet
+  been approved could be removed; it then registers again.
 - **Reuse is punished.** A code presented twice, or a refresh token used after it was replaced, revokes the
   connection (RFC 6819, 9700): a copied secret is far more likely than a client that retried on purpose, and
   the person simply signs in again. The refresh token is replaced on every use, and the previous one is the

@@ -13,6 +13,8 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from freezegun import freeze_time
 
@@ -180,21 +182,169 @@ class TestRegistration:
             logo_uri="https://claude.ai/logo.png",  # details that do not matter are ignored
         )
 
-    def test_a_client_nobody_used_is_forgotten_after_a_month_but_a_used_one_is_kept(self, member):
+    def test_a_client_nobody_approved_is_forgotten_after_half_a_day_but_a_used_one_is_kept(
+        self, member
+    ):
         stale, used = register("Stale"), connect(member)[2]
-        old = timezone.now() - oauth.UNUSED_CLIENT_LIFETIME - timedelta(days=1)
-        OAuthClient.objects.update(created_at=old)
+        recent = register("Recent")
+        OAuthClient.objects.filter(pk__in=[stale.pk, used.pk]).update(
+            created_at=timezone.now() - oauth.UNAPPROVED_CLIENT_LIFETIME - timedelta(minutes=1)
+        )
         register("Fresh")
-        assert set(OAuthClient.objects.values_list("name", flat=True)) == {used.name, "Fresh"}
+        assert set(OAuthClient.objects.values_list("name", flat=True)) == {
+            used.name,
+            recent.name,
+            "Fresh",
+        }
         assert not OAuthClient.objects.filter(pk=stale.pk).exists()
 
-    def test_the_table_is_bounded(self, monkeypatch):
-        monkeypatch.setattr(oauth, "MAX_CLIENTS", 2)
-        register()
-        register()
+    def test_a_client_whose_connection_was_ended_is_still_never_removed(self, member):
+        _, _, client = connect(member)
+        connection = OAuthConnection.objects.get()
+        oauth.disconnect(connection, member)
+        OAuthClient.objects.update(created_at=timezone.now() - timedelta(days=400))
+        register("Fresh")
+        assert OAuthClient.objects.filter(pk=client.pk).exists()
+
+
+def fill_with_junk(count, *, start=None):
+    """`count` clients nobody approved, oldest first (a minute apart, ending an hour ago unless
+    `start` says where they begin)."""
+    start = start or timezone.now() - timedelta(minutes=count) - timedelta(hours=1)
+    return OAuthClient.objects.bulk_create(
+        OAuthClient(
+            client_id=f"junk-{number}-{secrets.token_hex(4)}",
+            name=f"Junk {number}",
+            redirect_uris=[CALLBACK],
+            created_at=start + timedelta(minutes=number),
+        )
+        for number in range(count)
+    )
+
+
+class TestARegistrationFloodCannotLockOthersOut:
+    @pytest.fixture(autouse=True)
+    def a_small_table(self, monkeypatch):
+        monkeypatch.setattr(oauth, "MAX_CLIENTS", 10)
+
+    def test_a_full_table_of_junk_still_admits_a_new_registration(self):
+        junk = fill_with_junk(10)
+        client = register("Real")
+        assert OAuthClient.objects.count() == 10  # room was made, not added to
+        assert OAuthClient.objects.filter(pk=client.pk).exists()
+        assert not OAuthClient.objects.filter(pk=junk[0].pk).exists()  # the oldest went
+        assert OAuthClient.objects.filter(pk=junk[1].pk).exists()
+
+    def test_it_goes_on_working_registration_after_registration(self):
+        fill_with_junk(10)
+        names = [register(f"Real {number}").name for number in range(25)]
+        assert OAuthClient.objects.count() == 10
+        assert set(names[-10:]) <= set(OAuthClient.objects.values_list("name", flat=True))
+
+    def test_a_connected_client_survives_and_so_does_one_with_a_code_in_flight(self, member):
+        connected = connect(member)[2]
+        in_flight = register("Mid-approval")
+        oauth.approve(member, request_for(in_flight, pkce()[1]), "read")  # code not yet traded
+        OAuthClient.objects.filter(pk__in=[connected.pk, in_flight.pk]).update(
+            created_at=timezone.now() - timedelta(days=400)  # the oldest of all
+        )
+        fill_with_junk(8)
+        register("Real")
+        assert OAuthClient.objects.filter(pk=connected.pk).exists()
+        assert OAuthClient.objects.filter(pk=in_flight.pk).exists()
+        assert not OAuthClient.objects.filter(name="Junk 0").exists()  # junk made the room
+
+    def test_a_client_whose_code_expired_unused_can_be_removed_again(self, member):
+        abandoned = register("Abandoned")
+        oauth.approve(member, request_for(abandoned, pkce()[1]), "read")
+        fill_with_junk(9)
+        OAuthClient.objects.filter(pk=abandoned.pk).update(
+            created_at=timezone.now() - timedelta(hours=3)  # the oldest, but not yet expired
+        )
+        with freeze_time(timezone.now() + oauth.CODE_LIFETIME + timedelta(seconds=1)):
+            register("Real")
+        assert not OAuthClient.objects.filter(pk=abandoned.pk).exists()
+
+    def test_the_answer_is_503_only_when_every_client_is_in_use(self, member):
+        for number in range(10):
+            connect(
+                member if number == 0 else _another_user(number),
+                register(f"In use {number}"),
+            )
+        assert OAuthClient.objects.count() == 10
+        with pytest.raises(oauth.OAuthError) as raised:
+            register()
+        assert raised.value.status == 503 and raised.value.error == "temporarily_unavailable"
+        assert OAuthClient.objects.count() == 10
+
+    def test_the_answer_is_503_when_the_only_unapproved_clients_have_codes_in_flight(self, member):
+        for number in range(10):
+            client = register(f"Mid {number}")
+            oauth.approve(member, request_for(client, pkce()[1]), "read")
         with pytest.raises(oauth.OAuthError) as raised:
             register()
         assert raised.value.status == 503
+
+    def test_a_few_connected_clients_among_the_junk_do_not_stop_it(self, member):
+        connect(member)
+        fill_with_junk(9)
+        register("Real")
+        assert OAuthClient.objects.count() == 10
+        assert OAuthClient.objects.filter(name="Claude").exists()
+
+
+def _another_user(number):
+    from apps.accounts.models import User
+
+    role = Role.objects.get(name="Committee Member")
+    return User.objects.create_user(f"person{number}@example.com", f"Person {number}", role=role)
+
+
+class TestRegistrationWorkIsBounded:
+    def test_expired_clients_are_cleared_a_batch_at_a_time(self, monkeypatch):
+        monkeypatch.setattr(oauth, "CLIENT_CLEANUP_BATCH", 5)
+        fill_with_junk(12, start=timezone.now() - timedelta(days=30))
+        register("One")
+        assert OAuthClient.objects.count() == 12 - 5 + 1  # five went, one came
+        register("Two")
+        assert OAuthClient.objects.count() == 12 - 10 + 2
+        register("Three")
+        assert not OAuthClient.objects.filter(name__startswith="Junk").exists()
+        assert OAuthClient.objects.count() == 3
+
+    def test_a_registration_deletes_at_most_one_batch_even_with_a_huge_backlog(self, monkeypatch):
+        monkeypatch.setattr(oauth, "CLIENT_CLEANUP_BATCH", 3)
+        monkeypatch.setattr(oauth, "MAX_CLIENTS", 4)
+        fill_with_junk(40, start=timezone.now() - timedelta(days=30))  # far over the (lowered) cap
+        with pytest.raises(oauth.OAuthError) as raised:
+            register()  # 3 expired go, then 3 more are evicted: still over the cap
+        assert raised.value.status == 503
+        assert OAuthClient.objects.count() == 40 - 3 - 3
+
+    def test_the_number_of_queries_does_not_depend_on_what_is_in_the_table(self, monkeypatch):
+        def queries_for_one_registration():
+            with CaptureQueriesContext(connection) as captured:
+                register("Real")
+            return len(captured)
+
+        monkeypatch.setattr(oauth, "MAX_CLIENTS", 20)
+        fill_with_junk(20)
+        small = queries_for_one_registration()
+        OAuthClient.objects.all().delete()
+        monkeypatch.setattr(oauth, "MAX_CLIENTS", 400)
+        fill_with_junk(400)
+        assert queries_for_one_registration() == small
+
+
+class TestApprovingAClientThatWentAway:
+    def test_it_is_refused_cleanly_rather_than_failing(self, member):
+        client = register("Gone")
+        asked = request_for(client, pkce()[1])
+        client.delete()
+        with pytest.raises(DomainError) as raised:
+            oauth.approve(member, asked, "read")
+        assert raised.value.code == "unknown_client"
+        assert OAuthCode.objects.count() == 0
 
 
 class TestRedirectAddresses:
