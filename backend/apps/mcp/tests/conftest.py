@@ -6,7 +6,6 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from django.core.cache import cache
 from django.test import Client
 
 from apps.accounts import services
@@ -22,14 +21,6 @@ from apps.storage import services as storage_services
 ENDPOINT = "/api/mcp"
 MODERN = protocol.LATEST_VERSION
 LEGACY = "2025-06-18"
-
-
-@pytest.fixture(autouse=True)
-def clean_cache():
-    """The rate limit counts in the cache, so no test may inherit another's requests."""
-    cache.clear()
-    yield
-    cache.clear()
 
 
 def modern(method: str, params: dict | None = None, *, request_id: Any = 1) -> dict:

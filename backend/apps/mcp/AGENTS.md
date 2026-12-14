@@ -18,7 +18,9 @@ status code or a setting changes, change it there too.
 |---|---|
 | `views.py` | `mcp_endpoint`, the plain-Django, CSRF-exempt view. It decides whether a request may be served at all (kill switch, `Origin`, method, bearer key, rate limit, body bounds, in that order), hands the parsed body to `protocol.handle` with an `McpServer`, and writes the JSON response. |
 | `origin.py` | `is_allowed(header)`: which `Origin` a request may carry. |
-| `ratelimit.py` | `charge(user_id, cost)`: the per-person (the key's owner, so all of their keys together) fixed-window count in Django's cache; returns the seconds to wait, or `None`. |
+| `ratelimit.py` | `charge(user_id, cost)`: the per-person (the key's owner, so all of their keys together) fixed-window count, one atomic upsert into the `RateCounter` table (shared by every instance, committed by itself); returns the seconds to wait, or `None`. `charge_shared(bucket, limit)` is the same for the open OAuth registration endpoint. |
+| `models.py`, `migrations/` | `RateCounter` (`key`, `bucket`, `hits`): one row per limit, moved to the next window in place. Written only by `ratelimit.py`. |
+| `jobs.py` | `housekeeping-rate-limits` (daily): deletes counters untouched for a day. |
 | `urls.py` | `api/mcp` **and** `api/mcp/`, both straight to the view (a redirect would drop the POST and its `Authorization` header). Included at the root of `config/urls.py`, outside `/api/v1/`. |
 | `protocol.py` | JSON-RPC 2.0 and the MCP envelope, **no Django imports**: `parse(raw)`, `handle(payload, server, transport, report_error=)` returning a `Reply(status, body)`. It asks a small `Server` interface (identity, instructions, `list_tools`, `call_tool`) for everything application-specific. Unit tested in `tests/test_protocol.py`. |
 | `registry.py` | `ToolSpec`, the `@tool(...)` decorator, `REGISTRY`, `ToolContext`, and `refusal(spec, token)`, the one rule for who may use a tool (used by both `tools/list` and `tools/call`). A malformed spec raises `ImproperlyConfigured` at start-up. |
@@ -56,18 +58,35 @@ is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_n
    function.
 5. **Rate limit** (`ratelimit.py`). `MCP_RATE_LIMIT_PER_MINUTE` requests **per person** (the owner of the
    key, `token.user_id`; a batch costs one per message, capped at the batch limit), in a fixed 60-second
-   window in Django's cache: `429` with `Retry-After`. It is per person and not per key because a key acts
+   window counted in PostgreSQL (below): `429` with `Retry-After`. It is per person and not per key because a key acts
    as its owner and a person may hold ten, so a per-key count would give someone with ten keys ten
    allowances (and a hijacked or looping assistant could simply be given more keys); all of a person's keys,
    whatever their access, share one allowance and two people never do. Only calls with a valid key are
    charged, so junk cannot use up a person's allowance, and a refused call still counts, so a loop that
-   ignores `429` stays refused. **It is a backstop, not a quota:** the default cache is each process's own
-   memory, so the production image's gunicorn workers (one or two per instance) each count separately (a person may make
-   about that many times the limit), a restart forgets the counts, and a Cloud Run deployment adds instances. A
-   shared `CACHES` backend makes it exact; nothing else here changes. **It fails open:** if the cache raises
-   (a shared cache that is down), the call is served and a warning is logged (the kind of error and the
-   person's id, nothing a client sent), because a backstop must not be what takes the endpoint down.
-   Everything else still holds while it is out.
+   ignores `429` stays refused. **Where it counts.** The count is in the database (`RateCounter`, one row per
+   person, moved to the next window in place), **not** in Django's cache: the default cache is a process's
+   own memory, which on Cloud Run is one instance's, so every instance counted separately and the count was
+   forgotten whenever the service scaled to zero. The database is what every instance shares, and there is
+   no Redis. So a person has `MCP_RATE_LIMIT_PER_MINUTE` requests a minute **in total, however many
+   instances and workers there are, and across restarts**. Each charge is **one atomic statement**
+   (`INSERT ... ON CONFLICT DO UPDATE ... RETURNING`, so concurrent calls never lose one another's counts,
+   unlike a cache's read-then-write `incr`), costing one short write per charged request. **It commits by
+   itself:** the view is `non_atomic_requests` and opens its transaction only around `protocol.handle` (the
+   tools), so the charge is made in autocommit on the connection the request already has: its row lock is
+   released at once (a charge made inside the request's transaction would hold the person's counter until
+   the end of a slow tool call and queue their parallel calls behind it, the trap `last_used_at` avoids by
+   other means) and a request that fails and rolls back keeps its charge. The tools' own work is
+   unchanged: one transaction, rolled back by an error that escapes it. No second connection is opened
+   (each gunicorn thread pins one of the few Cloud SQL allows). The OAuth registration route is made
+   `non_atomic_requests` in `urls.py` for the same reason. **It is still a backstop, not a quota:** a fixed
+   window lets a client use the limit at the end of one minute and again at the start of the next (a burst
+   of up to twice the limit), and it is the server's clock. **It fails open:** if the count cannot be made
+   (the database is unreachable, the table is missing), the call is served and a warning is logged (the
+   kind of error and the person's id, nothing a client sent), because a backstop must not be what takes the
+   endpoint down. Everything else still holds while it is out. The table is new in `mcp` 0001, a
+   `CreateModel`, which the previous release neither reads nor writes, so it is safe while that release is
+   still serving; a rolled-back revision simply ignores it. Counters untouched for a day are removed by
+   the daily `housekeeping-rate-limits` job.
 6. **Body.** A `Content-Length` is required (`411`; Django reads nothing from a chunked upload, which
    would look like an empty body and be reported as bad JSON). Over 1 MiB is `413` **before** anything is
    read, and the read itself is bounded again. Unparseable JSON is `400` with `-32700`.
@@ -270,8 +289,8 @@ OSC staff can do is everything staff can: and nothing in the endpoint limits it 
   made for outsiders. The tool descriptions say where the text goes (`EMAILED`), and the person is told to
   read each change first. A member's key can also send one email to the whole OSC team per request.
 - **Speed.** The only brake is the per-person rate limit (all of a person's keys share it, so more keys do
-  not buy more speed), which counts reads and writes alike, per process (about 120 a minute times three
-  workers). A steered staff key can approve, reject or hand over every
+  not buy more speed), which counts reads and writes alike (120 a minute in total by default, shared by every
+  instance). A steered staff key can approve, reject or hand over every
   open record, with their emails, in a minute or two. There is no separate, lower budget for writes (see
   `docs/decisions.md`).
 - **No trace of reads.** Read tools write nothing to the audit log (only the tool name, key id, write
@@ -378,8 +397,13 @@ entries that must be equal before and after. `tests/test_tools_storage_writes.py
     `CONTENT_LENGTH`. `issue_key(user, scope, name)` makes a key and returns `(token, secret)`,
     `make_server(user, scope)` the `McpServer` it would get, and `temp_tool(**overrides)` registers a
     throwaway tool and removes it afterwards, so the guard tests that walk `REGISTRY` see only real tools. An
-    autouse fixture clears the cache, because the rate limit counts there; use `freezegun` and
-    `settings.MCP_RATE_LIMIT_PER_MINUTE` for limit tests. A test that sends a hostile `Host` must also set
+    rate limit counts in the `RateCounter` table, so a test that is rolled back leaves no counts behind; use
+    `freezegun` and `settings.MCP_RATE_LIMIT_PER_MINUTE` for limit tests (`test_ratelimit.py`).
+    `test_ratelimit_transactions.py` runs the limit with real connections (threads, PostgreSQL,
+    `django_db(transaction=True)`): the charge is committed and holds no lock while a tool call is still
+    running, the registration charge likewise, concurrent charges are all counted and exactly the limit is let
+    through. Checked by mutation: removing `non_atomic_requests` from the view and from the registration
+    route fails the first, the exemption test and the registration test. A test that sends a hostile `Host` must also set
     `settings.ALLOWED_HOSTS`, or Django refuses it before the view runs and the test proves nothing.
   - **Protocol and HTTP.** `test_protocol.py` needs no database; `test_http.py` goes through the URL
     configuration, so the CSRF exemption, the order of the checks and the headers are tested as a client

@@ -234,7 +234,7 @@ environment). Ways to cut access, from narrow to wide:
    and connections stay valid and work again when it is switched back; the web app, the consent API and the
    Profile page are unaffected, so a person can still disconnect).
 
-The rate limit is per gunicorn worker, see "What the HTTP view does". Whether a key is valid is stored in the
+The rate limit is counted in the database and shared by every instance, see `backend/apps/mcp/AGENTS.md`. Whether a key is valid is stored in the
 database, so restoring a backup restores the keys as they were then: a key revoked after the backup was taken
 works again. `api` logs one INFO line per tool call (tool name, the key's id, write or not, failed or not) and
 never an argument, a result or a key.

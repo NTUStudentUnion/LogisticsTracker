@@ -392,12 +392,12 @@ than is stored or skip a step, and a refused step changes nothing. It tells the 
 - **Speed:** by default 120 requests a minute for each person (a batch counts one per message), then the
   server answers `429` and says how many seconds to wait. All of your keys share that one allowance, so a
   second key does not give you more, and an assistant on one key can use up what another is waiting for.
-  The limit is counted separately in each of the
-  API's worker processes (the Google Cloud deployment runs one or two per instance, and
-  there can be several instances), so you can reach a few times that; it is there to stop a looping
+  The count is kept in the database, so it is the same
+  whichever of the server's processes answers you and it survives a restart; it is a fixed one-minute window,
+  so a burst of up to twice the limit is possible across a boundary. It is there to stop a looping
   assistant, not to meter use. Reading and changing share the one allowance: there is no lower limit for
   changes, so it does not slow a key that has been stolen or steered (see
-  [Keeping it safe](#keeping-it-safe)). If the cache that holds the counts is unavailable, the limit is
+  [Keeping it safe](#keeping-it-safe)). If the counts cannot be kept (the database is unavailable), the limit is
   skipped rather than refusing every request.
 - **Repeating a request.** Asking for a loan or a storage item, and recording a return, makes a new record
   every time they are called. If the assistant loses the reply and tries again, you could get two. It is

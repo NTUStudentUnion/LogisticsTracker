@@ -313,18 +313,29 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   app) plus loopback only under `DEBUG`, so production cannot be opened to localhost by accident. A
   browser-based client hosted elsewhere is refused on purpose; the endpoint is for desktop and server-side
   clients.
-- The rate limit is a fixed window in Django's cache rather than a table or a new dependency. It is
-  cheap (two cache operations a request) and per process, and says so: the owner asked for a backstop
-  against a looping assistant, not a quota. Refused requests still count, and only authenticated ones
-  are charged. It fails open when the cache is down (a backstop must not be what takes the feature down).
+- The rate limit is a fixed window, a backstop and not a quota (the owner asked for a protection against a
+  looping assistant). It was first a count in Django's cache, cheap but per process; on Cloud Run that means
+  per instance and forgotten at scale-to-zero, so it meant little. It is now **a row per limit in PostgreSQL**
+  (`RateCounter`), the one thing every instance shares and no new service (the owner does not want Redis).
+  Django's database cache backend was not used: its `incr` is a read followed by a write (concurrent calls
+  lose counts) and it goes through the request's connection and transaction. One `INSERT ... ON CONFLICT DO
+  UPDATE ... RETURNING` is atomic and moves the row to a new window in place, so the table never holds more
+  rows than there are limits. To keep the charge out of the request's transaction without a second
+  connection (each gunicorn thread pins one of the 25 a small Cloud SQL instance allows) the MCP view is
+  exempt from `ATOMIC_REQUESTS` and opens its transaction around the tool call only, so the charge commits
+  by itself in autocommit: no row lock is held while a slow tool runs (parallel calls from one person do not
+  queue) and a request that fails and rolls back keeps its charge (a loop of failing calls is still limited).
+  The cost is one short write per call. Refused requests still count, and only authenticated ones are
+  charged. It fails open when the count cannot be made (a backstop must not be what takes the feature down).
   It counts **per person** (the key's owner), not per key: a person may hold ten keys, and a per-key count
   gave ten allowances (so a hijacked or looping assistant only had to be handed more keys).
 - **No separate, lower rate limit for write tools** (a review suggested one; not built). The limiter runs in
   the view before the body is parsed, so it does not yet know whether a call is a write; a second budget
-  would have to be charged in `call_tool`. It would still be per process, so a hijacked key would get
-  about three times it, which is a smaller reduction than it looks. The honest answer is the documented
-  worst case (`backend/apps/mcp/AGENTS.md`, "What a stolen or steered key can do") and the kill switches (revoke, deactivate,
-  `MCP_ENABLED`). Revisit it together with a shared `CACHES` backend, when a write budget would be exact.
+  would have to be charged in `call_tool` (inside the request's transaction, which the shared count avoids on
+  purpose). The count is now shared, so a write budget would be exact, but it would still be a fixed window
+  and an extra write per write call. The honest answer is the documented worst case
+  (`backend/apps/mcp/AGENTS.md`, "What a stolen or steered key can do") and the kill switches (revoke,
+  deactivate, `MCP_ENABLED`). Revisit it if a lower budget for changes is wanted.
 - `last_used_at` is written after the request commits, not inside it: the conditional `UPDATE` takes the
   key row's lock, and a long tool call would otherwise hold it until the end, making a revoke wait. The
   write itself skips a row that someone else holds (`SKIP LOCKED`) instead of queueing behind it, because

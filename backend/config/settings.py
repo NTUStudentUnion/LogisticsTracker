@@ -270,8 +270,8 @@ def _mcp_rate_limit() -> int:
 # The kill switch: when false, /api/mcp answers 404 as if it did not exist (keys stay valid).
 MCP_ENABLED = _mcp_enabled()
 # Requests per person per minute, all of a person's access keys together (a batch counts one per
-# message); 0 turns the limit off. It is counted in the process's own memory, so with several
-# workers the real ceiling is a multiple.
+# message); 0 turns the limit off. It is counted in the database (apps/mcp/ratelimit.py), so
+# every worker and instance shares one count.
 MCP_RATE_LIMIT_PER_MINUTE = _mcp_rate_limit()
 
 

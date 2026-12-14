@@ -10,6 +10,7 @@ import logging
 from datetime import timedelta
 
 import pytest
+from django.db import OperationalError
 from django.test import Client
 from django.utils import timezone
 from freezegun import freeze_time
@@ -20,6 +21,7 @@ from apps.audit.models import AuditEntry
 from apps.catalog.models import Committee
 from apps.core.exceptions import DomainError
 from apps.mcp import protocol, ratelimit, views
+from apps.mcp.models import RateCounter
 from apps.mcp.tests.conftest import ENDPOINT, LEGACY, MODERN, legacy, modern, modern_headers
 
 pytestmark = pytest.mark.django_db
@@ -1016,55 +1018,40 @@ def test_the_limit_is_checked_before_the_body_is_read(mcp, secret, limit):
         assert mcp(secret, raw=b" " * (views.MAX_BODY_BYTES + 1)).status == 429
 
 
-class FlakyCache:
-    """The real cache, except that the named operations raise, as an unreachable Redis would."""
-
-    def __init__(self, fail: set[str]) -> None:
-        from django.core.cache import cache
-
-        self._real, self._fail = cache, fail
-
-    def __getattr__(self, name):
-        if name not in self._fail:
-            return getattr(self._real, name)
-
-        def fail(*args, **kwargs):
-            raise ConnectionError("cache backend unreachable: secret-host.internal:6379")
-
-        return fail
-
-
-DOWN = {"add", "incr", "set"}
-
-
-@pytest.mark.parametrize("down", [{"add"}, {"incr"}, DOWN])
-def test_a_cache_that_is_down_does_not_take_the_endpoint_down_with_it(
-    mcp, secret, limit, monkeypatch, caplog, down
+def test_a_count_that_cannot_be_made_does_not_take_the_endpoint_down_with_it(
+    mcp, secret, limit, monkeypatch, caplog
 ):
-    """The limit is a backstop, so it fails open: the call is served and a warning says why."""
+    """The limit is a backstop, so it fails open: the call is served and a warning says why. The
+    failure is a real one: the statement names a table that does not exist."""
     limit(1)  # a limit the second call would certainly hit if it were being counted
-    monkeypatch.setattr(ratelimit, "cache", FlakyCache(down))
+    monkeypatch.setattr(RateCounter._meta, "db_table", "mcp_no_such_table")
     with caplog.at_level(logging.WARNING):
         statuses = [mcp(secret, WHOAMI).status for _ in range(3)]
     assert statuses == [200, 200, 200]
-    assert "MCP rate limit not applied, the cache is unavailable" in caplog.text
+    assert "MCP rate limit not applied, the count could not be made" in caplog.text
     assert "user=" in caplog.text
-    # what went wrong is named by its kind only: no message (it may carry a host name) and no key
-    assert "ConnectionError" in caplog.text
-    assert "secret-host" not in caplog.text and secret not in caplog.text
+    # what went wrong is named by its kind only: no message (it may carry a host or a table name)
+    # and no key
+    assert "ProgrammingError" in caplog.text
+    assert "mcp_no_such_table" not in caplog.text and secret not in caplog.text
 
 
-def test_charge_gives_no_wait_when_the_cache_raises(monkeypatch, settings):
+def test_charge_gives_no_wait_when_the_database_raises(monkeypatch, settings):
     settings.MCP_RATE_LIMIT_PER_MINUTE = 1
-    monkeypatch.setattr(ratelimit, "cache", FlakyCache(DOWN))
+
+    def broken(*args):
+        raise OperationalError("connection to server at db.internal failed")
+
+    monkeypatch.setattr(ratelimit, "_count", broken)
     assert ratelimit.charge(7, 5) is None
+    assert ratelimit.charge_shared("anything", 1) is None
 
 
-def test_the_limit_works_again_as_soon_as_the_cache_does(mcp, secret, limit, monkeypatch):
+def test_the_limit_works_again_as_soon_as_the_database_does(mcp, secret, limit, monkeypatch):
     limit(1)
     with freeze_time("2026-12-12 12:00:10"):
         with monkeypatch.context() as outage:
-            outage.setattr(ratelimit, "cache", FlakyCache(DOWN))
+            outage.setattr(RateCounter._meta, "db_table", "mcp_no_such_table")
             assert [mcp(secret, WHOAMI).status for _ in range(3)] == [200, 200, 200]
         assert [mcp(secret, WHOAMI).status for _ in range(2)] == [200, 429]
 

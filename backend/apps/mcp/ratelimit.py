@@ -1,31 +1,50 @@
-"""A per-person request limit for the MCP endpoint, kept in Django's cache.
+"""A request limit for the MCP endpoint (and for open OAuth registration), counted in PostgreSQL.
 
 An assistant in a loop can call a tool thousands of times a minute, and every call costs database
 work, so each person gets `MCP_RATE_LIMIT_PER_MINUTE` requests a minute (a batch costs one per
-message). The count is a fixed 60-second window in the cache, so it is a handful of cache operations
-per request, with no table and no lock.
+message). The count is a fixed 60-second window.
 
 It counts per *person*, the owner of the key, not per key. A key acts as its owner and a person may
 hold ten of them, so a per-key count would give someone with ten keys ten allowances, and a hijacked
 or looping assistant could simply be handed more keys. All of a person's keys share the one
 allowance; two people never share one.
 
-It is a backstop, not an exact meter, and it says so here so nobody builds on more than it gives:
+**Where the count lives, and why.** In a table (`RateCounter`, one row per limit), not in Django's
+cache. The default cache is each process's own memory, which on Cloud Run is one instance's: every
+instance would count separately and a service that had scaled to zero would have forgotten
+everything, so the limit meant little. The database is the one thing every instance shares, and
+there is no Redis. Each charge is **one statement**,
+`INSERT ... ON CONFLICT DO UPDATE ... RETURNING`, so it is atomic: concurrent calls from one
+person cannot lose each other's counts (a cache's read-then-write `incr` can), and it needs no lock
+held by us.
 
-- The default cache is each process's own memory, so with several API workers (the production image
-  runs three) a person can make up to that many times the limit, and a restart forgets the counts.
-- A fixed window lets a client use the limit at the end of one minute and again at the start of the
-  next, so a burst of twice the limit is possible across the boundary.
-- A refused request still counts, so a client that keeps hammering stays refused.
+**The charge commits by itself.** It is made in autocommit, on the connection the request already
+has, before the request's own transaction begins (`views.mcp_endpoint` is not wrapped in
+`ATOMIC_REQUESTS` and opens its transaction only around the tool call). So the row lock the
+statement takes is released at once, not at the end of a slow tool call (which would queue that
+person's other calls behind it), and a request that fails and rolls back still keeps its charge (a
+loop of failing calls is still limited). The registration endpoint is arranged the same way in
+`urls.py`. If this is ever called inside a transaction anyway (a test's own), the charge runs in a
+savepoint, so a database error cannot poison the caller's transaction, but then it commits with
+the caller.
 
-Pointing `CACHES` at a shared cache (Redis, Memcached) makes it exact across workers; nothing else
-here needs to change.
+What it is and is not:
 
-**It fails open.** If the cache cannot be reached (a shared cache that is down, say), the request is
-let through and a warning is logged, rather than answering every call with an error: the limit is a
-backstop against a looping assistant, and a backstop must not be what takes the feature down. The
-keys' own permissions, the body bounds and the database still hold while it is out. The warning
-names the kind of failure and the person's id, never anything a client sent.
+- It is **shared by every instance and survives a restart or scaling to zero**: a person gets
+  `MCP_RATE_LIMIT_PER_MINUTE` requests a minute in total, however many instances there are.
+- It is exact to the request (the upsert is atomic), but it is still a **backstop, not a quota**. A
+  fixed window lets a client use the limit at the end of one minute and again at the start of the
+  next, so a burst of twice the limit is possible across the boundary, and the window is the
+  server's clock, not the client's. A refused request still counts, so a client that keeps
+  hammering stays refused.
+- It costs **one short write per charged request** (a batch is charged twice, once on arrival and
+  once for the rest of its messages).
+
+**It fails open.** If the count cannot be made (the database is unreachable, the table is missing
+during a rollback), the request is let through and a warning is logged, rather than answering every
+call with an error: the limit is a backstop against a looping assistant, and a backstop must not be
+what takes the feature down. The warning names the kind of failure and the person's id, never
+anything a client sent. (If the database is down the request fails a moment later anyway.)
 """
 
 import logging
@@ -33,7 +52,9 @@ import math
 import time
 
 from django.conf import settings
-from django.core.cache import cache
+from django.db import connection, transaction
+
+from .models import RateCounter
 
 logger = logging.getLogger(__name__)
 
@@ -45,54 +66,73 @@ def charge(user_id: int, cost: int = 1) -> int | None:
     are within their limit, else the number of seconds until the window ends, which is what
     `Retry-After` should say (at least 1).
 
-    None as well when the cache is unavailable (see the note at the top): the request goes ahead."""
+    None as well when the count cannot be made (see the note at the top): the request goes ahead."""
     limit = settings.MCP_RATE_LIMIT_PER_MINUTE
     if limit <= 0 or cost <= 0:
         return None
     now = time.time()
     window = int(now // WINDOW_SECONDS)
     try:
-        count = _count(f"mcp:rate:user:{user_id}:{window}", cost)
-    except Exception as exc:  # every cache backend raises its own errors; the effect is the same
+        count = _count(f"user:{user_id}", window, cost)
+    except Exception as exc:  # any database error has the same effect: the limit is not applied
         logger.warning(
-            "MCP rate limit not applied, the cache is unavailable: user=%s error=%s",
+            "MCP rate limit not applied, the count could not be made: user=%s error=%s",
             user_id,
             type(exc).__name__,
         )
         return None
     if count <= limit:
         return None
-    return max(1, math.ceil((window + 1) * WINDOW_SECONDS - now))
+    return _wait(window, now)
 
 
 def charge_shared(bucket: str, limit: int) -> int | None:
     """Count one request against a limit that everybody shares (the open registration endpoint of
     the OAuth sign-in has no signed-in person to count against). None if it is within `limit` a
-    minute, else the seconds to wait. The same backstop as `charge`: per process, and it fails
-    open."""
+    minute, else the seconds to wait. The same as `charge`: shared by every instance, a backstop,
+    and it fails open."""
     now = time.time()
     window = int(now // WINDOW_SECONDS)
     try:
-        count = _count(f"mcp:rate:shared:{bucket}:{window}", 1)
+        count = _count(f"shared:{bucket}", window, 1)
     except Exception as exc:
         logger.warning(
-            "MCP rate limit not applied, the cache is unavailable: bucket=%s error=%s",
+            "MCP rate limit not applied, the count could not be made: bucket=%s error=%s",
             bucket,
             type(exc).__name__,
         )
         return None
     if count <= limit:
         return None
+    return _wait(window, now)
+
+
+def _wait(window: int, now: float) -> int:
     return max(1, math.ceil((window + 1) * WINDOW_SECONDS - now))
 
 
-def _count(key: str, cost: int) -> int:
-    """Add `cost` to the window's counter and return the new count."""
-    # `add` only creates the counter; the timeout outlives the window a little so a request at the
-    # very end of one cannot find its counter gone between the two calls below.
-    cache.add(key, 0, timeout=WINDOW_SECONDS + 5)
-    try:
-        return cache.incr(key, cost)
-    except ValueError:  # it expired between the add and the incr
-        cache.set(key, cost, timeout=WINDOW_SECONDS + 5)
-        return cost
+def _count(key: str, window: int, cost: int) -> int:
+    """Add `cost` to the limit's count for `window` and return the new count, in one statement.
+
+    A row from an earlier window starts again at `cost`; a row for this window (or, if clocks differ
+    between instances, a later one) is added to. The new row values are all computed from the old
+    ones by the database, under the row lock the statement takes, so concurrent callers each get a
+    distinct count."""
+    table = connection.ops.quote_name(RateCounter._meta.db_table)
+    sql = f"""
+        INSERT INTO {table} ("key", "bucket", "hits") VALUES (%s, %s, %s)
+        ON CONFLICT ("key") DO UPDATE SET
+            "hits" = CASE WHEN EXCLUDED."bucket" > {table}."bucket"
+                          THEN EXCLUDED."hits" ELSE {table}."hits" + EXCLUDED."hits" END,
+            "bucket" = GREATEST({table}."bucket", EXCLUDED."bucket")
+        RETURNING "hits"
+    """  # noqa: S608  (the table name is ours; the values are parameters)
+    # In autocommit the statement is its own transaction. Inside one, a failure must not leave the
+    # caller's transaction aborted, so it gets a savepoint.
+    if connection.in_atomic_block:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(sql, [key, window, cost])
+            return cursor.fetchone()[0]
+    with connection.cursor() as cursor:
+        cursor.execute(sql, [key, window, cost])
+        return cursor.fetchone()[0]

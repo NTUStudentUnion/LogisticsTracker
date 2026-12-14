@@ -7,4 +7,4 @@ class McpConfig(AppConfig):
     label = "mcp"
 
     def ready(self) -> None:
-        from . import tools  # noqa: F401  (importing it registers every tool)
+        from . import jobs, tools  # noqa: F401  (importing them registers every tool and the job)

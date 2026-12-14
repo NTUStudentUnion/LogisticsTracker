@@ -16,6 +16,15 @@ may be served at all, in this order, cheapest and least informative first:
 
 and then hands the parsed body to the protocol. The request body, the `Authorization` header and the
 key itself are never logged.
+
+**Transactions.** The view is exempt from `ATOMIC_REQUESTS` (`non_atomic_requests`) and opens its
+own transaction around the protocol call only (`protocol.handle`: every tool runs there). Everything
+before it, the key lookup and above all the rate-limit charge, runs in autocommit. That is what lets
+the charge be committed by itself, at once: a charge made inside the request's transaction would
+hold the person's counter row until the end of a slow tool call (queueing their parallel calls
+behind it) and would be rolled back with a failing request, so a loop of failing calls would never
+be limited. What the tools do is unchanged: it commits together at the end of `handle`, and an
+error that escapes it rolls it all back.
 """
 
 import json
@@ -180,18 +189,21 @@ def _serve(request: HttpRequest) -> HttpResponse:
         method=request.headers.get("Mcp-Method"),
         name=request.headers.get("Mcp-Name"),
     )
-    reply = protocol.handle(payload, McpServer(token), transport, report_error=_report_error)
+    # The request's one transaction: the tools' work and nothing else (see the top of the file).
+    with transaction.atomic():
+        reply = protocol.handle(payload, McpServer(token), transport, report_error=_report_error)
     return _body(reply.status, reply.body)
 
 
 @csrf_exempt
+@transaction.non_atomic_requests
 def mcp_endpoint(request: HttpRequest) -> HttpResponse:
     try:
         return _serve(request)
     except Exception:
-        # Nothing may escape as Django's HTML error page, which can carry a traceback in DEBUG, and
-        # the request must not commit half of whatever it was doing.
+        # Nothing may escape as Django's HTML error page, which can carry a traceback in DEBUG. The
+        # request must not commit half of whatever it was doing: an exception that left the
+        # transaction in `_serve` has already rolled it back.
         logger.exception("MCP endpoint failed")
-        transaction.set_rollback(True)
         exc = protocol.ProtocolError(protocol.INTERNAL_ERROR, "Internal error.")
         return _body(500, protocol.error_body(None, exc))

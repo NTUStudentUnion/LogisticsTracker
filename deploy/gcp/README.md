@@ -811,9 +811,10 @@ assistant calls them before it has anything). To close
 - **Cookies and headers.** Production runs with `DEBUG=false`, HTTPS-only cookies and the security headers that
   Django's SPA middleware adds (`backend/apps/core/AGENTS.md`). The Django admin is off unless `enable_django_admin` is set.
 - **AI assistant keys.** Section 15 and `../../docs/mcp.md` cover what a key can do.
-  On Cloud Run the per-person rate limit (`MCP_RATE_LIMIT_PER_MINUTE`, 120 by default, shared by all of a person's keys) is counted in each gunicorn
-  worker's own memory, so the real ceiling is about that figure times two workers times the number of running
-  instances. It is a brake, not a quota. A shared cache would make it exact; none is deployed.
+  The per-person rate limit (`MCP_RATE_LIMIT_PER_MINUTE`, 120 by default, shared by all of a person's keys) is
+  counted in the database (the `mcp_ratecounter` table, one short write per call), so it is shared by every
+  instance and survives scaling to zero. It is still a brake, not a quota: a fixed one-minute window allows a
+  burst of up to twice the figure across a boundary.
 
 ## 12. Troubleshooting
 
@@ -912,13 +913,14 @@ Terraform's `mcp_enabled` (default `true`) and `mcp_rate_limit_per_minute` (defa
   together (a batch counts one per message), so giving someone more keys does not give them more speed. Past it the
   application answers `429` with `Retry-After`. `0` turns the limit off.
 
-**The rate limit is a backstop, not a quota.** It is counted in each gunicorn worker's own memory, so a person can
-make about the limit times the number of workers times the number of running instances; a restart forgets the
-counts; and it is a fixed one-minute window, so a burst of up to twice the limit is possible across a boundary.
-That is enough to stop an assistant that is stuck in a loop. A shared cache (Redis or Memcached, behind Django's
-`CACHES` setting in `backend/config/settings.py`) would make it exact; none is deployed. If the cache is ever
-unreachable the limit **fails open**: requests are served uncounted and the log shows `MCP rate limit not applied,
-the cache is unavailable`.
+**The rate limit is a backstop, not a quota.** It is counted in the database (one row per person in the
+`mcp_ratecounter` table, one short write per call), so a person gets the limit in total, however many workers or
+instances there are, and the count survives a restart and scaling to zero. It is a fixed one-minute window, so a
+burst of up to twice the limit is possible across a boundary. That is enough to stop an assistant that is stuck
+in a loop. The table is created by the ordinary `migrate` job and tidied daily by the worker (rows untouched for
+a day are deleted); there is nothing to set up. If the count cannot be made (the database is unreachable) the
+limit **fails open**: requests are served uncounted and the log shows `MCP rate limit not applied, the count
+could not be made` (with the kind of error). Look for that line if a limit seems not to work.
 
 ### Cutting off a key
 

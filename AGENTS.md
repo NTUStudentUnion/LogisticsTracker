@@ -114,7 +114,7 @@ person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guid
 |---|---|
 | Backend | Python, Django, Django REST Framework, drf-spectacular (OpenAPI), PostgreSQL |
 | Auth | Server-side Microsoft OAuth (`msal`), Django session cookie, same-origin SPA (no tokens in the browser). Personal access keys (SHA-256 stored) exist for one purpose only: they authenticate the MCP endpoint. So does the OAuth 2.1 server (authorisation code with PKCE, refresh tokens, dynamic client registration), which hands out tokens of the same kind |
-| AI assistants | Model Context Protocol over Streamable HTTP (JSON responses only, stateless), JSON-RPC 2.0 written by hand in plain Django (no MCP SDK), tool arguments checked with `jsonschema`, per-person rate limit in Django's cache |
+| AI assistants | Model Context Protocol over Streamable HTTP (JSON responses only, stateless), JSON-RPC 2.0 written by hand in plain Django (no MCP SDK), tool arguments checked with `jsonschema`, per-person rate limit counted in PostgreSQL (shared by every instance) |
 | Background work | PostgreSQL-backed email outbox plus a single `worker` process (no Redis, no Celery) |
 | Images and media | Pillow (decode, re-encode, strip metadata); Django `STORAGES` with the filesystem (default) or Google Cloud Storage (`django-storages[google]`), chosen by `MEDIA_BACKEND` |
 | Frontend | React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS (NTUSU tokens), Radix UI primitives |

@@ -17,7 +17,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 | `notifications` | email outbox, preferences, transports, the worker and its job registry, and `trigger.py`, which starts the worker job when mail is queued (Cloud Run) |
 | `dashboard` | the dashboard summary and the weekly OSC digest |
 | `audit` | `AuditEntry`, `audit.record(...)` and `audit.via(...)` (tags entries made on someone's behalf) |
-| `mcp` | The Model Context Protocol endpoint at `/api/mcp`: the HTTP view (kill switch, `Origin`, key, rate limit, body bounds), JSON-RPC and protocol envelope, tool registry, tools; and the OAuth protocol views an assistant calls (`oauth_views.py`: discovery documents, registration, token, revocation). No models |
+| `mcp` | The Model Context Protocol endpoint at `/api/mcp`: the HTTP view (kill switch, `Origin`, key, rate limit, body bounds), JSON-RPC and protocol envelope, tool registry, tools; and the OAuth protocol views an assistant calls (`oauth_views.py`: discovery documents, registration, token, revocation); one small model, `RateCounter`, which holds the request-limit counts |
 | `core` | `SiteSettings`, base viewsets, exceptions, pagination, `seed_defaults`, `spa.py`, which serves the built SPA when `SPA_DIST_DIR` is set (Cloud Run), and `middleware.py` (the health check answers whatever `Host` a probe sends) |
 
 ### Layering
