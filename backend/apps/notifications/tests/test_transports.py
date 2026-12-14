@@ -78,3 +78,77 @@ def test_transport_selection(settings):
     assert isinstance(transports.get_transport(), transports.SmtpTransport)
     settings.EMAIL_TRANSPORT = "graph"
     assert isinstance(transports.get_transport(), GraphTransport)
+
+
+# --- SMTP: a display name is data, and must stay one name on one address ---------------------
+NAMES = [
+    "Tan, Wei Ming",
+    "Lee; Ah Kow",
+    'Ada "The Boss" Lovelace',
+    "Ada <ada@elsewhere.example>",
+    "陳 大文",
+    "Zoë O'Brien",
+    "Bob <bob@evil.example>, Eve",
+    "Line\r\nBreak",
+]
+
+
+def _smtp_message(name):
+    return EmailMessage.objects.create(
+        to_email="ada@example.org",
+        to_name=name,
+        subject="Hello",
+        body_text="plain",
+        body_html="<p>html</p>",
+        event="x",
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("name", NAMES)
+def test_smtp_sends_one_recipient_whatever_the_display_name_holds(settings, name):
+    from email import message_from_bytes, policy
+    from email.utils import getaddresses
+
+    from django.core import mail
+
+    settings.EMAIL_FROM_NAME = "Logistics, Tracker; NTUSU"
+    settings.EMAIL_FROM_ADDRESS = "logistics@example.org"
+    transports.SmtpTransport().send(_smtp_message(name))
+
+    assert len(mail.outbox) == 1
+    sent = mail.outbox[0]
+    assert sent.to == [transports._recipient(_smtp_message(name))]
+    # What goes over the wire: parse it back and see exactly one recipient and one sender.
+    parsed = message_from_bytes(sent.message().as_bytes(), policy=policy.compat32)
+    assert [a for _, a in getaddresses([parsed["To"]])] == ["ada@example.org"]
+    assert [a for _, a in getaddresses([parsed["From"]])] == ["logistics@example.org"]
+
+
+@pytest.mark.django_db
+def test_smtp_keeps_a_comma_in_the_name_as_part_of_the_name():
+    from email.utils import getaddresses
+
+    from django.core import mail
+
+    transports.SmtpTransport().send(_smtp_message("Tan, Wei Ming"))
+    assert getaddresses(mail.outbox[0].message()["To"].split("\n")) == [
+        ("Tan, Wei Ming", "ada@example.org")
+    ]
+
+
+@pytest.mark.django_db
+def test_a_name_made_to_look_like_a_second_recipient_is_still_one_recipient():
+    from email.utils import getaddresses
+
+    from django.core import mail
+
+    transports.SmtpTransport().send(_smtp_message("Eve <eve@evil.example>, Mallory"))
+    header = mail.outbox[0].message()["To"]
+    assert [a for _, a in getaddresses([header])] == ["ada@example.org"]
+    assert len(mail.outbox[0].to) == 1
+
+
+@pytest.mark.django_db
+def test_a_name_without_a_name_is_just_the_address():
+    assert transports._recipient(_smtp_message("")) == "ada@example.org"

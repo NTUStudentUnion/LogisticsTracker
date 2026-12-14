@@ -9,6 +9,7 @@ A transport raises `TransportError` for anything that should be retried later.
 """
 
 import logging
+from email.utils import formataddr
 from functools import lru_cache
 from typing import Protocol
 
@@ -35,8 +36,20 @@ class Transport(Protocol):
     def send(self, message: EmailMessage) -> None: ...
 
 
+def _address(name: str, address: str) -> str:
+    """`Name <address>` with the name quoted or encoded as RFC 5322 needs.
+
+    A name is data (people type their own): pasted together by hand, a comma or semicolon in it
+    makes the header several addresses and Django refuses the message. `formataddr` quotes and
+    escapes, so whatever the name holds stays one display name on one address. Line breaks are
+    turned into spaces first (a header cannot carry them).
+    """
+    name = " ".join(name.split())
+    return formataddr((name, address)) if name else address
+
+
 def _from_header() -> str:
-    return f"{settings.EMAIL_FROM_NAME} <{settings.EMAIL_FROM_ADDRESS}>"
+    return _address(settings.EMAIL_FROM_NAME, settings.EMAIL_FROM_ADDRESS)
 
 
 def _reply_to() -> list[str]:
@@ -72,7 +85,7 @@ class SmtpTransport:
 
 
 def _recipient(message: EmailMessage) -> str:
-    return f"{message.to_name} <{message.to_email}>" if message.to_name else message.to_email
+    return _address(message.to_name, message.to_email)
 
 
 @lru_cache(maxsize=1)
