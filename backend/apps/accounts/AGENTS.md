@@ -122,7 +122,7 @@ key's. Only how it is obtained and how long it lasts differ.
 
 | File | Role |
 |---|---|
-| `models.py` | `OAuthClient` (an assistant that registered itself: name, redirect URIs; it has no "last used" field, and whether a client was ever approved is read from its connections), `OAuthConnection` (one person's consent for one client: `scope`, an eight-character stable `prefix` that names it in the audit log, `refresh_hash` and `previous_refresh_hash`, `expires_at`, `revoked_at`) and `OAuthCode` (a single-use authorisation code, hashed). `AccessToken.connection` is a nullable FK; an OAuth access token is an `AccessToken` row that has one. |
+| `models.py` | `OAuthClient` (an assistant that registered itself: name, redirect URIs; it has no "last used" field, and whether a client was ever approved is read from its connections), `OAuthConnection` (one person's consent for one client: `scope`, an eight-character stable `prefix` that names it in the audit log, `refresh_hash`, `previous_refresh_hash`, `alternate_refresh_hash` and `refresh_rotated_at`, `expires_at`, `revoked_at`) and `OAuthCode` (a single-use authorisation code, hashed). `AccessToken.connection` is a nullable FK; an OAuth access token is an `AccessToken` row that has one. |
 | `oauth.py` | **All the rules**, so the web page and the protocol views cannot disagree: the discovery documents, redirect rules, `register_client`, `parse_authorization_request`, `approve` / `deny`, `exchange_code`, `refresh`, `disconnect`, `revoke_by_token`, `listed_connections`. Secrets live in memory here only; the functions that hold them carry `@sensitive_variables()`. |
 | `oauth_api.py` | The consent screen's API, session sign-in only: `GET`/`POST /api/v1/oauth/authorization/` and `GET /api/v1/me/connections/`, `DELETE /api/v1/me/connections/{id}/` (`backend/AGENTS.md`, API conventions). |
 | `apps/mcp/oauth_views.py` | The endpoints an assistant itself calls, plain Django like the MCP view: the two discovery documents, `POST /api/oauth/register`, `POST /api/oauth/token`, `POST /api/oauth/revoke`. They answer `404` when `MCP_ENABLED` is off. |
@@ -172,10 +172,34 @@ key's. Only how it is obtained and how long it lasts differ.
    access token (`lt_pat_...`, **one hour**, and never past the connection's end) and a refresh token
    (`lt_rft_...`), `scope` `mcp:read` or `mcp:read mcp:act`, `Cache-Control: no-store`.
 7. **Refresh** (`grant_type` `refresh_token`): the refresh token is **replaced each time it is used**; the
-   previous one is remembered (`previous_refresh_hash`) so that **a refresh token used a second time, which
-   means it was copied, revokes the connection**. The connection itself ends **90 days** after approval
-   (`CONNECTION_LIFETIME`), whatever it is doing: there is no connection that never expires, as there is no
-   such key.
+   previous one is remembered (`previous_refresh_hash`, with `refresh_rotated_at`, when it was replaced) so that
+   **a refresh token used a second time, which means it was copied, revokes the connection, unless it is a
+   retry**. The connection itself ends **90 days** after approval (`CONNECTION_LIFETIME`), whatever it is
+   doing: there is no connection that never expires, as there is no such key. **The retry grace**
+   (`REFRESH_RETRY_GRACE`, 60 seconds, a constant): a client that lost the answer to its refresh (a dropped
+   connection, a timeout) or two of its workers that refresh together present the token that was *just*
+   replaced. `_refresh` judges it under the connection's row lock, from the row as it is once the lock is held
+   (two requests with the same token queue, and the second sees what the first did):
+   - the expected token (`refresh_hash`) or the alternate (`alternate_refresh_hash`): a normal rotation. The new
+     token is expected, the one used becomes the previous one, and the other, if there is one, is forgotten;
+   - the previous token within 60 seconds of `refresh_rotated_at`: **a retry**. It gets a fresh pair, and the
+     token of the answer it replays (the one that was expected) is kept as the **alternate**, because that
+     answer may have reached the client after all (the two-workers case), so whichever the client keeps works,
+     at any later time, until one of the two is used. `previous_refresh_hash` and `refresh_rotated_at` are left
+     as they were, so retries do not renew the window, which is counted from the rotation that replaced the
+     token. At most two tokens are ever good (a further retry replaces the older alternate); the access token of
+     the answer that was never received simply runs out in its hour, like any older access token;
+   - the previous token later, or with no `refresh_rotated_at` (a connection last rotated by a release that did
+     not write it: no grace, as before): **revoke the connection** (`oauth.disconnected`, "used twice"), the real
+     assistant included;
+   - any other token: `invalid_grant`, nothing issued, nothing revoked. This is also what a token that was
+     retired (the other of the two, once one was used) gets: there is no longer anything to compare it with.
+
+   What the grace costs: someone who holds the previous token, copied within the last minute, gets a working
+   pair in place of a revocation, and the real client is not cut off. After the minute the old token is a
+   revocation again. In the rare case of two good tokens, whichever is used first retires the other without a
+   revocation, so a copy of the retired one is simply refused, not noticed. The token is never in the grace
+   window for longer than a minute after a rotation, whatever the client does.
 8. **Ending it.** The person disconnects on their Profile page (`DELETE /api/v1/me/connections/{id}/`); an
    assistant may call `/api/oauth/revoke` with its own refresh or access token (RFC 7009, always `200`);
    deactivating the person ends every one (an access token of a deactivated owner authenticates as nothing).
@@ -199,8 +223,10 @@ key's. Only how it is obtained and how long it lasts differ.
 - *Audit:* `oauth.connected` and `oauth.disconnected` against the connection (the summary holds the assistant's
   name and the access, never a secret), and every change an assistant then makes carries `via` `MCP: <name>
   (<prefix>)`, with the connection's prefix.
-- Tests: `apps/accounts/tests/test_oauth.py` (the rules: redirects, registration bounds, PKCE, code and
-  refresh reuse, expiry, scope, the connection cap, revocation), `test_oauth_api.py` (the consent API and the
+- Tests: `apps/accounts/tests/test_oauth.py` (the rules: redirects, registration bounds and the registration
+  flood, PKCE, code and refresh reuse, the retry grace, expiry, scope, the connection cap, revocation),
+  `test_oauth_refresh_concurrency.py` (refreshing together, with real connections and the row lock; checked by
+  removing the lock: three of its tests fail), `test_oauth_api.py` (the consent API and the
   connections list), `apps/mcp/tests/test_oauth_http.py` (the protocol views as a client meets them, ending in
   the whole journey: `401` to discovery, registration, consent, token, MCP call, refresh, disconnect).
 

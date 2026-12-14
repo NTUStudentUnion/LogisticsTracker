@@ -61,6 +61,13 @@ from .models import (
 ACCESS_TOKEN_LIFETIME = timedelta(hours=1)
 CODE_LIFETIME = timedelta(minutes=2)
 CONNECTION_LIFETIME = timedelta(days=90)
+# A refresh token that has just been replaced may be presented again for this long and is taken for
+# a retry, not a copy: a client that lost the response to its refresh (a dropped connection, a
+# timeout) asks again with the token it still holds, and two of its workers may refresh at the same
+# moment. After it, presenting a replaced token revokes the connection. 60 seconds is longer than a
+# typical client timeout plus its first back-off, and short enough that a copied token is forgiven
+# for a minute only.
+REFRESH_RETRY_GRACE = timedelta(seconds=60)
 # At most this many assistants may be connected to one person at a time. Approving an assistant that
 # is already connected replaces its connection, so it does not count twice.
 MAX_ACTIVE_CONNECTIONS = 10
@@ -553,7 +560,7 @@ def _exchange(
         scope=row.scope,
         prefix=secrets.token_urlsafe(6)[:8],
         expires_at=now + CONNECTION_LIFETIME,
-    )
+    )  # no refresh token yet: _issue sets the first
     row.connection = connection
     row.save(update_fields=["connection"])
     audit.record(
@@ -563,15 +570,16 @@ def _exchange(
         f'Connected "{client.name}" ({TokenScope(row.scope).label.lower()})',
         {"scope": row.scope, "expires_at": connection.expires_at.isoformat()},
     )
-    return _issue(connection, now)
+    return _issue(connection, now, previous=None, alternate=None)
 
 
 @sensitive_variables()
 def refresh(*, client_id: str, refresh_token: str) -> TokenGrant:
     """Trade a refresh token for a new access token and a new refresh token.
 
-    The old refresh token stops working at once. If it is presented again, it was copied (the real
-    assistant now holds the new one), so the whole connection is revoked."""
+    The old refresh token stops working, except for a minute (`REFRESH_RETRY_GRACE`) in which it is
+    taken for a retry of a request whose answer never arrived. Presented again after that, it was
+    copied (the real assistant now holds a newer one), so the whole connection is revoked."""
     with transaction.atomic():  # returns a refusal rather than raising it: see exchange_code
         outcome = _refresh(client_id, refresh_token)
     if isinstance(outcome, OAuthError):
@@ -581,37 +589,101 @@ def refresh(*, client_id: str, refresh_token: str) -> TokenGrant:
 
 @sensitive_variables()
 def _refresh(client_id: str, raw: str) -> TokenGrant | OAuthError:
+    """What a refresh token may do, given where it stands in its connection's history.
+
+    A connection remembers up to four things: `refresh_hash` (the token it expects),
+    `previous_refresh_hash` (the one that token replaced) with `refresh_rotated_at` (when), and
+    `alternate_refresh_hash` (a second token that is also good, which exists only after a retry).
+    Under the connection's row lock:
+
+    - the expected token, or the alternate: a normal rotation. A new token replaces them, the one
+      used becomes the previous one, and the other (if any) is forgotten;
+    - the previous token within the grace period: a retry. The answer is a fresh pair, and the
+      token the lost answer carried stays good as the alternate, because the client may have
+      received it after all (the two-workers case). The previous token and its time are left as
+      they were, so the grace period is counted from the rotation that replaced it, not renewed
+      by retries;
+    - the previous token later: a copy, so the connection is revoked;
+    - anything else: nothing is issued, and nothing is revoked.
+    """
     if not tokens.has_secret_format(raw, tokens.REFRESH_PREFIX):
         return _invalid_grant("The refresh token is not valid.")
     digest = tokens.hash_token(raw)
+    found = (
+        OAuthConnection.objects.filter(
+            Q(refresh_hash=digest)
+            | Q(alternate_refresh_hash=digest)
+            | Q(previous_refresh_hash=digest)
+        )
+        .values_list("pk", flat=True)
+        .first()
+    )
+    if found is None:
+        return _invalid_grant("The refresh token is not valid.")
+    # Judged only once the row is held, from the row as it is then: two requests with the same token
+    # queue here, and the second sees what the first did.
     connection = (
         OAuthConnection.objects.select_for_update(of=("self",))
         .select_related("client", "user__role")
-        .filter(Q(refresh_hash=digest) | Q(previous_refresh_hash=digest))
-        .first()
+        .get(pk=found)
     )
-    if connection is None or connection.client.client_id != client_id:
+    if connection.client.client_id != client_id or connection.revoked_at is not None:
         return _invalid_grant("The refresh token is not valid.")
     now = timezone.now()
-    if connection.revoked_at is not None:
-        return _invalid_grant("The refresh token is not valid.")
-    if connection.refresh_hash != digest:
+    ended = connection.expires_at <= now or not connection.user.is_active
+    ended_message = "The connection has ended. Connect the assistant again."
+
+    if digest in (connection.refresh_hash, connection.alternate_refresh_hash):
+        if ended:
+            return _invalid_grant(ended_message)
+        return _issue(connection, now, previous=digest, alternate=None)
+    if digest != connection.previous_refresh_hash:
+        return _invalid_grant("The refresh token is not valid.")  # changed while we waited
+    rotated = connection.refresh_rotated_at
+    # (No lower bound: another instance's clock a little ahead must not turn a retry into a copy.)
+    if rotated is None or now > rotated + REFRESH_RETRY_GRACE:
         _revoke(connection, now, actor=connection.user, why="a refresh token was used twice")
         return _invalid_grant("The refresh token was already used. Connect the assistant again.")
-    if connection.expires_at <= now or not connection.user.is_active:
-        return _invalid_grant("The connection has ended. Connect the assistant again.")
-    return _issue(connection, now)
+    if ended:
+        return _invalid_grant(ended_message)
+    return _issue(
+        connection,
+        now,
+        previous=digest,
+        alternate=connection.refresh_hash,
+        rotated_at=rotated,
+    )
 
 
 @sensitive_variables()
-def _issue(connection: OAuthConnection, now) -> TokenGrant:
+def _issue(
+    connection: OAuthConnection,
+    now,
+    *,
+    previous: str | None,
+    alternate: str | None,
+    rotated_at=None,
+) -> TokenGrant:
     """New tokens for a connection: an access token (an `AccessToken` row, so the MCP endpoint takes
-    it like any key) and the refresh token that replaces the last one."""
+    it like any key) and a refresh token that becomes the expected one.
+
+    `previous` and `alternate` are what the caller says to remember (see `_refresh`), and
+    `rotated_at` is when `previous` was replaced (now, unless a retry keeps the time of the
+    rotation it answers)."""
     access = tokens.generate_token()
     refresh_token = tokens.generate_secret(tokens.REFRESH_PREFIX)
-    connection.previous_refresh_hash = connection.refresh_hash
+    connection.previous_refresh_hash = previous
+    connection.alternate_refresh_hash = alternate
     connection.refresh_hash = tokens.hash_token(refresh_token)
-    connection.save(update_fields=["refresh_hash", "previous_refresh_hash"])
+    connection.refresh_rotated_at = rotated_at or now
+    connection.save(
+        update_fields=[
+            "refresh_hash",
+            "previous_refresh_hash",
+            "alternate_refresh_hash",
+            "refresh_rotated_at",
+        ]
+    )
     expires_at = min(now + ACCESS_TOKEN_LIFETIME, connection.expires_at)
     AccessToken.objects.create(
         user=connection.user,
@@ -643,7 +715,15 @@ def _revoke(connection: OAuthConnection, now, *, actor: User, why: str = "") -> 
     connection.revoked_at = now
     connection.refresh_hash = None
     connection.previous_refresh_hash = None
-    connection.save(update_fields=["revoked_at", "refresh_hash", "previous_refresh_hash"])
+    connection.alternate_refresh_hash = None
+    connection.save(
+        update_fields=[
+            "revoked_at",
+            "refresh_hash",
+            "previous_refresh_hash",
+            "alternate_refresh_hash",
+        ]
+    )
     AccessToken.objects.filter(connection=connection, revoked_at__isnull=True).update(
         revoked_at=now
     )
@@ -689,7 +769,10 @@ def revoke_by_token(raw: object, client_id: object) -> None:
         )
         connection = row.connection if row else None
     elif tokens.has_secret_format(raw, tokens.REFRESH_PREFIX):
-        connection = OAuthConnection.objects.filter(refresh_hash=tokens.hash_token(raw)).first()
+        digest = tokens.hash_token(raw)
+        connection = OAuthConnection.objects.filter(
+            Q(refresh_hash=digest) | Q(alternate_refresh_hash=digest)
+        ).first()
     if connection is None:
         return
     locked = (

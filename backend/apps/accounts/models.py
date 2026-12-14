@@ -289,8 +289,9 @@ class OAuthConnection(models.Model):
     The assistant holds a short-lived access token (an `AccessToken` row pointing here) and a
     refresh token (only its hash is kept, `refresh_hash`) to get the next one. The refresh token is
     rotated each time it is used; presenting an old one again means it was copied, so the whole
-    connection is revoked. A connection ends at `expires_at` whatever it is doing: there is no
-    connection that never expires, as there is no such key.
+    connection is revoked, except that the one just replaced is forgiven for a minute (a client that
+    lost the response to its refresh asks again). A connection ends at `expires_at` whatever it is
+    doing: there is no connection that never expires, as there is no such key.
     """
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="oauth_connections")
@@ -305,6 +306,16 @@ class OAuthConnection(models.Model):
         max_length=64, unique=True, null=True, blank=True, editable=False
     )
     previous_refresh_hash = models.CharField(max_length=64, null=True, blank=True, editable=False)
+    # When `refresh_hash` was last replaced by a rotation. A refresh token that has just been
+    # replaced is answered as a retry (not as a copy) for a short while after this moment; null
+    # means "no grace", so a connection last rotated by a release that did not record it behaves
+    # as it always did.
+    refresh_rotated_at = models.DateTimeField(null=True, blank=True, editable=False)
+    # A second refresh token that is still good beside `refresh_hash`: set when a retry is
+    # answered, because the response it replays may have reached the client after all (two of its
+    # workers refreshing at the same moment each hold one of the two). Using either one retires
+    # the other.
+    alternate_refresh_hash = models.CharField(max_length=64, null=True, blank=True, editable=False)
     created_at = models.DateTimeField(default=timezone.now, editable=False)
     expires_at = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True, blank=True, editable=False)

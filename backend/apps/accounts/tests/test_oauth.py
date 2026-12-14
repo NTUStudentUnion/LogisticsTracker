@@ -767,7 +767,8 @@ class TestRefreshing:
     def test_an_old_refresh_token_used_again_means_a_copy_so_everything_is_revoked(self, member):
         first, _, client = connect(member)
         second = oauth.refresh(client_id=client.client_id, refresh_token=first.refresh_token)
-        with pytest.raises(oauth.OAuthError) as raised:
+        after_the_grace = timezone.now() + oauth.REFRESH_RETRY_GRACE + timedelta(seconds=1)
+        with freeze_time(after_the_grace), pytest.raises(oauth.OAuthError) as raised:
             oauth.refresh(client_id=client.client_id, refresh_token=first.refresh_token)
         assert raised.value.error == "invalid_grant"
         # the thief's attempt ends the real assistant's connection too: it must be signed in again
@@ -811,6 +812,194 @@ class TestRefreshing:
             second = oauth.refresh(client_id=client.client_id, refresh_token=first.refresh_token)
         assert AccessToken.objects.count() == 1
         assert AccessToken.objects.get().token_hash == tokens.hash_token(second.access_token)
+
+
+# --- A retry is not a copy ----------------------------------------------------------------------
+def refresh_with(client, grant):
+    return oauth.refresh(client_id=client.client_id, refresh_token=grant.refresh_token)
+
+
+def refused(client, grant):
+    """The error the token endpoint would answer for this refresh token."""
+    with pytest.raises(oauth.OAuthError) as raised:
+        refresh_with(client, grant)
+    return raised.value
+
+
+def connection_is_alive():
+    return OAuthConnection.objects.get().revoked_at is None
+
+
+class TestARetriedRefresh:
+    """A client that never received the answer to its refresh asks again with the token it still
+    holds. Within `REFRESH_RETRY_GRACE` of the rotation that replaced it, that is answered with
+    working tokens; later it is a copy, and ends the connection."""
+
+    def test_a_retry_within_the_grace_period_gets_working_tokens_and_the_connection_lives(
+        self, member
+    ):
+        with freeze_time("2026-12-14 10:00:00") as clock:
+            first, _, client = connect(member)
+            lost = refresh_with(client, first)  # the answer the client never received
+            clock.tick(timedelta(seconds=20))
+            retry = refresh_with(client, first)  # it asks again with the token it still holds
+            assert connection_is_alive()
+            assert retry.refresh_token not in (first.refresh_token, lost.refresh_token)
+            assert retry.access_token not in (first.access_token, lost.access_token)
+            assert services.authenticate_bearer(retry.access_token) is not None
+            carried_on = refresh_with(client, retry)
+            assert services.authenticate_bearer(carried_on.access_token) is not None
+        assert not AuditEntry.objects.filter(action="oauth.disconnected").exists()
+
+    def test_the_boundary_is_the_grace_period_and_not_a_second_more(self, member):
+        with freeze_time("2026-12-14 10:00:00") as clock:
+            first, _, client = connect(member)
+            refresh_with(client, first)
+            clock.tick(oauth.REFRESH_RETRY_GRACE)
+            refresh_with(client, first)  # exactly at the end: still a retry
+            clock.tick(timedelta(seconds=1))
+            assert refused(client, first).error == "invalid_grant"
+        assert not connection_is_alive()
+
+    def test_the_grace_period_is_between_half_a_minute_and_a_minute(self):
+        assert timedelta(seconds=30) <= oauth.REFRESH_RETRY_GRACE <= timedelta(seconds=60)
+
+    def test_a_client_that_did_receive_the_first_answer_keeps_working(self, member):
+        """Two workers refresh at the same moment: one holds the answer to the first request, the
+        other the answer to the retry. Whichever the client keeps must work, at any later time."""
+        with freeze_time("2026-12-14 10:00:00") as clock:
+            first, _, client = connect(member)
+            received = refresh_with(client, first)
+            clock.tick(timedelta(seconds=2))
+            refresh_with(client, first)  # the other worker's answer
+            clock.tick(timedelta(hours=3))  # long after the grace period
+            assert services.authenticate_bearer(received.access_token) is None  # it ran out
+            carried_on = refresh_with(client, received)  # but its refresh token works
+            assert services.authenticate_bearer(carried_on.access_token) is not None
+        assert connection_is_alive()
+
+    def test_the_answer_to_the_retry_works_too(self, member):
+        with freeze_time("2026-12-14 10:00:00") as clock:
+            first, _, client = connect(member)
+            refresh_with(client, first)
+            clock.tick(timedelta(seconds=2))
+            replayed = refresh_with(client, first)
+            clock.tick(timedelta(hours=3))
+            carried_on = refresh_with(client, replayed)
+            assert services.authenticate_bearer(carried_on.access_token) is not None
+        assert connection_is_alive()
+
+    def test_using_either_of_the_two_retires_the_other_without_ending_the_connection(self, member):
+        with freeze_time("2026-12-14 10:00:00") as clock:
+            first, _, client = connect(member)
+            received = refresh_with(client, first)
+            replayed = refresh_with(client, first)
+            clock.tick(timedelta(minutes=5))
+            refresh_with(client, replayed)
+            error = refused(client, received)  # nothing issued, nothing revoked
+        assert error.error == "invalid_grant"
+        assert connection_is_alive()
+
+    def test_the_access_tokens_of_both_answers_work_until_they_run_out(self, member):
+        with freeze_time("2026-12-14 10:00:00") as clock:
+            first, _, client = connect(member)
+            received = refresh_with(client, first)
+            replayed = refresh_with(client, first)
+            for grant in (first, received, replayed):
+                assert services.authenticate_bearer(grant.access_token) is not None
+            clock.tick(timedelta(hours=1, seconds=1))
+            for grant in (first, received, replayed):
+                assert services.authenticate_bearer(grant.access_token) is None
+
+    def test_retrying_does_not_renew_the_grace_period(self, member):
+        with freeze_time("2026-12-14 10:00:00") as clock:
+            first, _, client = connect(member)
+            refresh_with(client, first)
+            clock.tick(timedelta(seconds=50))
+            refresh_with(client, first)  # a retry, within the minute
+            clock.tick(timedelta(seconds=20))  # 70 seconds after the rotation that replaced it
+            assert refused(client, first).error == "invalid_grant"
+        assert not connection_is_alive()
+
+    def test_after_the_grace_period_the_old_token_ends_the_connection_even_after_a_retry(
+        self, member
+    ):
+        with freeze_time("2026-12-14 10:00:00") as clock:
+            first, _, client = connect(member)
+            refresh_with(client, first)
+            clock.tick(timedelta(seconds=5))
+            retry = refresh_with(client, first)
+            clock.tick(timedelta(seconds=90))
+            refused(client, first)
+            # everything the connection handed out is now dead, the answer to the retry included
+            assert services.authenticate_bearer(retry.access_token) is None
+            assert refused(client, retry).error == "invalid_grant"
+        entry = AuditEntry.objects.get(action="oauth.disconnected")
+        assert "used twice" in entry.summary and entry.actor == member
+
+    def test_a_third_retry_replaces_the_oldest_unclaimed_token(self, member):
+        with freeze_time("2026-12-14 10:00:00") as clock:
+            first, _, client = connect(member)
+            lost = refresh_with(client, first)
+            clock.tick(timedelta(seconds=1))
+            second_try = refresh_with(client, first)
+            clock.tick(timedelta(seconds=1))
+            refresh_with(client, first)
+            # at most two are good: the answers to the second retry and to the third
+            assert refused(client, lost).error == "invalid_grant"
+            refresh_with(client, second_try)
+        assert connection_is_alive()
+
+    def test_without_a_recorded_rotation_there_is_no_grace(self, member):
+        """A connection last rotated by a release that did not write the time behaves as before."""
+        first, _, client = connect(member)
+        refresh_with(client, first)
+        OAuthConnection.objects.update(refresh_rotated_at=None)
+        assert refused(client, first).error == "invalid_grant"
+        assert not connection_is_alive()
+
+    def test_a_retry_cannot_be_made_by_another_client(self, member):
+        first, _, client = connect(member)
+        refresh_with(client, first)
+        other = register("Other")
+        assert refused(other, first).error == "invalid_grant"
+        assert connection_is_alive()
+
+    def test_a_retry_after_the_connection_has_ended_is_refused_and_says_why(self, member):
+        with freeze_time("2026-12-14 10:00:00") as clock:
+            first, _, client = connect(member)
+            clock.tick(timedelta(days=89, hours=23, minutes=59, seconds=30))
+            last = refresh_with(client, first)
+            clock.tick(timedelta(seconds=40))  # within a minute of the rotation, past the 90 days
+            assert "ended" in refused(client, first).description
+            assert "ended" in refused(client, last).description
+
+    def test_a_retry_for_a_deactivated_person_is_refused(self, member):
+        first, _, client = connect(member)
+        refresh_with(client, first)
+        member.is_active = False
+        member.save()
+        assert "ended" in refused(client, first).description
+
+    def test_the_assistant_can_end_the_connection_with_either_token(self, member):
+        first, _, client = connect(member)
+        received = refresh_with(client, first)
+        refresh_with(client, first)
+        connection = OAuthConnection.objects.get()
+        assert connection.alternate_refresh_hash == tokens.hash_token(received.refresh_token)
+        oauth.revoke_by_token(received.refresh_token, client.client_id)
+        connection.refresh_from_db()
+        assert connection.revoked_at is not None and connection.alternate_refresh_hash is None
+
+    def test_only_hashes_are_kept(self, member):
+        first, _, client = connect(member)
+        lost = refresh_with(client, first)
+        retry = refresh_with(client, first)
+        row = OAuthConnection.objects.get()
+        stored = {row.refresh_hash, row.previous_refresh_hash, row.alternate_refresh_hash}
+        raw = {first.refresh_token, lost.refresh_token, retry.refresh_token}
+        assert stored == {tokens.hash_token(secret) for secret in raw}
+        assert not raw & stored
 
 
 # --- Ending it ----------------------------------------------------------------------------------

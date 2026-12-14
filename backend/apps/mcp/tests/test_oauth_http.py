@@ -17,9 +17,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
 from django.test import Client
+from django.utils import timezone
+from freezegun import freeze_time
 from rest_framework.test import APIClient
 
-from apps.accounts import tokens
+from apps.accounts import oauth, tokens
 from apps.accounts.models import OAuthCode, OAuthConnection
 from apps.audit.models import AuditEntry
 from apps.catalog.models import Committee
@@ -412,14 +414,15 @@ class TestTokenEndpoint:
         assert renewed.status_code == 200
         fresh = renewed.json()
         assert fresh["refresh_token"] != grant["refresh_token"]
-        replay = post_form(
-            "/api/oauth/token",
-            {
-                "grant_type": "refresh_token",
-                "client_id": client_id,
-                "refresh_token": grant["refresh_token"],
-            },
-        )
+        with freeze_time(timezone.now() + oauth.REFRESH_RETRY_GRACE + timedelta(seconds=1)):
+            replay = post_form(
+                "/api/oauth/token",
+                {
+                    "grant_type": "refresh_token",
+                    "client_id": client_id,
+                    "refresh_token": grant["refresh_token"],
+                },
+            )
         assert replay.status_code == 400 and replay.json()["error"] == "invalid_grant"
         after = post_form(
             "/api/oauth/token",
@@ -431,6 +434,21 @@ class TestTokenEndpoint:
         )
         assert after.status_code == 400  # the connection was revoked by the replay
         assert Client().post("/api/mcp", **_call(fresh["access_token"])).status_code == 401
+
+    def test_a_refresh_that_is_asked_for_again_straight_away_is_answered_not_revoked(self, member):
+        grant, client_id, _ = sign_in(member)
+        fields = {
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": grant["refresh_token"],
+        }
+        lost = post_form("/api/oauth/token", fields)  # the answer the client never saw
+        retry = post_form("/api/oauth/token", fields)  # so it asks again
+        assert lost.status_code == retry.status_code == 200
+        assert retry.json()["refresh_token"] != lost.json()["refresh_token"]
+        for answer in (lost.json(), retry.json()):  # and whichever it kept is good
+            assert Client().post("/api/mcp", **_call(answer["access_token"])).status_code == 200
+        assert OAuthConnection.objects.get().revoked_at is None
 
     def test_a_form_without_a_length_or_too_big_is_refused(self):
         assert (

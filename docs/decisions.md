@@ -235,6 +235,29 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   connection (RFC 6819, 9700): a copied secret is far more likely than a client that retried on purpose, and
   the person simply signs in again. The refresh token is replaced on every use, and the previous one is the
   only one remembered.
+- **...but a refresh token that was *just* replaced is forgiven for 60 seconds.** The first version had no grace
+  at all, so a client that lost the answer to its refresh (a dropped connection, a timeout), or two of its workers
+  refreshing together, had its connection revoked and the person had to sign in again; this was found in review,
+  before any real client had used the refresh path. Options weighed: (a) leave it (a flaky network ends
+  connections); (b) accept the previous token and hand back a new pair (what was built first, simple, but it
+  leaves a client that *did* receive the first answer holding a token that is now "previous", which after the
+  minute is a revocation hours later when it uses it); (c) derive refresh tokens from a server secret and a
+  counter so that a retry can be answered with the *same* token (idempotent, but it changes how every secret is
+  made and ties every connection to `SECRET_KEY`); (d) a table of refresh tokens, each with when it was used
+  (exact, but a new table and a different lookup, in a deploy where the previous release still rotates tokens
+  the old way). Built: **(b) plus an alternate**. A retry within `REFRESH_RETRY_GRACE` (60 seconds, a constant:
+  long enough for a client timeout and its first back-off, short enough to be a small window) gets a fresh pair,
+  and the token of the answer it replays stays good as `alternate_refresh_hash`, so a client that kept either
+  answer works at any later time; using one retires the other. The window is counted from the rotation that
+  replaced the token (`refresh_rotated_at`), not renewed by retries. The row is locked and judged from the row as
+  it is once held, so two simultaneous refreshes cannot both rotate from the same state. Cost, plainly: a copy of
+  the previous token made within that minute gets a working pair instead of a revocation, and the connection of
+  the real client is not cut off (so the theft is not noticed then); and where two tokens are good, using one
+  retires the other without a revocation, so a copy of the retired one is refused but not noticed. Two nullable
+  columns on `OAuthConnection` (`refresh_rotated_at`, `alternate_refresh_hash`): the previous release ignores
+  them, and a row it rotated has no (or an old) `refresh_rotated_at`, which means no grace (fail-safe); an
+  alternate left behind by an old-release rotation could stay good until the next rotation by this release, a
+  window that exists only during a deploy or after a rollback.
 - **Connections last 90 days, access tokens an hour.** There is no connection that never expires, as there is
   no such key; an hour keeps a stolen access token short-lived without making the assistant sign in again
   (the refresh token does that quietly), and 90 days is the default a key already has. The Profile page says
