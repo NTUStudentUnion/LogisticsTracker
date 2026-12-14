@@ -17,6 +17,7 @@ dependencies = [
     "pillow>=13.0.0",
     "django-storages[google]>=1.14.6",
     "jsonschema>=4.26.0",
+    "google-auth>=2.40",
 ]
 
 [dependency-groups]

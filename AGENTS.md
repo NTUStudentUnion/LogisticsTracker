@@ -349,7 +349,7 @@ environment; see `.env.example`). Apps live in `backend/apps/`:
 | `inventory` | `Item` (equipment the union owns), `ItemImage` (its photos), image processing and storage |
 | `loans` | `Loan`, `LoanLine`, `LoanReturn`, the request / approval / return workflow, reminders |
 | `storage` | `StorageEntry` ledger, stored-items view, request workflow, removal reminders |
-| `notifications` | email outbox, preferences, transports, the worker and its job registry |
+| `notifications` | email outbox, preferences, transports, the worker and its job registry, and `trigger.py`, which starts the worker job when mail is queued (Cloud Run) |
 | `dashboard` | the dashboard summary and the weekly OSC digest |
 | `audit` | `AuditEntry`, `audit.record(...)` and `audit.via(...)` (tags entries made on someone's behalf) |
 | `mcp` | The Model Context Protocol endpoint at `/api/mcp`: the HTTP view (kill switch, `Origin`, key, rate limit, body bounds), JSON-RPC and protocol envelope, tool registry, tools; and the OAuth protocol views an assistant calls (`oauth_views.py`: discovery documents, registration, token, revocation). No models |
@@ -1648,6 +1648,27 @@ logs a failed pass and carries on with the next. SIGTERM (Cloud Run, Compose and
 Cloud Run about ten seconds before SIGKILL) sets a flag that is checked before each job and each message:
 the pass finishes the one in hand (each is its own transaction), starts no more and exits. The command
 puts the previous signal handlers back when it returns, so calling it in-process leaves nothing behind.
+
+**Starting the worker when mail is queued** (`apps/notifications/trigger.py`, Cloud Run only). A job that Cloud
+Scheduler starts every few minutes would make every email wait that long, so after a transaction that queued
+mail commits, the web service asks the Cloud Run Admin API to run the worker job now (`POST
+https://run.googleapis.com/v2/projects/P/locations/R/jobs/J:run`, `google.auth.default()` with the runtime
+service account, which holds `roles/run.invoker` on that one job and so can start it but not change its
+arguments), and the job sends the mail a few seconds later while the person carries on. `service.send()` calls
+`trigger.start_worker_after_commit()` when it created at least one row. Rules: it is **off** unless
+`WORKER_TRIGGER_JOB` holds the job's full name (`projects/P/locations/R/jobs/J`, checked at start-up; Terraform
+sets it when `worker_on_demand` is true; development, Compose and the tests never call out); it runs
+**after the commit** (`transaction.on_commit`, so the job finds the rows and a rolled-back request starts
+nothing) and **synchronously** with a 2-second timeout (Cloud Run gives a request CPU only while it is being
+served, so a background thread could be frozen before it called); it **never raises** (a failed call is logged
+and the mail stays queued for the scheduled pass, which is why that pass stays as a safety net for retries,
+the hourly reminders and the weekly digest); it is **throttled per process** (one start per 10 seconds, and
+after a failure none for 60 seconds, so an API that is down costs a request a couple of seconds once a
+minute at most); and **the worker never starts a worker** (`run_worker` calls `trigger.disable()` and puts it
+back afterwards, because the reminders it queues are delivered by the same pass). Overlapping passes are
+already safe (below); each one holds a database connection, which the connection budget's "jobs" and headroom
+terms cover. `apps/notifications/tests/test_trigger.py` intercepts the HTTP call with `responses` and a token
+that needs no refresh; **no test reaches Google, and nothing here has run against a real project.**
 
 **Scheduled jobs and overlapping passes** (`apps/notifications/jobs.py`). On Cloud Run the worker is a job
 that Cloud Scheduler starts every minute whether or not the last execution has finished, and Cloud Run

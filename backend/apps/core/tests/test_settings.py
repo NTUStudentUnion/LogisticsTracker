@@ -143,3 +143,24 @@ def test_a_bad_connection_age_stops_start_up():
     result = read_settings("1", DB_CONN_MAX_AGE="soon")
     assert result.returncode != 0
     assert "DB_CONN_MAX_AGE" in result.stderr
+
+
+def test_the_worker_trigger_is_off_unless_a_job_is_named():
+    result = read_settings("s.WORKER_TRIGGER_JOB")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == ""
+    assert json.loads(read_settings("s.WORKER_TRIGGER_JOB", WORKER_TRIGGER_JOB="  ").stdout) == ""
+
+
+def test_the_worker_trigger_takes_the_full_name_of_a_cloud_run_job():
+    name = "projects/demo/locations/asia-southeast1/jobs/demo-worker"
+    result = read_settings("s.WORKER_TRIGGER_JOB", WORKER_TRIGGER_JOB=name)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == name
+
+
+def test_a_worker_trigger_that_is_not_a_job_name_stops_start_up():
+    for wrong in ("demo-worker", "projects/demo/jobs/demo-worker", "https://run.googleapis.com/x"):
+        result = read_settings("1", WORKER_TRIGGER_JOB=wrong)
+        assert result.returncode != 0, wrong
+        assert "WORKER_TRIGGER_JOB" in result.stderr

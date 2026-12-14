@@ -25,6 +25,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, close_old_connections
 
+from apps.notifications import trigger
 from apps.notifications.jobs import run_due_jobs
 from apps.notifications.service import deliver_pending
 
@@ -41,6 +42,9 @@ class Command(BaseCommand):
 
     def handle(self, *args, once: bool = False, **options):
         stop = threading.Event()
+        # Mail this process queues (reminders) is delivered by the pass that queued it: it must not
+        # start another worker job to do what it is about to do itself.
+        was_enabled = trigger.disable()
         # SIGTERM is how Cloud Run, Compose and Kubernetes ask for a shutdown, with about ten
         # seconds' grace before SIGKILL. The pass finishes the job or message it is in the middle
         # of (each is its own transaction) and starts no more. The previous handlers come back
@@ -63,6 +67,7 @@ class Command(BaseCommand):
                 stop.wait(settings.WORKER_POLL_SECONDS)
             logger.info("Worker stopped.")
         finally:
+            trigger.restore(was_enabled)
             for sig, handler in previous.items():
                 if handler is not None:  # None: a handler that was not installed from Python
                     signal.signal(sig, handler)

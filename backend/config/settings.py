@@ -5,6 +5,7 @@ repository root). Nothing secret has a usable default outside DEBUG.
 """
 
 import os
+import re
 from pathlib import Path
 
 import environ
@@ -267,6 +268,21 @@ MCP_ENABLED = _mcp_enabled()
 # message); 0 turns the limit off. It is counted in the process's own memory, so with several
 # workers the real ceiling is a multiple.
 MCP_RATE_LIMIT_PER_MINUTE = _mcp_rate_limit()
+
+
+def _worker_trigger_job() -> str:
+    raw = env.str("WORKER_TRIGGER_JOB", default="").strip()
+    if raw and not re.fullmatch(r"projects/[^/\s]+/locations/[^/\s]+/jobs/[^/\s]+", raw):
+        raise ImproperlyConfigured(
+            "WORKER_TRIGGER_JOB must be blank or the full name of a Cloud Run job, "
+            f"projects/PROJECT/locations/REGION/jobs/NAME, not {raw!r}."
+        )
+    return raw
+
+
+# Cloud Run only. The worker job to start when mail is queued, so it goes out in seconds instead of
+# waiting for the scheduled pass (apps/notifications/trigger.py). Blank: never call out.
+WORKER_TRIGGER_JOB = _worker_trigger_job()
 
 # --- Microsoft Entra ID (OAuth 2.0 authorization code flow) -----------------------------------
 MS_TENANT_ID = env("MS_TENANT_ID", default="")

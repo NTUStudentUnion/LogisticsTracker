@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from apps.accounts.models import User
 
+from . import trigger
 from .catalog import CATEGORIES, Category, category_for
 from .content import EmailContent, render
 from .models import EmailMessage, NotificationPreference
@@ -140,6 +141,8 @@ def send(
                 dedupe_key=key,
             )
         )
+    if created:
+        trigger.start_worker_after_commit()
     return created
 
 
