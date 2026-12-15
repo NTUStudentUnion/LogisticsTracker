@@ -208,9 +208,9 @@ def test_each_secret_goes_only_to_the_workloads_that_read_it():
     )
     # Django will not start without these, and every workload uses the database.
     assert {"SECRET_KEY", "DB_PASSWORD"} <= web & migrate & worker
-    # Microsoft sign-in is a web-only thing: the one reader of the client secret is below.
-    assert "MS_CLIENT_SECRET" in web
-    assert "MS_CLIENT_SECRET" not in migrate | worker
+    # Microsoft sign-in is a web-only thing: the one reader of the sign-in certificate is below.
+    assert "MS_CLIENT_CERTIFICATE" in web
+    assert "MS_CLIENT_CERTIFICATE" not in migrate | worker
     # Only the worker delivers mail; the web service and `migrate` never send.
     assert "SMTP_PASSWORD" in worker
     assert "SMTP_PASSWORD" not in web | migrate
@@ -223,8 +223,8 @@ def terraform_secrets() -> set[str]:
     return set(re.findall(r"^\s+([A-Z][A-Z0-9_]+)\s*=", block.group(1), re.M))
 
 
-def test_the_microsoft_client_secret_is_read_only_by_sign_in():
-    readers = {path for path, code in backend_code().items() if "MS_CLIENT_SECRET" in code} - {
+def test_the_microsoft_client_certificate_is_read_only_by_sign_in():
+    readers = {path for path, code in backend_code().items() if "MS_CLIENT_CERTIFICATE" in code} - {
         "config/settings.py"
     }
     assert readers == {"apps/accounts/microsoft.py"}, readers

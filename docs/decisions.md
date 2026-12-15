@@ -156,6 +156,15 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   administrators and could name one of the union's pending invitees. The cost is that a person from an extra
   directory must be invited by their sign-in name. What remains trusted is each listed directory's
   administrators, for their own directory's sign-in names, which is what listing it means.
+- **Sign-in authenticates to Entra with a certificate, not a client secret (the owner's request, 15 Dec 2026).** An
+  Entra client secret lasts at most two years and sign-in stops the day it expires; a self-signed certificate lasts
+  until the date written in it, so one dated 31 Dec 9999 does not expire in practice. `MS_CLIENT_CERTIFICATE` holds
+  the unencrypted private key and its certificate as one PEM text (one secret, so the two cannot drift apart, and no
+  thumbprint to copy by hand); MSAL (1.35 or newer) then signs its client assertion with PS256 and names the
+  certificate by its SHA-256 thumbprint, never SHA-1. A value that cannot be used (the deployment's placeholder, a
+  key that does not belong to the certificate, an encrypted key) leaves Microsoft sign-in off with a warning, rather
+  than failing at start-up, because the deployment starts with a placeholder. The client secret was removed, not
+  kept beside it: a second credential type would be a second thing that can expire.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.
 - The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather

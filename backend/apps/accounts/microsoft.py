@@ -4,10 +4,16 @@ Kept small and import-light on purpose: tests replace `start_flow` / `finish_flo
 is needed, and everything about *who may sign in* lives in `services.py`, not here.
 """
 
+import logging
+import re
 from functools import lru_cache
 
 import msal
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 # Tenant aliases that accept accounts from outside one directory. Production refuses to start with
 # one (`config/settings.py` keeps its own copy of this set, and a test holds the two equal): anyone
@@ -20,7 +26,50 @@ class MicrosoftNotConfigured(Exception):
 
 
 def is_configured() -> bool:
-    return bool(settings.MS_CLIENT_ID and settings.MS_CLIENT_SECRET and settings.MS_TENANT_ID)
+    return bool(settings.MS_CLIENT_ID and settings.MS_TENANT_ID and client_credential())
+
+
+_PEM_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----[A-Za-z0-9+/=\s]+?-----END \1-----")
+
+
+def client_credential() -> dict | None:
+    """MSAL's certificate credential, from `MS_CLIENT_CERTIFICATE`, or None when it is unusable.
+
+    Given the private key and the certificate (and no thumbprint), MSAL signs its client assertion
+    with PS256 and names the certificate by its SHA-256 thumbprint (`x5t#S256`), never SHA-1.
+    """
+    pem = (settings.MS_CLIENT_CERTIFICATE or "").strip()
+    if not pem:
+        return None
+    parts = _certificate_parts(pem)
+    return {"private_key": parts[0], "public_certificate": parts[1]} if parts else None
+
+
+@lru_cache(maxsize=4)
+def _certificate_parts(pem: str) -> tuple[str, str] | None:
+    """The private key and the certificate in `pem`, if both are there and belong together."""
+    blocks: dict[str, str] = {}
+    for match in _PEM_BLOCK.finditer(pem):
+        blocks.setdefault(match.group(1), match.group(0))
+    key = next((block for kind, block in blocks.items() if kind.endswith("PRIVATE KEY")), None)
+    certificate = blocks.get("CERTIFICATE")
+    problem = None
+    if not key or not certificate:
+        problem = "it must hold both an unencrypted private key and its certificate, as PEM"
+    else:
+        try:
+            private_key = serialization.load_pem_private_key(key.encode(), password=None)
+            public_key = x509.load_pem_x509_certificate(certificate.encode()).public_key()
+        except (ValueError, TypeError):
+            problem = "the private key (it must not be encrypted) or the certificate is unreadable"
+        else:
+            spki = (serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+            if private_key.public_key().public_bytes(*spki) != public_key.public_bytes(*spki):
+                problem = "the private key does not belong to the certificate"
+    if problem:
+        logger.warning("MS_CLIENT_CERTIFICATE is set but unusable, so sign-in is off: %s.", problem)
+        return None
+    return key, certificate
 
 
 def redirect_uri() -> str:
@@ -43,10 +92,12 @@ def authority() -> str:
 @lru_cache(maxsize=1)
 def _app() -> msal.ConfidentialClientApplication:
     if not is_configured():
-        raise MicrosoftNotConfigured("MS_TENANT_ID, MS_CLIENT_ID and MS_CLIENT_SECRET are not set.")
+        raise MicrosoftNotConfigured(
+            "MS_TENANT_ID, MS_CLIENT_ID and a usable MS_CLIENT_CERTIFICATE are not all set."
+        )
     return msal.ConfidentialClientApplication(
         settings.MS_CLIENT_ID,
-        client_credential=settings.MS_CLIENT_SECRET,
+        client_credential=client_credential(),
         authority=authority(),
     )
 

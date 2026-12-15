@@ -345,8 +345,8 @@ run "each_workload_gets_only_the_secrets_it_uses" {
   command = plan
 
   assert {
-    condition     = toset([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_SECRET"])
-    error_message = "The web service gets SECRET_KEY, DB_PASSWORD and the Microsoft client secret as secret references, and not the SMTP password: it queues mail and never sends it."
+    condition     = toset([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE"])
+    error_message = "The web service gets SECRET_KEY, DB_PASSWORD and the Microsoft sign-in certificate as secret references, and not the SMTP password: it queues mail and never sends it."
   }
 
   assert {
@@ -356,7 +356,7 @@ run "each_workload_gets_only_the_secrets_it_uses" {
 
   assert {
     condition     = toset([for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD"])
-    error_message = "The worker job gets SECRET_KEY, DB_PASSWORD and the SMTP password, and not the Microsoft client secret: it sends mail and signs nobody in."
+    error_message = "The worker job gets SECRET_KEY, DB_PASSWORD and the SMTP password, and not the Microsoft sign-in certificate: it sends mail and signs nobody in."
   }
 
   # No secret is also given as a plain value, by any workload.
@@ -371,13 +371,13 @@ run "each_workload_gets_only_the_secrets_it_uses" {
   }
 
   assert {
-    condition     = toset(keys(google_secret_manager_secret_iam_member.runtime_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_SECRET"]) && toset([for m in google_secret_manager_secret_iam_member.runtime_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-run@demo-project.iam.gserviceaccount.com"])
+    condition     = toset(keys(google_secret_manager_secret_iam_member.runtime_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE"]) && toset([for m in google_secret_manager_secret_iam_member.runtime_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-run@demo-project.iam.gserviceaccount.com"])
     error_message = "The web service's account may read exactly its three secrets, and not the SMTP password."
   }
 
   assert {
     condition     = toset(keys(google_secret_manager_secret_iam_member.jobs_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD"]) && toset([for m in google_secret_manager_secret_iam_member.jobs_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"])
-    error_message = "The jobs' account may read exactly its three secrets, and not the Microsoft client secret."
+    error_message = "The jobs' account may read exactly its three secrets, and not the Microsoft sign-in certificate."
   }
 
   assert {

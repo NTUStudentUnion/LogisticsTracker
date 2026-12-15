@@ -21,7 +21,7 @@ apply will find anything that is wrong; "What has not been verified" lists what 
 | `artifact_registry.tf` | The Docker repository for the application image, with cleanup policies (keep the newest 5 versions, delete untagged ones after 7 days and anything after 90). |
 | `database.tf` | The Cloud SQL for PostgreSQL 18 instance, its database and user, and the plan-time checks on its settings. |
 | `storage.tf` | The private photo bucket and the web service's and the jobs' role on it. |
-| `secrets.tf` | The four secrets (`SECRET_KEY`, the database password, the Microsoft client secret, the SMTP password), which workload is given which, and who may read them. |
+| `secrets.tf` | The four secrets (`SECRET_KEY`, the database password, the Microsoft sign-in certificate, the SMTP password), which workload is given which, and who may read them. |
 | `service_accounts.tf`, `iam.tf` | The web service's account (`NAME-run`), the jobs' account (`NAME-jobs`) and the scheduler account, the deployer account, and the deployer's roles. |
 | `workload_identity.tf` | The Workload Identity pool and the GitHub Actions provider, with the attribute condition. |
 | `cloud_run.tf` | The web service, the `migrate` job and the `worker` job, the settings they are given, and the public-access grant. |
@@ -104,27 +104,32 @@ To keep those two lines out of your shell history, put them in `backend.hcl` (gi
    Actions, Variables (or save them to a file and run `gh variable set --env-file FILE`). They are variables,
    not secrets: none is a credential.
 4. Register the Microsoft redirect URI (`terraform output microsoft_redirect_uri`) on the Entra app
-   registration and put the client secret into Secret Manager (below).
+   registration, put the sign-in certificate's key into Secret Manager and upload the certificate to the
+   registration (below).
 5. Put the tenant and client IDs in `terraform.tfvars` (`microsoft_tenant_id`, `microsoft_client_id`,
    `email_from_address`, `smtp_username`, `initial_admin_email`), put the SMTP password in its secret the same
-   way, set `microsoft_secret_placeholder = false` and `smtp_secret_placeholder = false` (the real values now
+   way, set `microsoft_certificate_placeholder = false` and `smtp_secret_placeholder = false` (the real values now
    exist) and apply again. `initial_admin_email` must be set before the first deploy: the migrate job reads it.
 6. Run the Deploy workflow.
 
-### The Microsoft client secret
+### The Microsoft sign-in certificate
 
-The value comes from Microsoft, so Terraform creates only the empty container and the real value is added by
-hand. It never enters Terraform's variables or state, or this repository.
+The application signs in to Microsoft with a certificate, never a client secret (a secret expires within two
+years; a self-signed certificate dated 31 Dec 9999 does not expire in practice). The operator makes the key pair,
+so Terraform creates only the empty container and the real value is added by hand: one PEM text with the
+unencrypted private key and its certificate. It never enters Terraform's variables or state, or this repository.
+The certificate alone is uploaded to the app registration.
 
 ```sh
-printf '%s' 'THE-CLIENT-SECRET-VALUE' | gcloud secrets versions add logistics-tracker-microsoft-client-secret \
-  --data-file=- --project PROJECT_ID
+gcloud secrets versions add logistics-tracker-microsoft-client-certificate \
+  --data-file=ms-client-certificate.pem --project PROJECT_ID
 ```
 
-(`terraform output secret_ids` prints the name. The command puts the value in your shell history: write it to
-a file and use `--data-file=FILE` instead if that matters, then delete the file.) Cloud Run refuses to start a
-revision whose secret has no versions, so Terraform also stores a **placeholder** as version 1 (`microsoft_secret_placeholder = true`, the default). It is not a credential. Once
-the real value is added as version 2, set `microsoft_secret_placeholder = false` and apply, so that Terraform
+(`terraform output secret_ids` prints the name; `deploy/gcp/README.md`, section 1.4, has the `openssl` command
+that makes the file. Delete the file afterwards.) A value the application cannot use leaves Microsoft sign-in off
+with a warning in the log, so the placeholder below is harmless. Cloud Run refuses to start a
+revision whose secret has no versions, so Terraform also stores a **placeholder** as version 1 (`microsoft_certificate_placeholder = true`, the default). It is not a credential. Once
+the real value is added as version 2, set `microsoft_certificate_placeholder = false` and apply, so that Terraform
 removes the placeholder and can never put it back as the newest version. **Do not set it to false before the
 real value exists**: the secret would have no version and new instances would not start.
 
@@ -171,7 +176,7 @@ line naming one in an existing `terraform.tfvars` is ignored with a warning (`Va
 |---|---|---|---|
 | `photo_bucket_name` | `string` | `null` | The name of the photo bucket. |
 | `smtp_secret_placeholder` | `bool` | `true` | The same for the SMTP password secret (`NAME-smtp-password`): a placeholder first version so Cloud Run can start; add the real value, then set this to false (refused without `smtp_username`). |
-| `microsoft_secret_placeholder` | `bool` | `true` | Put a placeholder in the first version of the Microsoft client secret, so that Cloud Run can start before you have added the real value (a revision cannot reference a secret that has no versions). |
+| `microsoft_certificate_placeholder` | `bool` | `true` | Put a placeholder in the first version of the Microsoft sign-in certificate, so that Cloud Run can start before you have added the real value (a revision cannot reference a secret that has no versions). |
 
 ### Cloud Run service
 
@@ -254,15 +259,15 @@ Four service accounts, none with an owner, editor or admin role. Every role is g
 protects where Google allows that, not on the project. The web service and the two jobs run as **different**
 accounts, so that each can read only the secrets it uses: the web service (the one workload the internet can
 reach) never sends mail, so it cannot read the SMTP password, and the jobs never sign anyone in, so they cannot
-read the Microsoft client secret. (`secrets.tf` says why each workload needs what it does.)
+read the Microsoft sign-in certificate. (`secrets.tf` says why each workload needs what it does.)
 
 | Principal | Role | On | Why |
 |---|---|---|---|
 | Web service (`NAME-run`) | `roles/cloudsql.client` | The project | Connect to Cloud SQL through the connector. Cloud SQL instances have no IAM policy of their own, so this is project-wide: it is why the project should hold only this application. |
-| | `roles/secretmanager.secretAccessor` | Three secrets: `SECRET_KEY`, `DB_PASSWORD`, `MS_CLIENT_SECRET` | Read the secrets Cloud Run passes the service as environment variables. Not the SMTP password: the service queues mail and never sends it. Cloud Run checks this when a revision is created and when an instance starts. |
+| | `roles/secretmanager.secretAccessor` | Three secrets: `SECRET_KEY`, `DB_PASSWORD`, `MS_CLIENT_CERTIFICATE` | Read the secrets Cloud Run passes the service as environment variables. Not the SMTP password: the service queues mail and never sends it. Cloud Run checks this when a revision is created and when an instance starts. |
 | | `roles/storage.objectUser` | The photo bucket | Read, write, list and delete photo objects. No bucket settings, no IAM, no object ACLs, no other bucket. |
 | Jobs (`NAME-jobs`) | `roles/cloudsql.client` | The project | The same, for the `migrate` and `worker` jobs. |
-| | `roles/secretmanager.secretAccessor` | Three secrets: `SECRET_KEY`, `DB_PASSWORD`, `SMTP_PASSWORD` | The worker job sends the mail and both jobs use the database. Not the Microsoft client secret: nothing a job does signs anyone in. (The `migrate` job is given only the first two as variables but, running as the same account, could read the third through the API: it is not reachable from the internet, and a third account for it would buy little.) |
+| | `roles/secretmanager.secretAccessor` | Three secrets: `SECRET_KEY`, `DB_PASSWORD`, `SMTP_PASSWORD` | The worker job sends the mail and both jobs use the database. Not the Microsoft sign-in certificate: nothing a job does signs anyone in. (The `migrate` job is given only the first two as variables but, running as the same account, could read the third through the API: it is not reachable from the internet, and a third account for it would buy little.) |
 | | `roles/storage.objectUser` | The photo bucket | One-off management commands are executions of the worker job, and `prune_item_images` lists and deletes photo files. The scheduled worker pass never touches a photo. |
 | Deployer (`NAME-deploy`) | `roles/iam.workloadIdentityUser` | The deployer account itself | Lets GitHub, and only a workflow of `github_repository`, become this account. This is the only way in: it has no key. |
 | | `roles/run.developer` | The service, the migrate job and the worker job | Create and update revisions, move traffic and tags, update and run the jobs. It cannot change who may call the service (no `setIamPolicy`), so the pipeline cannot make the service public or private, or grant itself anything. |
@@ -403,9 +408,10 @@ database backup); the file alone is an orphan that `prune_item_images` would rem
 
 ## Rotating a secret
 
-- **Microsoft client secret** (Entra secrets expire): add a new version with `gcloud secrets versions add`
-  (above). It is picked up by each instance as it starts, so the running ones have to be replaced (below).
-  Disable the old version once nothing uses it.
+- **Microsoft sign-in certificate** (only if it leaked or was lost: it does not expire): make a new one, upload its
+  certificate to the app registration, add it as a new version with `gcloud secrets versions add` (above). It is
+  picked up by each instance as it starts, so the running ones have to be replaced (below). Then remove the old
+  certificate from the registration and disable the old version.
 - **`SECRET_KEY`**: `terraform apply -replace=random_password.secret_key`, then replace the running instances
   (below). Everyone is signed out (Django's sessions are tied to the key); personal access keys are not
   affected (they are stored as hashes, not signed).

@@ -6,7 +6,7 @@
 # Why the web service and the jobs are not one account. The web service is the only workload an
 # attacker can reach from the internet, and it never sends mail (it queues it: the worker job delivers
 # it), so it must not be able to read the SMTP password; the jobs never sign anyone in, so they must not
-# be able to read the Microsoft client secret. Which secrets a workload is given as environment
+# be able to read the Microsoft sign-in certificate. Which secrets a workload is given as environment
 # variables is one thing (cloud_run.tf), which it may read through the Secret Manager API is another, and
 # only the second is a limit on a compromised container: access is granted to the account, so two
 # workloads sharing an account share every secret either of them is allowed.
@@ -25,12 +25,12 @@ resource "google_service_account" "runtime" {
 
 # The identity of the two jobs, `migrate` and `worker`, and so of every one-off management command (those
 # run as executions of the worker job). It reads the database password, SECRET_KEY and the SMTP password
-# (the worker sends the mail) but not the Microsoft client secret (nothing a job does signs anyone in),
+# (the worker sends the mail) but not the Microsoft sign-in certificate (nothing a job does signs anyone in),
 # and it reaches the photo bucket because a one-off command such as prune_item_images does.
 resource "google_service_account" "jobs" {
   account_id   = "${var.name}-jobs"
   display_name = "${var.name}: the migrate and worker jobs"
-  description  = "Runs the Cloud Run jobs (migrate, worker, one-off commands). Cloud SQL client, its own secrets (not the Microsoft client secret), the photo bucket."
+  description  = "Runs the Cloud Run jobs (migrate, worker, one-off commands). Cloud SQL client, its own secrets (not the Microsoft sign-in certificate), the photo bucket."
 
   depends_on = [google_project_service.enabled]
 }

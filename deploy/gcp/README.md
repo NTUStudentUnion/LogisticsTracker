@@ -23,7 +23,7 @@ project, and nothing has been applied to one.
 people ──► Cloud Run service (one container: Django serves the API and the built web app)
                ├──► Cloud SQL for PostgreSQL        (through Cloud Run's built-in connector)
                ├──► Cloud Storage bucket            (equipment photos, private)
-               └──► Secret Manager                  (SECRET_KEY, the database password, the Microsoft client secret, the SMTP password)
+               └──► Secret Manager                  (SECRET_KEY, the database password, the Microsoft sign-in certificate, the SMTP password)
 
 Cloud Scheduler (every minute, or a slower safety net) ──► Cloud Run job "worker"  (one pass: reminders, the digest, sending email)
 the web service, when it queues an email (`worker_on_demand`) ──► the same worker job, at once
@@ -35,7 +35,7 @@ There is one application image. The service, the `migrate` job and the `worker` 
 override the command. Everything is named from one setting, `name` (default `logistics-tracker`), so with the
 defaults the service is `logistics-tracker`, the jobs `logistics-tracker-migrate` and `logistics-tracker-worker`,
 the database instance `logistics-tracker-db` (`database_instance_name` gives it a name of its own) and the secrets `logistics-tracker-secret-key`,
-`logistics-tracker-database-password`, `logistics-tracker-microsoft-client-secret` and `logistics-tracker-smtp-password`.
+`logistics-tracker-database-password`, `logistics-tracker-microsoft-client-certificate` and `logistics-tracker-smtp-password`.
 
 **Who owns what.** It matters, because the two halves must not undo each other:
 
@@ -87,7 +87,8 @@ known, and nobody can sign in to a half-built site:
 1. Bootstrap the project and a place for Terraform's state.
 2. `terraform apply` with a placeholder image. This creates everything and prints the addresses you need next.
 3. Give GitHub the repository variables Terraform printed.
-4. Register the sign-in address with Microsoft, and put Microsoft's client secret into Secret Manager.
+4. Register the sign-in address with Microsoft, put the sign-in certificate's key into Secret Manager and the
+   certificate on the app registration.
 5. `terraform apply` again with the Microsoft settings and the first administrator's email. The email has to be in
    place **before** the first deploy, because the `migrate` job reads it when it creates the first administrator.
 6. Run the Deploy workflow. The first real image is built, migrated, tested and put live.
@@ -224,18 +225,27 @@ see "Sending email" below.) Create it in the Entra admin centre (Identity > Appl
    Microsoft refuses sign-in from an address that is not listed. Register it again if `public_base_url` or
    `custom_domain` ever changes.
 3. **API permissions.** `User.Read` (delegated) is there by default and is all that sign-in needs.
-4. **Put the client secret into Secret Manager.** Create a client secret on the app registration (Certificates &
-   secrets) and copy its **value** (not the *Secret ID*), which Microsoft shows once:
+4. **Make a certificate, and put it into Secret Manager.** The application proves itself to Microsoft with a
+   certificate, never a client secret: a secret expires within two years, a certificate on the date it says, so a
+   self-signed one dated 31 Dec 9999 does not expire in practice. Make the key and the certificate outside the
+   repository (OpenSSL 3.4 or newer for `-not_after`; older ones take `-days 36500` instead):
 
    ```sh
-   printf '%s' 'THE-CLIENT-SECRET-VALUE' | gcloud secrets versions add "$NAME-microsoft-client-secret" \
-     --data-file=- --project "$PROJECT_ID"
+   openssl req -x509 -newkey rsa:3072 -nodes -subj "/CN=Logistics Tracker sign-in" \
+     -not_after 99991231235959Z -keyout sign-in-key.pem -out sign-in-certificate.pem
+   cat sign-in-key.pem sign-in-certificate.pem > ms-client-certificate.pem
+   gcloud secrets versions add "$NAME-microsoft-client-certificate" --data-file=ms-client-certificate.pem \
+     --project "$PROJECT_ID"
+   rm sign-in-key.pem ms-client-certificate.pem      # the private key now lives only in Secret Manager
    ```
 
-   That line puts the value in your shell history. To avoid it, write the value to a file outside the repository,
-   use `--data-file=THAT-FILE`, and delete the file. The value never goes into Terraform, its state or git.
-5. Note the secret's **expiry date**. Sign-in stops working the day it expires (section 8 says what to
-   do), so put a reminder in a calendar.
+   The secret holds the private key (unencrypted) and its certificate as one PEM text; it never goes into
+   Terraform, its state or git. A value the application cannot use (the placeholder, a key that does not belong to
+   the certificate, an encrypted key) leaves Microsoft sign-in off, with a warning in the log, rather than failing.
+5. **Upload the certificate (not the key) to the app registration**: Certificates & secrets, Certificates, Upload
+   certificate, `sign-in-certificate.pem`. Entra shows its thumbprint and end date; nothing needs copying back.
+   If your directory's app management policy limits how long a credential may last, the upload is refused: make
+   one within the limit and note its end date. Delete any client secret the registration still has.
 
 Sign-in is **invite-only**: someone who authenticates with Microsoft but has not been invited is turned away.
 People are invited under *Users* in the application (section 1.7).
@@ -254,7 +264,7 @@ them secret, and one secret (`terraform/README.md` describes each):
    printf '%s' 'THE-SMTP-PASSWORD' | gcloud secrets versions add "$NAME-smtp-password" --data-file=- --project "$PROJECT_ID"
    ```
 
-   Then set `smtp_secret_placeholder = false` and apply, for the same reason as `microsoft_secret_placeholder`
+   Then set `smtp_secret_placeholder = false` and apply, for the same reason as `microsoft_certificate_placeholder`
    below. Until the real password is in, the SMTP server refuses every message, and a message is marked failed for
    good after six refusals.
 
@@ -275,14 +285,14 @@ sessions and expired OAuth codes and tokens are cleared by the same worker, once
 Add to `terraform.tfvars`:
 
 ```hcl
-microsoft_tenant_id          = "DIRECTORY-TENANT-ID"
-microsoft_extra_tenant_ids   = []                           # other directories' tenant IDs, only if they sign in too
-microsoft_client_id          = "APPLICATION-CLIENT-ID"
-email_from_address           = "logistics@your-domain"     # an address the SMTP service may send as (SES: a verified one)
-smtp_username                = "AKIAEXAMPLEEXAMPLE"        # and its password in the NAME-smtp-password secret (above)
-initial_admin_email          = "first.admin@your-domain"   # who may sign in first
-microsoft_secret_placeholder = false                        # only now that the real value exists
-smtp_secret_placeholder      = false                        # only now that the real SMTP password is in its secret
+microsoft_tenant_id               = "DIRECTORY-TENANT-ID"
+microsoft_extra_tenant_ids        = []                           # other directories' tenant IDs, only if they sign in too
+microsoft_client_id               = "APPLICATION-CLIENT-ID"
+email_from_address                = "logistics@your-domain"     # an address the SMTP service may send as (SES: a verified one)
+smtp_username                     = "AKIAEXAMPLEEXAMPLE"        # and its password in the NAME-smtp-password secret (above)
+initial_admin_email               = "first.admin@your-domain"   # who may sign in first
+microsoft_certificate_placeholder = false                        # only now that the real certificate is in its secret
+smtp_secret_placeholder           = false                        # only now that the real SMTP password is in its secret
 ```
 
 then `terraform apply`. About the last line: Cloud Run cannot start a revision whose secret has no versions, so
@@ -559,7 +569,7 @@ project (see "What has not been verified"), so check instead of trusting it. Aft
    Markdown, `docs/` and the Dependabot file: its SHA is a new image tag, which changes the service's definition.
    (An empty commit changes no file at all, so whether the path filter lets it through is not certain; do not rely
    on it.) Then check again as in step 2.
-4. Only then disable the old version of a secret you added by hand (the Microsoft client secret).
+4. Only then disable the old version of a secret you added by hand (the Microsoft sign-in certificate).
 
 **The database password has a short burst of errors.** `terraform apply -replace=random_password.database` changes
 the password on the database user at once, and the instances that are already running keep the old one, so every
@@ -654,14 +664,15 @@ closing connections or not answering.
 People have no passwords. A broken Microsoft setup locks everyone out, administrators included. In rising order of
 force; stop at the first that fits.
 
-**The Microsoft client secret expired or is wrong.** Create a new secret on the app registration and add it as a
-new version (section 1.4, step 4). The service reads `latest` when an instance starts, so it reaches users once
+**The Microsoft sign-in certificate is wrong, was lost, or must be replaced.** Make a new one, add it as a new
+version and upload its certificate to the app registration (section 1.4, steps 4 and 5); remove the old certificate
+from the registration once the new one works. The service reads `latest` when an instance starts, so it reaches users once
 instances are replaced. A new secret version does not make a new revision by itself, and running the Deploy workflow
 again on the commit that is already live may not make one either (section 6, "Rotating a secret", explains why and
 has the steps): after the workflow, check that a revision newer than the new secret exists and has the traffic, and
 if none does, push a commit that changes a file other than Markdown (or deploy by hand, section 2, if GitHub is
 unavailable). Then disable the old version: `gcloud secrets versions disable VERSION --secret
-"$NAME-microsoft-client-secret"`.
+"$NAME-microsoft-client-certificate"`.
 
 **No administrator can sign in, or there is none.** The migrate job creates the first administrator from
 `initial_admin_email`, but only while no **active** administrator exists, and it does so only for an email that is
@@ -865,8 +876,8 @@ assistant calls them before it has anything). To close
 - **Two service accounts, each with only its own secrets.** The web service runs as `NAME-run` and the `migrate`
   and `worker` jobs (and so every one-off command, which is an execution of the worker job) as `NAME-jobs`. The
   web service is the one workload reachable from the internet, so it can read `SECRET_KEY`, the database password
-  and the Microsoft client secret, **not the SMTP password**: it only queues mail, the worker sends it. The jobs
-  can read `SECRET_KEY`, the database password and the SMTP password, **not the Microsoft client secret**: nothing
+  and the Microsoft sign-in certificate, **not the SMTP password**: it only queues mail, the worker sends it. The jobs
+  can read `SECRET_KEY`, the database password and the SMTP password, **not the Microsoft sign-in certificate**: nothing
   they do signs anyone in. Each workload is given as environment variables only the secrets it uses (the `migrate`
   job two: it neither signs anyone in nor sends), but the limit that matters is what the account may read through
   the Secret Manager API, and the table in `terraform/README.md`, "Who may do what", lists it. Both accounts reach
@@ -912,7 +923,8 @@ All of these are what the code and Google's documentation predict; none was obse
 | The service shows Google's "hello" page. | No real deploy has finished yet. | Run the Deploy workflow. |
 | Every worker execution fails. | Before the first deploy, expected. After it, the job failed: read its log. | `gcloud run jobs executions list --job "$NAME-worker" --region "$REGION"`, then the logs. |
 | Microsoft says the redirect URI does not match (AADSTS50011). | The Entra app registration lacks the exact address, or the site is reached at a different address. | Register `terraform output -raw microsoft_redirect_uri`; set `custom_domain` if you use another domain. |
-| Microsoft says the client secret is invalid (AADSTS7000215). | The secret's *Secret ID* was stored instead of its *value*, or it expired. | Section 8, first case. |
+| The sign-in page offers no Microsoft button, or sign-in says it is not set up. | The tenant ID, the client ID or a usable certificate is missing: the secret still holds the placeholder, or its key and certificate do not belong together (the log says "MS_CLIENT_CERTIFICATE is set but unusable"). | Section 1.4, step 4. |
+| Microsoft refuses the application's credential (AADSTS700027, or a key that was not found). | The certificate in the secret is not the one uploaded to the app registration, or it was removed there. | Upload the certificate from the secret, or section 8, first case. |
 | Sign-in succeeds at Microsoft and the application says you are not invited. | The email is not in *Users*. | Invite it (as an administrator), or section 8. |
 | Sign-in looks fine and drops you back at the sign-in page, or a form fails with `403`. | The address in the browser is not `PUBLIC_BASE_URL` (a custom domain without `custom_domain` set). | Set `custom_domain` (or `public_base_url`), apply and deploy. |
 | No email arrives. | The worker is failing or paused, or the SMTP settings are wrong (`smtp_host`, `smtp_username`, the password in the `NAME-smtp-password` secret, an `email_from_address` the SMTP service will not send as). | *Email outbox* in the application shows each message's last error; check the worker's executions. |

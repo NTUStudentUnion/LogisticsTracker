@@ -98,7 +98,7 @@ variable "photo_bucket_name" {
 # --- Secrets ------------------------------------------------------------------------------------
 
 variable "smtp_secret_placeholder" {
-  description = "Put a placeholder in the first version of the SMTP password secret, for the same reason as microsoft_secret_placeholder: a revision cannot reference a secret that has no versions. Add the real SMTP password with `gcloud secrets versions add`, then set this to false and apply. Never set it to false before the real value exists. While the secret still holds the placeholder the SMTP server refuses every message, and a message is marked failed for good after six refusals (see smtp_username)."
+  description = "Put a placeholder in the first version of the SMTP password secret, for the same reason as microsoft_certificate_placeholder: a revision cannot reference a secret that has no versions. Add the real SMTP password with `gcloud secrets versions add`, then set this to false and apply. Never set it to false before the real value exists. While the secret still holds the placeholder the SMTP server refuses every message, and a message is marked failed for good after six refusals (see smtp_username)."
   type        = bool
   default     = true
 
@@ -108,8 +108,8 @@ variable "smtp_secret_placeholder" {
   }
 }
 
-variable "microsoft_secret_placeholder" {
-  description = "Put a placeholder in the first version of the Microsoft client secret, so that Cloud Run can start before you have added the real value (a revision cannot reference a secret that has no versions). Add the real value with `gcloud secrets versions add`, then set this to false and apply, so Terraform never recreates the placeholder as the newest version. Never set it to false before the real value exists."
+variable "microsoft_certificate_placeholder" {
+  description = "Put a placeholder in the first version of the Microsoft sign-in certificate, so that Cloud Run can start before you have added the real value (a revision cannot reference a secret that has no versions). Add the real value with `gcloud secrets versions add`, then set this to false and apply, so Terraform never recreates the placeholder as the newest version. Never set it to false before the real value exists."
   type        = bool
   default     = true
 }
@@ -226,7 +226,7 @@ variable "create_domain_mapping" {
 # --- Application settings (plain environment variables) ----------------------------------------
 
 variable "microsoft_tenant_id" {
-  description = "The Entra directory (tenant) ID (MS_TENANT_ID). Not a secret. It must name your own directory: \"common\", \"organizations\" and \"consumers\" are refused, because the application refuses to start with them. Blank until the app registration exists: Microsoft sign-in stays off until the tenant ID, the client ID and the client secret are all set."
+  description = "The Entra directory (tenant) ID (MS_TENANT_ID). Not a secret. It must name your own directory: \"common\", \"organizations\" and \"consumers\" are refused, because the application refuses to start with them. Blank until the app registration exists: Microsoft sign-in stays off until the tenant ID, the client ID and the sign-in certificate are all set."
   type        = string
   default     = ""
 

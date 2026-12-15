@@ -5,10 +5,12 @@
 #
 #   secret-key               Django's SECRET_KEY. Generated here.
 #   database-password        the PostgreSQL password of the application's user (DB_PASSWORD). Generated here.
-#   microsoft-client-secret  the Entra app registration's client secret (MS_CLIENT_SECRET), used by Microsoft
-#                            sign-in only (mail does not use it). NOT generated: its value comes from
-#                            Microsoft, and the operator adds it by hand (`gcloud secrets versions add`), so
-#                            the real value never enters Terraform's state, its variables or this repository.
+#   microsoft-client-certificate  the private key and certificate the application signs in to the Entra app
+#                            registration with (MS_CLIENT_CERTIFICATE, one PEM text; a certificate, never a
+#                            client secret), used by Microsoft sign-in only (mail does not use it). NOT
+#                            generated: the operator makes the key pair and adds it by hand (`gcloud secrets
+#                            versions add`), so the private key never enters Terraform's state, its variables
+#                            or this repository; only the certificate is uploaded to the app registration.
 #   smtp-password            the SMTP password (SMTP_PASSWORD; Amazon SES: the password derived from an IAM
 #                            user's secret access key). Added by hand, like the Microsoft one.
 #
@@ -60,8 +62,8 @@ resource "google_secret_manager_secret_version" "database_password" {
 }
 
 # An empty container, for a value only the operator has.
-resource "google_secret_manager_secret" "microsoft_client_secret" {
-  secret_id = "${var.name}-microsoft-client-secret"
+resource "google_secret_manager_secret" "microsoft_client_certificate" {
+  secret_id = "${var.name}-microsoft-client-certificate"
   labels    = local.labels
 
   replication {
@@ -74,13 +76,13 @@ resource "google_secret_manager_secret" "microsoft_client_secret" {
 # A Cloud Run revision that references a secret with no versions does not start, and the first
 # revision has to start before the operator can run the pipeline that makes the rest of the setup
 # possible. So the container gets one placeholder version, which is not a credential and which the
-# real value (a newer version, and so "latest") replaces. Once it has, `microsoft_secret_placeholder =
+# real value (a newer version, and so "latest") replaces. Once it has, `microsoft_certificate_placeholder =
 # false` removes this resource, so that Terraform can never put the placeholder back as the newest
 # version, which it would if someone destroyed version 1 by hand while this resource still existed.
-resource "google_secret_manager_secret_version" "microsoft_client_secret_placeholder" {
-  count = var.microsoft_secret_placeholder ? 1 : 0
+resource "google_secret_manager_secret_version" "microsoft_client_certificate_placeholder" {
+  count = var.microsoft_certificate_placeholder ? 1 : 0
 
-  secret      = google_secret_manager_secret.microsoft_client_secret.id
+  secret      = google_secret_manager_secret.microsoft_client_certificate.id
   secret_data = "placeholder-not-a-secret-add-the-real-value-with-gcloud-secrets-versions-add"
 }
 
@@ -96,7 +98,7 @@ resource "google_secret_manager_secret" "smtp_password" {
   depends_on = [google_project_service.enabled]
 }
 
-# The same placeholder and the same reasons as for the Microsoft client secret, above.
+# The same placeholder and the same reasons as for the Microsoft sign-in certificate, above.
 resource "google_secret_manager_secret_version" "smtp_password_placeholder" {
   count = var.smtp_secret_placeholder ? 1 : 0
 
@@ -107,10 +109,10 @@ resource "google_secret_manager_secret_version" "smtp_password_placeholder" {
 locals {
   # Every secret the application reads, by the environment variable it arrives in.
   secrets = {
-    SECRET_KEY       = google_secret_manager_secret.secret_key
-    DB_PASSWORD      = google_secret_manager_secret.database_password
-    MS_CLIENT_SECRET = google_secret_manager_secret.microsoft_client_secret
-    SMTP_PASSWORD    = google_secret_manager_secret.smtp_password
+    SECRET_KEY            = google_secret_manager_secret.secret_key
+    DB_PASSWORD           = google_secret_manager_secret.database_password
+    MS_CLIENT_CERTIFICATE = google_secret_manager_secret.microsoft_client_certificate
+    SMTP_PASSWORD         = google_secret_manager_secret.smtp_password
   }
 
   # Which workload reads which secret, worked out from the code (the test in
@@ -118,15 +120,15 @@ locals {
   #
   #   SECRET_KEY, DB_PASSWORD  every workload: Django refuses to start without SECRET_KEY, and each one
   #                            uses the database.
-  #   MS_CLIENT_SECRET         the web service only. Microsoft sign-in (apps/accounts/microsoft.py, called
+  #   MS_CLIENT_CERTIFICATE         the web service only. Microsoft sign-in (apps/accounts/microsoft.py, called
   #                            by the sign-in views) is the one reader.
   #   SMTP_PASSWORD            the worker job only. Mail is delivered by the worker (`deliver_pending`,
   #                            called only by `run_worker`); the web service queues it and never sends.
   #                            The migrate job, which runs `migrate` and `seed_defaults`, sends nothing.
   #
-  # Neither the Microsoft client secret nor the SMTP password is checked when the application starts
+  # Neither the Microsoft sign-in certificate nor the SMTP password is checked when the application starts
   # (settings.py defaults both to blank), so no start-up check needed loosening for a workload without it.
-  web_secret_names     = ["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_SECRET"]
+  web_secret_names     = ["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE"]
   migrate_secret_names = ["SECRET_KEY", "DB_PASSWORD"]
   worker_secret_names  = ["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD"]
 
@@ -142,7 +144,7 @@ locals {
 
 # Two accounts read the secrets, each only its own, and the role is granted on each secret, not on the
 # project: the web service's account reads three (not the SMTP password) and the jobs' account reads
-# three (not the Microsoft client secret). The pipeline's account holds no secret access at all.
+# three (not the Microsoft sign-in certificate). The pipeline's account holds no secret access at all.
 resource "google_secret_manager_secret_iam_member" "runtime_accessor" {
   for_each = local.web_secrets
 

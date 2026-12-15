@@ -18,7 +18,7 @@ def isolate_environment(settings, tmp_path):
     settings.MS_TENANT_ID = ""
     settings.MS_EXTRA_TENANT_IDS = ()
     settings.MS_CLIENT_ID = ""
-    settings.MS_CLIENT_SECRET = ""
+    settings.MS_CLIENT_CERTIFICATE = ""
     settings.INITIAL_ADMIN_EMAIL = ""
     settings.EMAIL_TRANSPORT = "console"
     # Photos go to a throwaway directory, whatever MEDIA_BACKEND / MEDIA_ROOT the environment says

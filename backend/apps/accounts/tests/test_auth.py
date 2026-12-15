@@ -11,13 +11,47 @@ from apps.accounts.models import User
 BASE = "http://localhost:5173"
 
 
+def make_certificate(not_after=None):
+    """A throwaway RSA key and its self-signed certificate, as PEM: (key, certificate)."""
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Logistics Tracker test")])
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime.datetime(2026, 1, 1))
+        .not_valid_after(not_after or datetime.datetime(9999, 12, 31, 23, 59, 59))
+        .sign(key, hashes.SHA256())
+    )
+    key_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    return key_pem, certificate.public_bytes(serialization.Encoding.PEM).decode()
+
+
+@pytest.fixture(scope="session")
+def certificate():
+    return make_certificate()
+
+
 @pytest.fixture
-def ms(monkeypatch, settings):
+def ms(monkeypatch, settings, certificate):
     """Pretend Microsoft is configured; `ms.claims` is what the 'ID token' will contain."""
     settings.PUBLIC_BASE_URL = BASE
     settings.MS_TENANT_ID = "tenant-guid"
     settings.MS_CLIENT_ID = "client"
-    settings.MS_CLIENT_SECRET = "secret"
+    settings.MS_CLIENT_CERTIFICATE = certificate[0] + certificate[1]
 
     class Fake:
         claims = {"oid": "oid-1", "tid": "tenant-guid", "preferred_username": "ada@example.com"}
@@ -478,6 +512,121 @@ class TestExtraTenants:
 
         claims = {"preferred_username": "a@x.com", "upn": "b@x.com", "email": "c@x.com"}
         assert candidate_emails(claims, mailbox=False) == ["a@x.com", "b@x.com"]
+
+
+class TestTheCertificateCredential:
+    """`MS_CLIENT_CERTIFICATE`: the private key and its certificate, never a client secret."""
+
+    def test_a_key_and_its_certificate_in_either_order_make_a_credential(
+        self, settings, certificate
+    ):
+        key, cert = certificate
+        for pem in (key + cert, f"\n{cert}\n{key}\n"):
+            settings.MS_CLIENT_CERTIFICATE = pem
+            assert microsoft.client_credential() == {
+                "private_key": key.strip(),
+                "public_certificate": cert.strip(),
+            }
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        "value",
+        ["", "placeholder-not-a-secret-add-the-real-value-with-gcloud-secrets-versions-add"],
+    )
+    def test_blank_or_the_placeholder_leaves_sign_in_off(self, client, settings, value):
+        settings.MS_TENANT_ID = "tenant-guid"
+        settings.MS_CLIENT_ID = "client"
+        settings.MS_CLIENT_CERTIFICATE = value
+        settings.PUBLIC_BASE_URL = BASE
+        assert microsoft.client_credential() is None
+        assert microsoft.is_configured() is False
+        response = client.get("/api/auth/microsoft/login")
+        assert response["Location"] == f"{BASE}/login?error=microsoft_not_configured"
+
+    def test_a_key_or_a_certificate_alone_is_unusable(self, settings, certificate, caplog):
+        for pem in certificate:
+            settings.MS_CLIENT_CERTIFICATE = pem
+            assert microsoft.client_credential() is None
+        assert "MS_CLIENT_CERTIFICATE is set but unusable" in caplog.text
+
+    def test_a_key_that_does_not_belong_to_the_certificate_is_unusable(self, settings, certificate):
+        other_key, _ = make_certificate()
+        settings.MS_CLIENT_CERTIFICATE = other_key + certificate[1]
+        assert microsoft.client_credential() is None
+
+    def test_an_encrypted_key_is_unusable(self, settings, certificate):
+        from cryptography.hazmat.primitives import serialization
+
+        key = serialization.load_pem_private_key(certificate[0].encode(), password=None)
+        encrypted = key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.BestAvailableEncryption(b"passphrase"),
+        ).decode()
+        settings.MS_CLIENT_CERTIFICATE = encrypted + certificate[1]
+        assert microsoft.client_credential() is None
+
+    def test_msal_signs_with_it_naming_the_certificate_by_its_sha256_thumbprint(
+        self, settings, certificate
+    ):
+        """Builds MSAL's client assertion through a stub HTTP client: no network, no SHA-1."""
+        import base64
+        import hashlib
+        import json
+
+        import msal
+        from cryptography import x509
+        from cryptography.hazmat.primitives import serialization
+
+        settings.MS_CLIENT_CERTIFICATE = certificate[0] + certificate[1]
+        posted = {}
+        authority = "https://login.microsoftonline.com/tenant-guid"
+
+        class Response:
+            status_code = 200
+            headers: dict = {}
+
+            def __init__(self, body):
+                self.text = json.dumps(body)
+
+            def raise_for_status(self):
+                pass
+
+        class Http:
+            def get(self, url, **kwargs):
+                return Response(
+                    {
+                        "authorization_endpoint": f"{authority}/oauth2/v2.0/authorize",
+                        "token_endpoint": f"{authority}/oauth2/v2.0/token",
+                        "issuer": "https://login.microsoftonline.com/tenant-guid/v2.0",
+                    }
+                )
+
+            def post(self, url, data=None, **kwargs):
+                posted.update(data)
+                return Response({"error": "invalid_grant", "error_description": "stub"})
+
+            def close(self):
+                pass
+
+        app = msal.ConfidentialClientApplication(
+            "client",
+            client_credential=microsoft.client_credential(),
+            authority=authority,
+            http_client=Http(),
+            instance_discovery=False,
+        )
+        app.acquire_token_for_client(scopes=["https://graph.microsoft.com/.default"])
+        assertion = posted["client_assertion"]
+        assertion = assertion.decode() if isinstance(assertion, bytes) else assertion
+        header = json.loads(base64.urlsafe_b64decode(assertion.split(".")[0] + "=="))
+        assert header["alg"] == "PS256"
+        assert "x5t" not in header
+        der = x509.load_pem_x509_certificate(certificate[1].encode()).public_bytes(
+            serialization.Encoding.DER
+        )
+        expected = base64.urlsafe_b64encode(hashlib.sha256(der).digest()).decode()
+        assert header["x5t#S256"].rstrip("=") == expected.rstrip("=")
 
 
 def test_the_settings_and_the_microsoft_module_name_the_same_multi_tenant_aliases():

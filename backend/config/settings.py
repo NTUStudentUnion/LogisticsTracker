@@ -341,7 +341,12 @@ if MS_EXTRA_TENANT_IDS:
             f"00000000-0000-0000-0000-000000000000, not {MS_TENANT_ID!r}."
         )
 MS_CLIENT_ID = env("MS_CLIENT_ID", default="")
-MS_CLIENT_SECRET = env("MS_CLIENT_SECRET", default="")
+# The app registration's credential is a certificate, never a client secret (a secret expires within
+# two years; a certificate lasts as long as it says). One PEM text holding the private key
+# (unencrypted) and its certificate; the certificate alone is uploaded to the app registration. An
+# unusable value (blank, the deployment's placeholder, a key that does not match the certificate)
+# leaves Microsoft sign-in off: apps/accounts/microsoft.py reads it.
+MS_CLIENT_CERTIFICATE = env("MS_CLIENT_CERTIFICATE", default="")
 
 # --- Email -------------------------------------------------------------------------------------
 # console: print to the log | smtp: any SMTP server (Mailpit in development, Amazon SES on Google
