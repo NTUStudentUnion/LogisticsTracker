@@ -22,6 +22,7 @@ variables {
   project_id           = "demo-project"
   github_repository    = "example-org/example-repo"
   github_repository_id = "123456789"
+  smtp_host            = "email-smtp.ap-southeast-1.amazonaws.com"
 }
 
 run "the_defaults_plan_on_the_smallest_database" {

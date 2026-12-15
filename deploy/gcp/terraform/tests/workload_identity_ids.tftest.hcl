@@ -23,6 +23,7 @@ variables {
   project_id           = "demo-project"
   github_repository    = "example-org/example-repo"
   github_repository_id = "123456789"
+  smtp_host            = "email-smtp.ap-southeast-1.amazonaws.com"
   database_tier        = "db-custom-1-3840"
 }
 

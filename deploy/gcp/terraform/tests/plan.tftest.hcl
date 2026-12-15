@@ -28,6 +28,7 @@ variables {
   project_id           = "demo-project"
   github_repository    = "example-org/example-repo"
   github_repository_id = "123456789"
+  smtp_host            = "email-smtp.ap-southeast-1.amazonaws.com"
   database_tier        = "db-custom-1-3840"
   gunicorn_workers     = 2
   gunicorn_threads     = 4
@@ -61,7 +62,7 @@ run "defaults_plan" {
   }
 
   assert {
-    condition     = local.web_env.DEBUG == "false" && local.web_env.SECURE_COOKIES == "true" && local.web_env.ENABLE_ADMIN == "false" && local.web_env.MEDIA_BACKEND == "gcs" && local.web_env.EMAIL_TRANSPORT == "graph"
+    condition     = local.web_env.DEBUG == "false" && local.web_env.SECURE_COOKIES == "true" && local.web_env.ENABLE_ADMIN == "false" && local.web_env.MEDIA_BACKEND == "gcs" && local.web_env.EMAIL_TRANSPORT == "smtp"
     error_message = "Production settings must be on by default."
   }
 
@@ -246,22 +247,22 @@ run "worker_on_demand_lets_the_web_service_start_the_worker_job_and_nothing_else
   }
 }
 
-run "email_goes_through_microsoft_graph_unless_asked" {
+run "email_always_goes_through_smtp" {
   command = plan
 
   assert {
-    condition     = local.web_env.EMAIL_TRANSPORT == "graph"
-    error_message = "email_transport should default to graph, as before."
+    condition     = local.web_env.EMAIL_TRANSPORT == "smtp" && local.plain_env.EMAIL_TRANSPORT == "smtp"
+    error_message = "The deployment sends all its email through SMTP; the Microsoft Graph transport was removed."
   }
 
   assert {
-    condition     = !contains(keys(local.web_env), "SMTP_HOST") && !contains(keys(local.web_env), "SMTP_PORT") && !contains(keys(local.web_env), "SMTP_USER")
-    error_message = "With graph the SMTP settings are left out, so the application's own defaults apply."
+    condition     = local.web_env.SMTP_HOST == "email-smtp.ap-southeast-1.amazonaws.com" && local.web_env.SMTP_PORT == "587" && !contains(keys(local.web_env), "SMTP_USER")
+    error_message = "The host and the port reach the application; a blank user name is left out."
   }
 
   assert {
     condition     = contains(keys(local.secrets), "SMTP_PASSWORD") && google_secret_manager_secret.smtp_password.secret_id == "logistics-tracker-smtp-password"
-    error_message = "The SMTP password secret exists whichever transport is chosen, so a revision always has the same secrets."
+    error_message = "The SMTP password is a secret reference, in a secret called NAME-smtp-password."
   }
 }
 
@@ -269,7 +270,6 @@ run "smtp_email_is_set_up_for_a_provider_such_as_amazon_ses" {
   command = plan
 
   variables {
-    email_transport    = "smtp"
     smtp_host          = "email-smtp.ap-southeast-1.amazonaws.com"
     smtp_username      = "AKIAEXAMPLEEXAMPLE"
     email_from_address = "logistics@example.org"
@@ -305,6 +305,7 @@ run "the_smtp_placeholder_can_be_turned_off_once_the_real_password_exists" {
   command = plan
 
   variables {
+    smtp_username           = "AKIAEXAMPLEEXAMPLE"
     smtp_secret_placeholder = false
   }
 
@@ -314,11 +315,11 @@ run "the_smtp_placeholder_can_be_turned_off_once_the_real_password_exists" {
   }
 }
 
-run "refuses_smtp_without_a_host" {
+run "refuses_a_blank_smtp_host" {
   command = plan
 
   variables {
-    email_transport = "smtp"
+    smtp_host = ""
   }
 
   expect_failures = [var.smtp_host]
@@ -328,8 +329,6 @@ run "refuses_a_real_smtp_password_without_a_user_name" {
   command = plan
 
   variables {
-    email_transport         = "smtp"
-    smtp_host               = "email-smtp.ap-southeast-1.amazonaws.com"
     smtp_secret_placeholder = false
   }
 
@@ -340,8 +339,6 @@ run "a_real_smtp_password_with_a_user_name_plans" {
   command = plan
 
   variables {
-    email_transport         = "smtp"
-    smtp_host               = "email-smtp.ap-southeast-1.amazonaws.com"
     smtp_username           = "AKIAEXAMPLEEXAMPLE"
     smtp_secret_placeholder = false
   }
@@ -350,16 +347,6 @@ run "a_real_smtp_password_with_a_user_name_plans" {
     condition     = length(google_secret_manager_secret_version.smtp_password_placeholder) == 0 && local.web_env.SMTP_USER == "AKIAEXAMPLEEXAMPLE"
     error_message = "With the real password in and a user name set, there is no placeholder and the user name reaches the application."
   }
-}
-
-run "refuses_an_unknown_email_transport" {
-  command = plan
-
-  variables {
-    email_transport = "carrier-pigeon"
-  }
-
-  expect_failures = [var.email_transport]
 }
 
 run "refuses_a_host_that_is_a_url" {

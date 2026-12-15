@@ -80,7 +80,7 @@ terraform init -backend-config="bucket=PROJECT_ID-tfstate" -backend-config="pref
 
 To keep those two lines out of your shell history, put them in `backend.hcl` (git ignores it) and use
 `terraform init -backend-config=backend.hcl`. Then copy `terraform.tfvars.example` to `terraform.tfvars`
-(git ignores that too) and fill in `project_id` and `github_repository`.
+(git ignores that too) and fill in `project_id`, `github_repository` and `smtp_host`.
 
 ## First apply
 
@@ -105,8 +105,9 @@ To keep those two lines out of your shell history, put them in `backend.hcl` (gi
 4. Register the Microsoft redirect URI (`terraform output microsoft_redirect_uri`) on the Entra app
    registration and put the client secret into Secret Manager (below).
 5. Put the tenant and client IDs in `terraform.tfvars` (`microsoft_tenant_id`, `microsoft_client_id`,
-   `email_from_address`, `initial_admin_email`), set `microsoft_secret_placeholder = false` (the real value now
-   exists) and apply again. `initial_admin_email` must be set before the first deploy: the migrate job reads it.
+   `email_from_address`, `smtp_username`, `initial_admin_email`), put the SMTP password in its secret the same
+   way, set `microsoft_secret_placeholder = false` and `smtp_secret_placeholder = false` (the real values now
+   exist) and apply again. `initial_admin_email` must be set before the first deploy: the migrate job reads it.
 6. Run the Deploy workflow.
 
 ### The Microsoft client secret
@@ -128,7 +129,7 @@ real value exists**: the secret would have no version and new instances would no
 
 ## Inputs
 
-Only `project_id` and `github_repository` are required. `variables.tf` is the authority: each variable has a
+Only `project_id`, `github_repository` and `smtp_host` are required. `variables.tf` is the authority: each variable has a
 full description and a validation that says what is accepted, and this table is only the first sentence of each.
 
 ### Basics and the image repository
@@ -176,7 +177,7 @@ full description and a validation that says what is accepted, and this table is 
 | `photo_bucket_name` | `string` | `null` | The name of the photo bucket. |
 | `photo_bucket_location` | `string` | `null` | Where the photo bucket lives: a region, or a multi-region such as "ASIA". Null means var.region, next to the service. |
 | `photo_noncurrent_retention_days` | `number` | `30` | The bucket keeps every version of a photo file. |
-| `smtp_secret_placeholder` | `bool` | `true` | The same for the SMTP password secret (`NAME-smtp-password`): a placeholder first version so Cloud Run can start; add the real value, then set this to false. Only `email_transport = "smtp"` uses it. |
+| `smtp_secret_placeholder` | `bool` | `true` | The same for the SMTP password secret (`NAME-smtp-password`): a placeholder first version so Cloud Run can start; add the real value, then set this to false (refused without `smtp_username`). |
 | `microsoft_secret_placeholder` | `bool` | `true` | Put a placeholder in the first version of the Microsoft client secret, so that Cloud Run can start before you have added the real value (a revision cannot reference a secret that has no versions). |
 
 ### Cloud Run service
@@ -215,11 +216,10 @@ full description and a validation that says what is accepted, and this table is 
 | `microsoft_tenant_id` | `string` | `""` | The Entra directory (tenant) ID (MS_TENANT_ID). Your own directory, never `common`, `organizations` or `consumers`: a plan refuses those, because the application would not start with them. Blank is allowed until the app registration exists. |
 | `microsoft_client_id` | `string` | `""` | The Entra app registration's application (client) ID (MS_CLIENT_ID). |
 | `email_from_name` | `string` | `"NTUSU Logistics Tracker"` | The display name on the application's emails (EMAIL_FROM_NAME). |
-| `email_transport` | `string` | `"graph"` | How email is sent (EMAIL_TRANSPORT): `graph` (Microsoft Graph, a mailbox in the tenant, the `Mail.Send` application permission) or `smtp` (any SMTP server, for example Amazon SES's SMTP interface). Sign-in is Microsoft either way. |
-| `smtp_host` | `string` | `""` | The SMTP server (SMTP_HOST), required for `smtp`. For Amazon SES: `email-smtp.REGION.amazonaws.com`, in the region where the sender is verified. |
+| `smtp_host` | `string` | **required** | The SMTP server (SMTP_HOST). All email goes through SMTP (`EMAIL_TRANSPORT=smtp` is fixed in `cloud_run.tf`; the Microsoft Graph transport and its `email_transport` input were removed on 15 Dec 2026). For Amazon SES: `email-smtp.REGION.amazonaws.com`, in the region where the sender is verified. |
 | `smtp_port` | `number` | `587` | The SMTP port (SMTP_PORT), STARTTLS. |
 | `smtp_username` | `string` | `""` | The SMTP user name (SMTP_USER), not a secret. For Amazon SES: the access key ID of the IAM user made for sending. The password is the secret `NAME-smtp-password`. Email does **not** stay off while this is blank or the secret holds its placeholder: the server refuses each message, and after six attempts it is marked failed for good (only a manual retry sends it). Fill both before anyone can use the application. `smtp_secret_placeholder = false` is refused without it. |
-| `email_from_address` | `string` | `""` | The sender address (EMAIL_FROM_ADDRESS). With `graph`: a mailbox in the tenant that `Mail.Send` may send as. With `smtp`: an address the SMTP service may send as (Amazon SES: one on a verified domain or a verified address). |
+| `email_from_address` | `string` | `""` | The sender address (EMAIL_FROM_ADDRESS): an address the SMTP service may send as (Amazon SES: one on a verified domain or a verified address). |
 | `initial_admin_email` | `string` | `""` | The email address invited as the first administrator when the migrate job finds no administrator (INITIAL_ADMIN_EMAIL). |
 | `enable_django_admin` | `bool` | `false` | Serve the Django admin at /django-admin/ (ENABLE_ADMIN): the break-glass way in, to be switched on only while it is needed (`deploy/gcp/README.md`, "If nobody can sign in"). |
 | `mcp_enabled` | `bool` | `true` | Serve the AI assistant endpoint at /api/mcp (MCP_ENABLED). |

@@ -4,13 +4,12 @@
 #
 #   secret-key               Django's SECRET_KEY. Generated here.
 #   database-password        the PostgreSQL password of the application's user (DB_PASSWORD). Generated here.
-#   microsoft-client-secret  the Entra app registration's client secret (MS_CLIENT_SECRET). NOT generated:
-#                            its value comes from Microsoft, and the operator adds it by hand
-#                            (`gcloud secrets versions add`), so the real value never enters Terraform's
-#                            state, its variables or this repository.
-#   smtp-password            the SMTP password (SMTP_PASSWORD), for email_transport = "smtp" (Amazon SES: the
-#                            password derived from an IAM user's secret access key). Added by hand, like the
-#                            Microsoft one; with email_transport = "graph" it stays a placeholder.
+#   microsoft-client-secret  the Entra app registration's client secret (MS_CLIENT_SECRET), used by Microsoft
+#                            sign-in only (mail does not use it). NOT generated: its value comes from
+#                            Microsoft, and the operator adds it by hand (`gcloud secrets versions add`), so
+#                            the real value never enters Terraform's state, its variables or this repository.
+#   smtp-password            the SMTP password (SMTP_PASSWORD; Amazon SES: the password derived from an IAM
+#                            user's secret access key). Added by hand, like the Microsoft one.
 #
 # The two generated values are in Terraform's state in plain text (random_password, and the secret
 # versions that carry them), so the state bucket must be private, versioned and limited to the people

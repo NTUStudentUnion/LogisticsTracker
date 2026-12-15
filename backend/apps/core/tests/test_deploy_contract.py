@@ -29,13 +29,8 @@ pytestmark = pytest.mark.skipif(
 
 # Variables the application reads that Terraform need not set, and why. Anything else the code reads
 # has to be provided (by Terraform, or by the image's own ENV lines), or this file fails.
-GRAPH = "the graph transport is in use"
 NOT_SET_BY_TERRAFORM = {
-    "SMTP_HOST": GRAPH,
-    "SMTP_PORT": GRAPH,
-    "SMTP_USER": GRAPH,
-    "SMTP_PASSWORD": GRAPH,
-    "SMTP_USE_TLS": GRAPH,
+    "SMTP_USE_TLS": "the default (true: STARTTLS) is what Amazon SES's port 587 speaks",
     "DATABASE_URL": "Cloud Run uses the DB_* form (setting both is an error)",
     "DB_PORT": "a unix socket has no port",
     "DB_CONN_MAX_AGE": "the default (60 seconds) suits Cloud Run",

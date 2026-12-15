@@ -124,7 +124,7 @@ state bucket private, versioned and readable only by the people who run Terrafor
 ```sh
 cd deploy/gcp/terraform                               # the Terraform commands in sections 1.2 to 1.5 run here
 cp terraform.tfvars.example terraform.tfvars         # git ignores it
-$EDITOR terraform.tfvars                              # project_id, github_repository and github_repository_id
+$EDITOR terraform.tfvars                              # project_id, github_repository, github_repository_id, smtp_host
 terraform init -backend-config="bucket=$PROJECT_ID-tfstate" -backend-config="prefix=$NAME"
 terraform plan
 terraform apply
@@ -140,7 +140,8 @@ gh api repos/OWNER/REPO --jq .id          # digits, for example 123456789
 A name can be reused (if the repository is ever renamed or deleted, someone else can create one with the old name,
 push to its own `main` and name the `production` environment, and so satisfy the rest of the Workload Identity
 condition), but the number cannot. It is optional, so that the bootstrap does not depend on the repository
-existing, and **a plan prints a warning every time until it is set**. Every other input has a default; `terraform/README.md` lists them, and the ones you are most likely
+existing, and **a plan prints a warning every time until it is set**. `smtp_host` (the SMTP server, for Amazon SES
+`email-smtp.REGION.amazonaws.com`) is the third required input: all email goes through SMTP. Every other input has a default; `terraform/README.md` lists them, and the ones you are most likely
 to change are `region`, `database_tier`, `min_instances` and `max_instances`. **Read the plan's warning about the
 default database tier** (`db-f1-micro` is a shared-core machine with 25 connections that is not covered by the Cloud SQL service
 level agreement; section 10). The service's own defaults (1 worker x 2 threads, 3 instances) are sized for it.
@@ -199,8 +200,8 @@ required reviews and the CI checks (section 11 says why this is the real gate).
 
 ### 1.4 Microsoft sign-in
 
-Sign-in uses one Entra app registration (and so does email, if you send it through Microsoft Graph). Create it in
-the Entra admin centre (Identity > Applications > App registrations > New registration).
+Sign-in uses one Entra app registration. (It is for signing people in only: email does not go through Microsoft,
+see "Sending email" below.) Create it in the Entra admin centre (Identity > Applications > App registrations > New registration).
 
 1. **Register the app.** Supported account types: *single tenant* (this directory only). Copy the *Directory
    (tenant) ID* into `microsoft_tenant_id` and the *Application (client) ID* into `microsoft_client_id` (section
@@ -225,26 +226,39 @@ the Entra admin centre (Identity > Applications > App registrations > New regist
 
    That line puts the value in your shell history. To avoid it, write the value to a file outside the repository,
    use `--data-file=THAT-FILE`, and delete the file. The value never goes into Terraform, its state or git.
-5. Note the secret's **expiry date**. Sign-in and email stop working the day it expires (section 8 says what to
+5. Note the secret's **expiry date**. Sign-in stops working the day it expires (section 8 says what to
    do), so put a reminder in a calendar.
 
 Sign-in is **invite-only**: someone who authenticates with Microsoft but has not been invited is turned away.
 People are invited under *Users* in the application (section 1.7).
 
-**Sending email through Microsoft Graph** (`email_transport = "graph"`, the default) uses the same app
-registration, with one more permission:
+**Sending email.** All email goes through SMTP (`EMAIL_TRANSPORT=smtp`, which Terraform sets); the owner's
+deployment uses Amazon SES's SMTP interface, from `logistics@ntusu.org`. It needs three Terraform inputs, none of
+them secret, and one secret (`terraform/README.md` describes each):
 
-1. API permissions > Add > Microsoft Graph > **Application permissions** > `Mail.Send`, then **Grant admin
-   consent** (a tenant administrator has to do this).
-2. `email_from_address` is a mailbox in the tenant (a shared mailbox such as `logistics@your-domain` works well).
-3. `Mail.Send` as an application permission can send as *any* mailbox in the tenant. Restrict it to the one mailbox
-   with an Exchange Online [application access policy](https://learn.microsoft.com/graph/auth-limit-mailbox-access)
-   (or RBAC for Applications), so a leaked secret cannot impersonate other people.
+1. `smtp_host`: `email-smtp.REGION.amazonaws.com`, in the AWS region where the sender is verified. It has no default
+   and is needed from the first apply.
+2. `email_from_address`: an address on a domain or address that SES has verified.
+3. `smtp_username`: the access key ID of the IAM user made for sending. Its password goes into the secret
+   `NAME-smtp-password` (SES's SMTP password is *derived* from that user's secret access key, not the key itself):
 
-To send through SMTP instead (the owner's deployment uses Amazon SES this way), set `email_transport = "smtp"` and
-the `smtp_*` settings; `terraform/README.md` has them. Whichever you use, if email is not arriving, *Email outbox*
-in the application (administrators) shows every message, its status and its last error, and lets an administrator
-retry it. Mail that went out (or was cancelled) is deleted from the outbox 120 days after it was queued and mail
+   ```sh
+   printf '%s' 'THE-SMTP-PASSWORD' | gcloud secrets versions add "$NAME-smtp-password" --data-file=- --project "$PROJECT_ID"
+   ```
+
+   Then set `smtp_secret_placeholder = false` and apply, for the same reason as `microsoft_secret_placeholder`
+   below. Until the real password is in, the SMTP server refuses every message, and a message is marked failed for
+   good after six refusals.
+
+(The application used to be able to send through Microsoft Graph as well; that was removed on 15 Dec 2026. **If you
+granted the app registration the `Mail.Send` application permission for it, remove that permission** (API
+permissions on the app registration), and any Exchange Online application access policy made for it: nothing uses
+them any more, and `Mail.Send` as an application permission can send as any mailbox in the tenant.)
+
+Whatever goes wrong with email, *Email outbox* in the application (administrators) shows every message, its status
+and its last error, and lets an administrator retry it. A mail server that hangs costs the worker up to 20 seconds
+at each step of one message's delivery (the SMTP connection's timeout), which the worker job's 5-minute limit
+bounds. Mail that went out (or was cancelled) is deleted from the outbox 120 days after it was queued and mail
 that failed for good after 180 days, by a daily job in the worker; mail still waiting is never deleted. Expired
 sessions and expired OAuth codes and tokens are cleared by the same worker, once a day.
 
@@ -255,9 +269,11 @@ Add to `terraform.tfvars`:
 ```hcl
 microsoft_tenant_id          = "DIRECTORY-TENANT-ID"
 microsoft_client_id          = "APPLICATION-CLIENT-ID"
-email_from_address           = "logistics@your-domain"     # a real mailbox in your tenant
+email_from_address           = "logistics@your-domain"     # an address the SMTP service may send as (SES: a verified one)
+smtp_username                = "AKIAEXAMPLEEXAMPLE"        # and its password in the NAME-smtp-password secret (above)
 initial_admin_email          = "first.admin@your-domain"   # who may sign in first
 microsoft_secret_placeholder = false                        # only now that the real value exists
+smtp_secret_placeholder      = false                        # only now that the real SMTP password is in its secret
 ```
 
 then `terraform apply`. About the last line: Cloud Run cannot start a revision whose secret has no versions, so
@@ -835,7 +851,7 @@ All of these are what the code and Google's documentation predict; none was obse
 | Microsoft says the client secret is invalid (AADSTS7000215). | The secret's *Secret ID* was stored instead of its *value*, or it expired. | Section 8, first case. |
 | Sign-in succeeds at Microsoft and the application says you are not invited. | The email is not in *Users*. | Invite it (as an administrator), or section 8. |
 | Sign-in looks fine and drops you back at the sign-in page, or a form fails with `403`. | The address in the browser is not `PUBLIC_BASE_URL` (a custom domain without `custom_domain` set). | Set `custom_domain` (or `public_base_url`), apply and deploy. |
-| No email arrives. | The worker is failing or paused, `email_from_address` or the `Mail.Send` permission is wrong. | *Email outbox* in the application shows each message's last error; check the worker's executions. |
+| No email arrives. | The worker is failing or paused, or the SMTP settings are wrong (`smtp_host`, `smtp_username`, the password in the `NAME-smtp-password` secret, an `email_from_address` the SMTP service will not send as). | *Email outbox* in the application shows each message's last error; check the worker's executions. |
 | A photo upload fails with `403` or `Permission denied`. | The runtime account cannot reach the bucket, or `MEDIA_BACKEND` is not `gcs`. | Terraform sets both; look for drift, `terraform plan`. |
 | Big uploads get a `503`. | The instance ran out of memory. | Raise `memory` (section 7), apply, deploy. |
 | `FATAL: remaining connection slots are reserved ...` in the logs. | More connections than the database tier allows. | Lower `max_instances` or raise `database_tier`; the plan normally refuses this. |
@@ -1073,5 +1089,6 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   networks, and an execution's password override being kept where section 8 says.
 - **Cold-start time, memory and cost** on Cloud Run: the memory arithmetic was measured in Docker (about 840 MB at
   the worst case in a 1 GiB container), and "several seconds" for a cold start is an estimate, not a measurement.
-- **The Entra side**: the redirect URI, the secret and `Mail.Send` have only been exercised in development.
+- **The Entra side**: the redirect URI and the secret have only been exercised in development. Nor has mail through
+  Amazon SES been sent from Google Cloud (the SMTP path has run against Mailpit).
 - **No monitoring or alerting exists** (section 4), and no load balancer, custom-domain mapping or second region.

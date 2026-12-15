@@ -67,6 +67,27 @@ def test_development_may_use_a_multi_tenant_alias():
     assert load_settings(DEBUG="true", MS_TENANT_ID="common").returncode == 0
 
 
+def test_production_refuses_a_transport_that_does_not_exist_and_says_what_replaced_graph():
+    """The Graph transport was removed (15 Dec 2026): a leftover value must stop start-up."""
+    for value in ("graph", "Graph", "carrier-pigeon", ""):
+        result = production(EMAIL_TRANSPORT=value)
+        assert result.returncode != 0, repr(value)
+        assert "EMAIL_TRANSPORT" in result.stderr
+        assert "ImproperlyConfigured" in result.stderr
+    assert "smtp" in production(EMAIL_TRANSPORT="graph").stderr
+
+
+def test_production_accepts_the_transports_that_exist():
+    assert production(EMAIL_TRANSPORT="smtp").returncode == 0
+    assert production(EMAIL_TRANSPORT="console").returncode == 0
+    assert production().returncode == 0  # unset: the default is console
+
+
+def test_development_leaves_an_unknown_transport_to_send_time():
+    # The outbox then shows the refusal on each message (get_transport), as for any broken setting.
+    assert load_settings(DEBUG="true", EMAIL_TRANSPORT="graph").returncode == 0
+
+
 def read_settings(expression: str, **env) -> subprocess.CompletedProcess:
     """Evaluate `expression` (using `s`, the settings module) in a fresh interpreter, as JSON."""
     clean = {

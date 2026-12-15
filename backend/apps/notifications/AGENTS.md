@@ -5,8 +5,14 @@ Email, the outbox, the worker and its scheduled jobs. The conventions every back
 ## Notifications
 
 Emails go through a PostgreSQL outbox (`EmailMessage`); the `worker` process (`run_worker`) delivers
-them with retries and runs scheduled jobs. There is no Redis or Celery. Transports: `console`,
-`smtp`, `graph` (Microsoft Graph `sendMail`). Dedupe keys stop a reminder being queued twice.
+them with retries and runs scheduled jobs. There is no Redis or Celery. Transports (`transports.py`,
+chosen by `EMAIL_TRANSPORT`): `console` (logs the message) and `smtp` (any SMTP server: Mailpit in development,
+Amazon SES on Google Cloud). The Microsoft Graph transport was removed on 15 Dec 2026; **with `DEBUG` off,
+`settings.py` refuses to start for any other value** (`graph` included, with a message saying to use `smtp`), and
+`transports.get_transport` refuses each message the same way in development. The SMTP connection's timeout is
+20 seconds (`MAILERS` in settings): smtplib applies it to each blocking step (connecting, then each command),
+so a server that hangs costs the worker up to 20 seconds at each step of one message. Dedupe keys stop a
+reminder being queued twice.
 
 Users choose **categories** in *Settings > Email notifications*; account emails (invitations) are
 transactional (`account.invited`) and cannot be switched off. A category with `required_permission` is only offered to

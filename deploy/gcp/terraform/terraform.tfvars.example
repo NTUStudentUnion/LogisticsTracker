@@ -1,12 +1,13 @@
-# Copy to terraform.tfvars (which git ignores) and fill in. Only project_id and github_repository have no
-# default. Everything else is shown with the value it already has, so you can see what you could change;
-# README.md has the full list. Never put a secret in this file: the only one the application is given from
-# outside, the Microsoft client secret, goes into Secret Manager by hand.
+# Copy to terraform.tfvars (which git ignores) and fill in. Only project_id, github_repository and smtp_host
+# have no default. Everything else is shown with the value it already has, so you can see what you could
+# change; README.md has the full list. Never put a secret in this file: the two the application is given from
+# outside, the Microsoft client secret and the SMTP password, go into Secret Manager by hand.
 
 # --- Required ---------------------------------------------------------------------------------------
 
 project_id        = "PROJECT_ID"
 github_repository = "OWNER/NAME" # exactly as GitHub spells it, case included
+smtp_host         = "email-smtp.ap-southeast-1.amazonaws.com" # all email goes through SMTP (Amazon SES)
 
 # Not required, but set it: a plan warns until it is. The repository's numeric ID, which a repository that
 # merely reuses the name (after a rename or a deletion) cannot have. Get it with:
@@ -26,20 +27,18 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # create_domain_mapping = false   # true asks Cloud Run to answer for custom_domain (a preview feature)
 # public_base_url       = null    # to override the address the application is told
 
-# --- Sign-in and email (from the Entra app registration; none of these is a secret) ----------------------
+# --- Sign-in (the Entra app registration) and email; none of these is a secret ---------------------------
 
-# Fill these in once the app registration exists, then apply again. Until then sign-in and email stay off.
-# microsoft_tenant_id = "00000000-0000-0000-0000-000000000000"
+# Fill these in once the app registration exists, then apply again. Until then Microsoft sign-in stays off.
+# microsoft_tenant_id = "00000000-0000-0000-0000-000000000000"   # your own directory, never common/organizations/consumers
 # microsoft_client_id = "00000000-0000-0000-0000-000000000000"
-# email_from_address  = "logistics@example.edu.sg"
 # initial_admin_email = "first.admin@example.edu.sg"
 
-# Email through an SMTP server instead of Microsoft Graph, for example Amazon SES's SMTP interface. The user name
-# is not secret; the password goes in the secret NAME-smtp-password, never here. Set the user name AND put the
+# Email always goes through SMTP, for example Amazon SES's SMTP interface (smtp_host is above). The user name is
+# not secret; the password goes in the secret NAME-smtp-password, never here. Set the user name AND put the
 # real password in the secret before anyone can use the application: until then every message is refused and,
 # after six attempts, marked failed for good.
-# email_transport         = "smtp"
-# smtp_host               = "email-smtp.ap-southeast-1.amazonaws.com"
+# email_from_address      = "logistics@example.edu.sg"   # an address the SMTP service may send as
 # smtp_username           = "AKIAEXAMPLEEXAMPLE"
 # smtp_secret_placeholder = false   # only once the real password is in the secret
 

@@ -75,10 +75,9 @@ person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guid
   Users are also tied to one or more committees; "view all" permissions lift the committee scope.
 - **Email**: loan lifecycle, due-soon/overdue reminders, storage confirmations and removal
   reminders, OSC alerts and weekly digest. Every user can opt in or out per event type in their
-  settings. Sending goes through Microsoft Graph (`sendMail`) with an SMTP fallback; console/Mailpit in dev. **On Google
-  Cloud the owner chose Amazon SES through its SMTP interface** (Terraform's `email_transport = "smtp"`, sender
-  `logistics@ntusu.org`); Microsoft Entra ID still handles sign-in there. Graph remains in the code and in
-  Terraform (`email_transport = "graph"`, the default).
+  settings. Sending goes through SMTP (Amazon SES on Google Cloud, sender `logistics@ntusu.org`), console or
+  Mailpit in development; the Microsoft Graph transport was removed on 15 Dec 2026 by the owner's decision.
+  Microsoft Entra ID still handles sign-in.
 - **Design**: the NTUSU brand system (https://claude.ai/artifact/Q2sfb6jdRiz8etantp7dVF).
   Formal pairing 2: Garet (headings) + Poppins (body). Primary blue `#171B60`, primary red `#86090F`.
   British English, dates like `3 Nov 2020`, times like `08:30am`. See `frontend/AGENTS.md`.

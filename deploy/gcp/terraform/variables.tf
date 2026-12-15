@@ -343,12 +343,12 @@ variable "photo_noncurrent_retention_days" {
 # --- Secrets ------------------------------------------------------------------------------------
 
 variable "smtp_secret_placeholder" {
-  description = "Put a placeholder in the first version of the SMTP password secret, for the same reason as microsoft_secret_placeholder: a revision cannot reference a secret that has no versions. Add the real SMTP password with `gcloud secrets versions add`, then set this to false and apply. Never set it to false before the real value exists. Only email_transport = \"smtp\" uses the secret; with \"graph\" it stays a placeholder and does no harm. While the secret still holds the placeholder the SMTP server refuses every message, and a message is marked failed for good after six refusals (see smtp_username)."
+  description = "Put a placeholder in the first version of the SMTP password secret, for the same reason as microsoft_secret_placeholder: a revision cannot reference a secret that has no versions. Add the real SMTP password with `gcloud secrets versions add`, then set this to false and apply. Never set it to false before the real value exists. While the secret still holds the placeholder the SMTP server refuses every message, and a message is marked failed for good after six refusals (see smtp_username)."
   type        = bool
   default     = true
 
   validation {
-    condition     = var.email_transport != "smtp" || var.smtp_secret_placeholder || var.smtp_username != ""
+    condition     = var.smtp_secret_placeholder || var.smtp_username != ""
     error_message = "smtp_secret_placeholder = false says the real SMTP password is in the secret, which only works with a user name: set smtp_username as well."
   }
 }
@@ -597,25 +597,17 @@ variable "email_from_name" {
   default     = "NTUSU Logistics Tracker"
 }
 
-variable "email_transport" {
-  description = "How the application sends email (EMAIL_TRANSPORT). \"graph\" (the default): Microsoft Graph sendMail as a mailbox in the tenant, using the sign-in app registration with the Mail.Send application permission. \"smtp\": any SMTP server, for example Amazon SES's SMTP interface (email-smtp.REGION.amazonaws.com): needs smtp_host and smtp_username, and the SMTP password in the secret NAME-smtp-password. Sign-in is Microsoft either way."
-  type        = string
-  default     = "graph"
-
-  validation {
-    condition     = contains(["graph", "smtp"], var.email_transport)
-    error_message = "email_transport must be \"graph\" or \"smtp\"."
-  }
-}
+# Email always goes through SMTP (EMAIL_TRANSPORT=smtp, set in cloud_run.tf): the deployment uses Amazon SES's
+# SMTP interface. The Microsoft Graph transport was removed from the application on 15 Dec 2026, and with it
+# the email_transport input. Sign-in is still Microsoft (the settings above).
 
 variable "smtp_host" {
-  description = "The SMTP server (SMTP_HOST), for email_transport = \"smtp\". For Amazon SES it is email-smtp.REGION.amazonaws.com, in the region where the sending identity is verified."
+  description = "The SMTP server (SMTP_HOST). No default: the application would otherwise try its development host. For Amazon SES it is email-smtp.REGION.amazonaws.com, in the region where the sending identity is verified."
   type        = string
-  default     = ""
 
   validation {
-    condition     = var.email_transport != "smtp" || var.smtp_host != ""
-    error_message = "email_transport = \"smtp\" needs smtp_host."
+    condition     = var.smtp_host != ""
+    error_message = "smtp_host is required: the application sends all its email through SMTP (for Amazon SES, email-smtp.REGION.amazonaws.com)."
   }
 
   validation {
@@ -647,7 +639,7 @@ variable "smtp_username" {
 }
 
 variable "email_from_address" {
-  description = "The sender address (EMAIL_FROM_ADDRESS). With email_transport = \"graph\": a mailbox in the tenant, which the app registration's Mail.Send application permission may send as. With \"smtp\": an address the SMTP service may send as (for Amazon SES, one on a verified domain or a verified address). Blank until you have one: email stays off."
+  description = "The sender address (EMAIL_FROM_ADDRESS): an address the SMTP service may send as (for Amazon SES, one on a verified domain or a verified address). Blank until you have one: the application then sends from its development default, which no SMTP service accepts."
   type        = string
   default     = ""
 

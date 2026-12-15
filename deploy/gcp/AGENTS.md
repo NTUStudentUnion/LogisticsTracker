@@ -41,8 +41,9 @@ which case the scheduled pass is only the safety net and `worker_schedule` can b
 may **overlap** (one that runs past the next minute, or a retried task) without sending a message or running a
 job twice, and without one waiting for another; and SIGTERM ends the pass after the job or message in hand.
 A pass is normally short (the due jobs and at most 50 emails, about a second each), so a task timeout of a few
-minutes is enough; a mail server that hangs costs up to 20 seconds a message (the Graph request's timeout), and
-a pass that the timeout cuts off is harmless: it stops after the item in hand and the next pass does the rest.
+minutes is enough; a mail server that hangs costs up to 20 seconds at each step of delivering a message (the SMTP
+connection's timeout, `MAILERS` in `backend/config/settings.py`: smtplib applies it to connecting and to each
+command, not to the whole message), and a pass that the timeout cuts off is harmless: it stops after the item in hand and the next pass does the rest.
 Retries add little: the next pass starts within a minute, and a job that failed counts as having had its
 turn, so `max_retries` of 0 is reasonable. Each running pass holds one database connection (the "2 (jobs)" in
 the connection budget in `docs/decisions.md`); overlapping passes each add one while they last.

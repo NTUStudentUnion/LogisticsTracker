@@ -644,7 +644,8 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   loosened, and the hyphen-at-the-ends rule kept because the one place Google states it, it states it that way.
 - **Email from Google Cloud goes through Amazon SES's SMTP interface, not Microsoft Graph** (the owner asked, on 15
   Dec 2026, for "Amazon SES instead of the Microsoft mail API"). The `smtp` transport already existed, so there is
-  **no new code**: Terraform's `email_transport` (default `graph`, so nothing changes for anyone else) selects it
+  **no new code**: Terraform's `email_transport` (default `graph`, so nothing changes for anyone else; both the
+  input and Graph itself were removed later the same day, see the next bullet) selects it
   and adds `smtp_host`, `smtp_port`, `smtp_username` and a fourth secret, `NAME-smtp-password`, filled by hand
   like the Microsoft one (the SES SMTP password is *derived* from an IAM user's secret access key and is
   Region-specific, so it is not the IAM secret itself, and the real value never enters Terraform's state). The
@@ -657,6 +658,20 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   until which SES refuses any recipient that is not itself verified. Not built: a custom MAIL FROM domain (SPF
   alignment: DKIM alignment already satisfies DMARC), SES's own bounce and complaint handling (an SNS topic and
   a suppression-list consumer), and a native `ses` transport.
+- **The Microsoft Graph mail transport was removed (the owner's decision, 15 Dec 2026), and with it Terraform's
+  `email_transport`.** The owner sends through SMTP (Amazon SES) and does not use Graph, so keeping it meant a
+  second code path nothing ran, an Entra application permission (`Mail.Send`, which can send as any mailbox in the
+  tenant) that no one should hold unused, and a setting (`EMAIL_TRANSPORT`) whose wrong value fails only when the
+  first message is sent. Now `EMAIL_TRANSPORT` accepts `console` and `smtp`; with `DEBUG` off any other value,
+  `graph` included, stops start-up with a message that says what replaced it (in development it is left to
+  `get_transport`, which refuses each message with the same words). Terraform fixes `EMAIL_TRANSPORT=smtp`, so the
+  Graph-only environment, validations and test runs went, and `smtp_host`, which used to be required only for
+  `smtp`, became a required input (the application's own default, `mailpit`, is a development host). Microsoft
+  **sign-in** is untouched: it keeps `MS_TENANT_ID`, `MS_CLIENT_ID` and the client secret, which mail never needed
+  beyond Graph. An operator who granted `Mail.Send` earlier removes it (`deploy/gcp/README.md`, section 1.4). The
+  bullet above is left as the record of why SES was chosen. The 20-second figure the guides gave for a hung mail
+  server was the Graph request's; the SMTP connection's own timeout is also 20 seconds (`MAILERS` in
+  `backend/config/settings.py`), but it applies to each step of the conversation, not to the whole message.
 - **The worker is started on demand, and the schedule becomes a safety net** (the owner asked for mail that is
   faster and cheaper than a pass every minute). Options weighed: merge the worker into the web service (always-on
   CPU, about $63 to $70 a month for the service alone); send inside the web request (1 to 3 seconds, but a slow

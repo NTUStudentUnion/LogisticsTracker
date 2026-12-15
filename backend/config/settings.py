@@ -307,20 +307,33 @@ MS_CLIENT_ID = env("MS_CLIENT_ID", default="")
 MS_CLIENT_SECRET = env("MS_CLIENT_SECRET", default="")
 
 # --- Email -------------------------------------------------------------------------------------
-# console: print to the log | smtp: generic SMTP | graph: Microsoft Graph sendMail
-EMAIL_TRANSPORT = env("EMAIL_TRANSPORT")
+# console: print to the log | smtp: any SMTP server (Mailpit in development, Amazon SES on Google
+# Cloud). Microsoft Graph `sendMail` was a third value until 15 Dec 2026 and was removed. In
+# production a value that is not one of these stops start-up rather than falling back to anything:
+# a leftover `EMAIL_TRANSPORT=graph` would otherwise start fine and fail every message at send
+# time. (A test holds this list equal to the transports in apps/notifications/transports.py.)
+EMAIL_TRANSPORTS = ("console", "smtp")
+EMAIL_TRANSPORT = env("EMAIL_TRANSPORT").strip()
+if not DEBUG and EMAIL_TRANSPORT not in EMAIL_TRANSPORTS:
+    raise ImproperlyConfigured(
+        f"EMAIL_TRANSPORT={EMAIL_TRANSPORT!r} is not a transport. Use one of: "
+        f"{', '.join(EMAIL_TRANSPORTS)}. (The Microsoft Graph transport, 'graph', was removed on "
+        "15 Dec 2026: set EMAIL_TRANSPORT=smtp with SMTP_HOST, SMTP_USER and SMTP_PASSWORD.)"
+    )
 EMAIL_FROM_NAME = env("EMAIL_FROM_NAME")
-# Address mail is sent from (SMTP envelope sender, or the Graph shared mailbox).
+# Address mail is sent from (the SMTP envelope sender).
 EMAIL_FROM_ADDRESS = env("EMAIL_FROM_ADDRESS", default="noreply@localhost")
 SMTP_HOST = env("SMTP_HOST", default="mailpit")
 SMTP_PORT = env("SMTP_PORT")
 SMTP_USER = env("SMTP_USER", default="")
 SMTP_PASSWORD = env("SMTP_PASSWORD", default="")
 SMTP_USE_TLS = env("SMTP_USE_TLS")
-# Graph uses the MS_* app registration with the Mail.Send application permission.
 WORKER_POLL_SECONDS = env("WORKER_POLL_SECONDS")
 
-# Django 6.1 "mailers": the SMTP connection used by the `smtp` transport (apps/notifications).
+# Django 6.1 "mailers": the SMTP connection used by the `smtp` transport (apps/notifications). The
+# 20-second `timeout` is smtplib's socket timeout: it applies to each blocking step (connecting,
+# then each command), not to the whole message, so a server that stalls at one step costs 20
+# seconds there.
 # During tests Django swaps this for an in-memory mailbox automatically (`mail.outbox`).
 MAILERS = {
     "default": {
