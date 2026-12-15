@@ -38,9 +38,13 @@ jobs:
       # The development stack's own PostgreSQL service, so the version is the one compose.yaml names (which
       # Dependabot updates) and CI cannot test against a different one. Its defaults (user, password and
       # database all "tracker", published on 127.0.0.1:5432) are what DATABASE_URL above says.
+      #
+      # Started without waiting, so it becomes healthy while uv installs and ruff runs; the steps from
+      # "Migrations are up to date" on need it, and "Wait for PostgreSQL" before them waits for its
+      # healthcheck (`up --wait` on a running service changes nothing and only waits).
       - name: Start PostgreSQL
         working-directory: .
-        run: docker compose up --detach --wait db
+        run: docker compose up --detach db
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
@@ -50,12 +54,19 @@ jobs:
         run: uv run ruff check .
       - name: Formatting
         run: uv run ruff format --check .
+      - name: Wait for PostgreSQL
+        working-directory: .
+        run: docker compose up --detach --wait db
       - name: Migrations are up to date
         run: uv run python manage.py makemigrations --check --dry-run
       - name: OpenAPI schema is valid
         run: uv run python manage.py spectacular --file schema.yml --validate --fail-on-warn
+      # In parallel (pytest-xdist), one worker per CPU: 4 on a public repository's runner, which runs the
+      # suite in about a third of the time one process takes. Each worker gets its own test database
+      # (test_tracker_gw0, test_tracker_gw1, ...), so the tests that need real transactions and threads
+      # still have a database to themselves.
       - name: Tests
-        run: uv run pytest -q
+        run: uv run pytest -q -n auto
 
   frontend:
     name: Frontend

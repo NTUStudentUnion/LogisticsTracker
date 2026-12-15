@@ -291,12 +291,14 @@ rule in `backend/AGENTS.md` (a new `NOT NULL` column needs a `db_default`).
   workflow), so a newer push cancels the older run's CI and the Deploy workflow's own group never collides with
   it. Every job has a `timeout-minutes` and every checkout has `persist-credentials: false` (nothing here
   pushes). Jobs:
-  - `backend`: lint, format, migrations, schema, tests (on PostgreSQL); `frontend`: type-check, lint, format,
+  - `backend`: lint, format, migrations, schema, tests (on PostgreSQL, in parallel: `pytest -n auto`, pytest-xdist,
+    one worker and one test database per CPU); `frontend`: type-check, lint, format,
     tests, build; `contract`: regenerated API types must equal the committed file; `docker`: the Compose file
     parses and the development images build. The jobs that need a database (`backend`, `contract`, `image`) start
     the **`db` service of `compose.yaml`** with `docker compose up --detach --wait db` (its healthcheck is what
-    `--wait` waits for) rather than a `services:` container, so the PostgreSQL version has one home that
-    Dependabot updates (section 6 of the root `AGENTS.md`, "Tool versions"); `DATABASE_URL` is `postgres://tracker:tracker@127.0.0.1:5432/
+    `--wait` waits for; `backend` starts it without `--wait` first and waits just before the steps that need it,
+    so it becomes healthy while uv installs and ruff runs) rather than a `services:` container, so the PostgreSQL
+    version has one home that Dependabot updates (section 6 of the root `AGENTS.md`, "Tool versions"); `DATABASE_URL` is `postgres://tracker:tracker@127.0.0.1:5432/
     tracker`, which is what that service publishes, and a test compares the two.
   - `image`: builds the Cloud Run image (`docker/build-push-action`, GitHub Actions layer cache scoped
     `cloud-run-image`, shared with the Deploy workflow, `provenance: false` so it is one plain image), runs the

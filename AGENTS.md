@@ -249,6 +249,7 @@ After changing `frontend/package.json` or `yarn.lock`, renew the container's dep
 
 ```sh
 docker compose exec api pytest -q                   # whole suite (uses the dev database server)
+docker compose exec api pytest -q -n auto           # the same, one worker per CPU, as CI runs it
 docker compose exec api pytest apps/loans -q        # one app
 docker compose exec api pytest apps/mcp apps/accounts -q   # the MCP endpoint, its tools, and access keys
 docker compose exec api ruff check .
