@@ -309,6 +309,16 @@ phishing is shown neither to the recipient nor in Junk. Only the tenant's admini
 (message trace by recipient or by the `InternalId` in the `250` reply) and allow the sender (Tenant Allow/Block
 List, for `ntusu.org`).
 
+What triggers it was isolated the same day with test messages to an Outlook.com mailbox, which got the invitation
+with `X-MS-Exchange-Organization-SCL: 9` while SPF, DKIM, DMARC and composite authentication all passed (and
+mail-tester scored it 10/10). A plain note from the same sender reached the inbox; the same note with
+`https://logistics.ntusu.org` in it went to Junk, and the invitation's HTML with the link removed reached the inbox.
+So it is **the link to the site's own address**: a host name a day old whose page shows only a logo and "Sign in
+with Microsoft", which is how a phishing site looks to a scanner, and no wording change fixes that. It is cured by
+reputation, not by the sender: recipients marking the mail "Not junk", Microsoft being told it is a false positive,
+and for a tenant (NTU) its administrators submitting it as a false positive in Microsoft Defender and allowing both
+the URL (`logistics.ntusu.org/*`) and the sender (`ntusu.org`) in the Tenant Allow/Block List.
+
 (The application used to be able to send through Microsoft Graph as well; that was removed on 15 Dec 2026. **If you
 granted the app registration the `Mail.Send` application permission for it, remove that permission** (API
 permissions on the app registration), and any Exchange Online application access policy made for it: nothing uses
