@@ -933,12 +933,12 @@ run "extra_tenants_reach_the_application_as_one_list" {
   command = plan
 
   variables {
-    microsoft_tenant_id        = "d8f2c979-6ca1-41d6-92d5-7b3fd1f5f8c9"
-    microsoft_extra_tenant_ids = ["15ce9348-be2a-462b-8fc0-e1765a9b204a", "11111111-2222-3333-4444-555555555555"]
+    microsoft_tenant_id        = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+    microsoft_extra_tenant_ids = ["9f8e7d6c-5b4a-4392-8180-7f6e5d4c3b2a", "11111111-2222-3333-4444-555555555555"]
   }
 
   assert {
-    condition     = local.web_env.MS_EXTRA_TENANT_IDS == "15ce9348-be2a-462b-8fc0-e1765a9b204a,11111111-2222-3333-4444-555555555555"
+    condition     = local.web_env.MS_EXTRA_TENANT_IDS == "9f8e7d6c-5b4a-4392-8180-7f6e5d4c3b2a,11111111-2222-3333-4444-555555555555"
     error_message = "The extra tenants should reach the application as MS_EXTRA_TENANT_IDS, comma-separated."
   }
 }
@@ -947,7 +947,7 @@ run "no_extra_tenants_leaves_the_variable_out" {
   command = plan
 
   variables {
-    microsoft_tenant_id = "d8f2c979-6ca1-41d6-92d5-7b3fd1f5f8c9"
+    microsoft_tenant_id = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
   }
 
   assert {
@@ -960,7 +960,7 @@ run "refuses_an_alias_or_a_domain_as_an_extra_tenant" {
   command = plan
 
   variables {
-    microsoft_tenant_id        = "d8f2c979-6ca1-41d6-92d5-7b3fd1f5f8c9"
+    microsoft_tenant_id        = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
     microsoft_extra_tenant_ids = ["organizations", "e.ntu.edu.sg"]
   }
 
@@ -972,7 +972,7 @@ run "refuses_extra_tenants_next_to_a_home_tenant_that_is_not_an_id" {
 
   variables {
     microsoft_tenant_id        = "e.ntu.edu.sg"
-    microsoft_extra_tenant_ids = ["15ce9348-be2a-462b-8fc0-e1765a9b204a"]
+    microsoft_extra_tenant_ids = ["9f8e7d6c-5b4a-4392-8180-7f6e5d4c3b2a"]
   }
 
   expect_failures = [var.microsoft_extra_tenant_ids]

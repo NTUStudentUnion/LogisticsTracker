@@ -416,8 +416,8 @@ def test_a_tenant_given_as_a_domain_needs_a_tenant_id_and_a_sign_in_name_in_that
     assert sign_in(client)["Location"] == f"{BASE}/login?error=wrong_tenant"
 
 
-HOME = "d8f2c979-6ca1-41d6-92d5-7b3fd1f5f8c9"
-EXTRA = "15ce9348-be2a-462b-8fc0-e1765a9b204a"
+HOME = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+EXTRA = "9f8e7d6c-5b4a-4392-8180-7f6e5d4c3b2a"
 
 
 @pytest.fixture

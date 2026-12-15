@@ -73,30 +73,30 @@ def test_development_may_use_a_multi_tenant_alias():
     assert load_settings(DEBUG="true", MS_TENANT_ID="common").returncode == 0
 
 
-HOME_TENANT = "d8f2c979-6ca1-41d6-92d5-7b3fd1f5f8c9"
+HOME_TENANT = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 
 
 def test_extra_tenants_are_read_as_a_list_of_directory_ids():
     result = production(
         MS_TENANT_ID=HOME_TENANT,
-        MS_EXTRA_TENANT_IDS=" 15CE9348-be2a-462b-8fc0-e1765a9b204a , ,"
+        MS_EXTRA_TENANT_IDS=" 9F8E7D6C-5b4a-4392-8180-7f6e5d4c3b2a , ,"
         "11111111-2222-3333-4444-555555555555",
         PRINT_SETTING="MS_EXTRA_TENANT_IDS",
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == (
-        "('15ce9348-be2a-462b-8fc0-e1765a9b204a', '11111111-2222-3333-4444-555555555555')"
+        "('9f8e7d6c-5b4a-4392-8180-7f6e5d4c3b2a', '11111111-2222-3333-4444-555555555555')"
     )
 
 
 def test_extra_tenants_must_be_directory_ids_in_any_mode():
     for debug in ("false", "true"):
-        for bad in ("common", "organizations", "e.ntu.edu.sg", "15ce9348"):
+        for bad in ("common", "organizations", "e.ntu.edu.sg", "9f8e7d6c"):
             result = load_settings(
                 DEBUG=debug,
                 SECRET_KEY="a-long-random-value-0123456789",
                 MS_TENANT_ID=HOME_TENANT,
-                MS_EXTRA_TENANT_IDS=f"15ce9348-be2a-462b-8fc0-e1765a9b204a,{bad}",
+                MS_EXTRA_TENANT_IDS=f"9f8e7d6c-5b4a-4392-8180-7f6e5d4c3b2a,{bad}",
             )
             assert result.returncode != 0, (debug, bad)
             assert "MS_EXTRA_TENANT_IDS" in result.stderr
@@ -107,7 +107,7 @@ def test_extra_tenants_need_the_home_tenant_to_be_a_directory_id():
         result = load_settings(
             DEBUG="true",
             MS_TENANT_ID=home,
-            MS_EXTRA_TENANT_IDS="15ce9348-be2a-462b-8fc0-e1765a9b204a",
+            MS_EXTRA_TENANT_IDS="9f8e7d6c-5b4a-4392-8180-7f6e5d4c3b2a",
         )
         assert result.returncode != 0, home
         assert "MS_EXTRA_TENANT_IDS needs MS_TENANT_ID" in result.stderr
