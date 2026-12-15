@@ -334,14 +334,28 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   (steps as data, screenshots found by name) for the detail; the long explanation that used to sit in the
   card is in `docs/mcp.md`. The key dialog and the consent screen share one scope component so the two cannot
   drift apart.
-- **The tutorial is one step at a time, and its Claude-side screenshot is missing on purpose.** The owner asked
+- **`/favicon.ico` is the union's symbol as it is, and the MCP server names it as its icon.** Claude showed
+  the connector with another site's icon (the apex domain `ntusu.org`'s), because `/favicon.ico` was answered
+  with the HTML shell and a `200`, so whatever looked for an icon there found none and fell back to the parent
+  domain. Django now serves the bytes of `/brand/ntusu-symbol-colour.png` (the icon `index.html` names; a test
+  holds the two equal) at `/favicon.ico` as `image/png`, and a missing one is a `404`, never the shell. No
+  `.ico` was made: the brand licence allows the logos only as they are, and browsers and favicon services read
+  a PNG. `serverInfo` also carries `icons` (MCP 2025-11-25 and later) with the same file's absolute address,
+  on an https site only, so a client that reads it need not guess from the domain. Which of the two Claude
+  uses is not documented; both are cheap and standard. Favicon services cache, so Claude may keep the old
+  icon for a while.
+- **The tutorial is one step at a time, and its Claude-side screenshots come from the owner.** The owner asked
   for a step-by-step tutorial rather than a long page, so each step has one instruction, a few sentences and one
   thing to look at, and the step is in the address (a reload, a shared link and the browser's Back button all
-  keep the place). Claude in Chrome refuses to open Claude's own Settings pages, and a screenshot of another
-  product's dialog drawn or composed by hand would not be a screenshot, so step 1 shows the click path as
-  words and step 2 shows the two copy fields; the page shows `claude-add-connector.png` as soon as someone
-  adds one (`lib/tutorial.ts`). The screenshots of this site's own screens come from the dev stack with placeholder
-  data.
+  keep the place). Claude in Chrome refuses to open Claude's own Settings pages (under every permission setting),
+  and a screenshot of another product's dialog drawn or composed by hand would not be a screenshot, so the
+  first version had the click path in words and no Claude screenshot. On 15 Dec 2026 the owner took them in
+  claude.ai while adding the production connector; they were cropped to the menu or dialog. They showed that
+  Claude's flow had changed (Settings, Plugins, Add, Add custom connector; the address first, then a second
+  box in which Claude fills in the name from `resource_name` and detects OAuth), so the tutorial became five
+  steps with one screenshot each and the copy box holds the address alone: a name to copy would have
+  suggested typing over the one Claude fills in. The screenshots of this site's own screens come from the dev
+  stack with placeholder data.
 - The `Origin` rule is "absent is fine, present must be ours". The spec only requires the `403`; what is
   ours is `PUBLIC_BASE_URL` plus `CSRF_TRUSTED_ORIGINS` (one list an operator already maintains for the web
   app) plus loopback only under `DEBUG`, so production cannot be opened to localhost by accident. A

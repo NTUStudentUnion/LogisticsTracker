@@ -5,10 +5,10 @@
 
 /** What a step shows beside its words. */
 export type TutorialVisual =
-  /** Where to click in someone else's app, as a path: "Settings > Connectors > Add custom connector". */
+  /** Where to click in someone else's app, as a path: "Settings > Plugins > Add > Add custom connector". */
   | { kind: "trail"; items: readonly string[] }
-  /** The two things Claude's form asks for, ready to copy: a name, and this site's connector address. */
-  | { kind: "fields" }
+  /** The one thing Claude's form asks for, ready to copy: this site's connector address. */
+  | { kind: "address" }
   /** A screenshot in src/assets/tutorial/, and what it shows. */
   | { kind: "screenshot"; file: string; alt: string; caption: string };
 
@@ -23,33 +23,60 @@ export interface TutorialStep {
   visuals: readonly TutorialVisual[];
 }
 
-/** The name Claude's form asks for. People can type another; this is the one that will be recognised later. */
-export const CONNECTOR_NAME = "Logistics Tracker";
+/**
+ * The name Claude gives the connector. Claude fills it in from the server's OAuth metadata, so keep it equal
+ * to `resource_name` in `backend/apps/accounts/oauth.py`.
+ */
+export const CONNECTOR_NAME = "NTUSU Logistics Tracker";
 
 export const TUTORIAL_STEPS: readonly TutorialStep[] = [
   {
     title: "Open Claude’s connector settings",
     short: "Open settings",
     body: [
-      "In Claude, go to Settings, then Connectors, and choose Add custom connector.",
-      "If you use Claude through an organisation, an owner of that organisation may need to add it for you.",
+      "In Claude, open Settings, then Plugins. Choose Add, then Add custom connector.",
+      "If you use Claude through an organisation, only an owner can add a connector. Once one has, it is already in your list of plugins: go straight to step 4.",
     ],
-    visuals: [{ kind: "trail", items: ["Settings", "Connectors", "Add custom connector"] }],
+    visuals: [
+      { kind: "trail", items: ["Settings", "Plugins", "Add", "Add custom connector"] },
+      {
+        kind: "screenshot",
+        file: "claude-add-menu.png",
+        alt: "Claude’s Add menu open on the plugins page, with the pointer on Add custom connector.",
+        caption: "The Add menu on Claude’s plugins page.",
+      },
+    ],
   },
   {
     title: "Paste the connector address",
     short: "Paste address",
     body: [
-      "Copy the name and the address below into Claude’s form, then choose Add.",
-      "Leave Advanced settings empty: Claude finds out how to sign in by itself.",
+      "Copy the address below into Server URL, then choose Continue.",
+      "Claude says Anthropic has not verified this connector. That is true of every custom connector, this one included.",
     ],
     visuals: [
-      { kind: "fields" },
+      { kind: "address" },
       {
         kind: "screenshot",
         file: "claude-add-connector.png",
-        alt: "Claude’s Add custom connector box, with a name and an address filled in.",
-        caption: "Claude’s Add custom connector box. Its layout may change; the two fields stay the same.",
+        alt: "Claude’s Add custom connector box, with this site’s address in Server URL, and Cancel and Continue buttons.",
+        caption: "Claude’s Add custom connector box. Its layout may change; the Server URL field stays.",
+      },
+    ],
+  },
+  {
+    title: "Check the name, then add it",
+    short: "Add it",
+    body: [
+      `Claude fills in the name, ${CONNECTOR_NAME}, and finds out by itself how to sign in (OAuth).`,
+      "Leave the other options as they are, and choose Add.",
+    ],
+    visuals: [
+      {
+        kind: "screenshot",
+        file: "claude-connector-details.png",
+        alt: `Claude’s second box, with the name ${CONNECTOR_NAME}, the sign-in method OAuth marked Detected, and an Add button.`,
+        caption: "What Claude fills in by itself. Nothing here needs changing.",
       },
     ],
   },
@@ -57,10 +84,16 @@ export const TUTORIAL_STEPS: readonly TutorialStep[] = [
     title: "Connect, then choose what Claude may do",
     short: "Connect",
     body: [
-      "Choose Connect on the new connector. Claude opens this site, and asks you to sign in with Microsoft if you are not already.",
+      `Choose Connect beside ${CONNECTOR_NAME}. Claude opens this site, and asks you to sign in with Microsoft if you are not already.`,
       "Then you decide. Read only is chosen for you: Claude can look things up and cannot change anything. Read and act lets it do what your role allows, and every change is real. Choose Allow when you are happy.",
     ],
     visuals: [
+      {
+        kind: "screenshot",
+        file: "claude-connect.png",
+        alt: `The connector’s page in Claude, showing ${CONNECTOR_NAME} as not connected, with a Connect button.`,
+        caption: "The connector in Claude, before it is connected.",
+      },
       {
         kind: "screenshot",
         file: "consent-screen.png",

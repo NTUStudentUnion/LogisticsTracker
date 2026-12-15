@@ -73,10 +73,11 @@ function ConnectClaude() {
       <ol className="list-decimal space-y-1 pl-5">
         <li>
           In Claude, open <strong className="font-medium">Settings</strong>, then{" "}
-          <strong className="font-medium">Connectors</strong>, and choose{" "}
+          <strong className="font-medium">Plugins</strong>, and choose{" "}
+          <strong className="font-medium">Add</strong>, then{" "}
           <strong className="font-medium">Add custom connector</strong>.
         </li>
-        <li>Paste this address, and add it.</li>
+        <li>Paste this address, choose Continue, and add it. Claude fills in the rest.</li>
         <li>
           Choose <strong className="font-medium">Connect</strong>, and sign in here. You decide what Claude
           may do.

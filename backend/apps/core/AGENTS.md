@@ -31,6 +31,7 @@ start-up.
 | a malformed path: `..` or `.` segment, `//`, a backslash, a control character or NUL | `404` |
 | any method but `GET` and `HEAD` | `405`, `Allow: GET, HEAD` |
 | a missing file under `/assets/` or `/brand/` | `404`, never the shell |
+| `/favicon.ico` | the bytes of `FAVICON_SOURCE` (`/brand/ntusu-symbol-colour.png`, the icon `frontend/index.html` names; `TestTheFavicon` holds them equal) as `image/png`, unless the build has a `favicon.ico` of its own; `404` without either, never the shell. Crawlers and favicon services ask here before reading the page, and the shell made Claude show another site's icon. The Vite dev server has no such alias |
 | a file in the directory | the file |
 | anything else, and `/index.html` | `index.html` with `200`, so client-side routes and reloads work |
 

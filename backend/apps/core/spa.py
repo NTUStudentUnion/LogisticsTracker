@@ -47,6 +47,12 @@ Design decisions (also in docs/decisions.md):
 - **A missing file under `/assets/` or `/brand/` is a 404**, not `index.html`. A
   catch-all fallback would answer a stale hashed chunk with HTML and a year-long `immutable`
   Cache-Control; a 404 is the honest answer and is not cached.
+- **`/favicon.ico` is the union's symbol**, the very bytes of `/brand/ntusu-symbol-colour.png`
+  (the icon `index.html` names) served as `image/png`, because the brand licence allows the logos
+  only as they are: no `.ico` is made from it. Browsers read the page's `<link rel="icon">`, but
+  crawlers and favicon services ask for `/favicon.ico` first; the shell answered it with HTML and
+  a 200, and Claude showed the icon of `ntusu.org` (another site) for the connector. A real
+  `favicon.ico` in the build would win; without either it is a 404, never the shell.
 - Hidden files (a leading dot) and symbolic links in the directory are ignored.
 """
 
@@ -88,6 +94,12 @@ NO_OAUTH_STARTS = ("/.well-known/oauth-", "/.well-known/openid-configuration")
 NO_OAUTH_PATHS = ("/authorize", "/token", "/register")
 # Directories of real files: a missing one is a 404, never the SPA shell.
 FILE_SPACES = ("/assets/", "/brand/")
+# Single files that are never the shell either: a missing one is a 404.
+FILE_PATHS = ("/favicon.ico",)
+# What `/favicon.ico` serves when the build has none: the icon `frontend/index.html` names (a test
+# holds the two equal), as it is.
+FAVICON = "/favicon.ico"
+FAVICON_SOURCE = "/brand/ntusu-symbol-colour.png"
 
 BACKEND = "backend"
 NO_OAUTH = "no-oauth"
@@ -350,6 +362,8 @@ class SpaSite:
                 variants=tuple(variants),
             )
 
+        if FAVICON not in assets and FAVICON_SOURCE in assets:
+            assets[FAVICON] = assets[FAVICON_SOURCE]
         shell = assets.pop("/index.html")
         try:
             policy = content_security_policy(shell.variants[0].body.decode("utf-8"))
@@ -368,7 +382,7 @@ class SpaSite:
             return HttpResponseNotAllowed(["GET", "HEAD"])
         asset = self.assets.get(path)
         if asset is None:
-            if path.lower().startswith(FILE_SPACES):
+            if path.lower().startswith(FILE_SPACES) or path.lower() in FILE_PATHS:
                 return HttpResponse(status=404)
             asset = self.shell
         return self._serve(request, asset)
