@@ -10,7 +10,7 @@ import base64
 import contextlib
 import gzip
 import hashlib
-import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -647,6 +647,31 @@ class TestWhoAnswersWhichPaths:
         assert classify(path) == kind
 
 
+class _AttributelessScripts(HTMLParser):
+    """The text of every `<script>` with no attributes, read by the standard library's HTML parser
+    (a regular expression misses end tags such as `</script >`). It is deliberately not the
+    module's `_InlineScripts`, so the expected policy below is still worked out independently."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.scripts: list[str] = []
+        self._text: list[str] | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self._text = [] if not attrs else None
+
+    def handle_data(self, data):
+        if self._text is not None:
+            self._text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            if self._text is not None:
+                self.scripts.append("".join(self._text))
+            self._text = None
+
+
 class TestTheContentSecurityPolicy:
     def test_the_directives_are_exactly_these(self):
         assert content_security_policy("<p>no script</p>") == (
@@ -660,7 +685,10 @@ class TestTheContentSecurityPolicy:
             pytest.skip("frontend/ is not mounted here (the dev api container)")
         html = FRONTEND_INDEX.read_text("utf-8")
         # Worked out here without the module's parser: the one inline script, as a browser hashes.
-        (text,) = re.findall(r"<script>(.*?)</script>", html, re.S)
+        collector = _AttributelessScripts()
+        collector.feed(html)
+        collector.close()
+        (text,) = collector.scripts
         digest = base64.b64encode(
             hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).digest()
         ).decode("ascii")
