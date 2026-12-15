@@ -605,6 +605,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/notifications/telegram/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Which notification categories the person wants on Telegram (email is chosen on its own). */
+        get: operations["me_notifications_telegram_list"];
+        /** @description Which notification categories the person wants on Telegram (email is chosen on its own). */
+        put: operations["me_notifications_telegram_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/telegram/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Where the person's Telegram link stands, and the two things they may change on it. */
+        get: operations["me_telegram_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Where the person's Telegram link stands, and the two things they may change on it. */
+        delete: operations["me_telegram_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Where the person's Telegram link stands, and the two things they may change on it. */
+        patch: operations["me_telegram_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/me/telegram/handle/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Settle a handle that differs from the linked account's username. */
+        post: operations["me_telegram_handle_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/telegram/link/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start linking with a code the bot sends. */
+        post: operations["me_telegram_link_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/telegram/link/confirm/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Link the account a verified code belongs to. */
+        post: operations["me_telegram_link_confirm_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/telegram/link/verify/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Check a code the person typed and say which Telegram account it belongs to. Nothing is
+         *     linked yet: the person confirms next.
+         */
+        post: operations["me_telegram_link_verify_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/telegram/oidc/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Start linking with Telegram login. */
+        post: operations["me_telegram_oidc_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/tokens/": {
         parameters: {
             query?: never;
@@ -1014,6 +1139,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/{id}/unlink-telegram/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description End a person's Telegram link, for example when they lost the account. The bot stops answering that Telegram account and nothing more is sent to it except a note that it was unlinked. */
+        post: operations["users_unlink_telegram_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/bulk/": {
         parameters: {
             query?: never;
@@ -1035,6 +1177,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description * `read` - read
+         *     * `read_write` - read_write
+         * @enum {string}
+         */
+        AccessAccessEnum: "read" | "read_write";
         /** @description One of the signed-in person's access keys. Never carries the key itself or its hash. */
         AccessToken: {
             readonly id: number;
@@ -1187,6 +1335,15 @@ export interface components {
         /** @description The people that were added, in the order they were sent. */
         BulkUserCreated: {
             readonly users: components["schemas"]["User"][];
+        };
+        /**
+         * @description * `telegram` - telegram
+         *     * `keep` - keep
+         * @enum {string}
+         */
+        ChoiceEnum: "telegram" | "keep";
+        CodeRequest: {
+            code: string;
         };
         Committee: {
             readonly id: number;
@@ -1366,6 +1523,31 @@ export interface components {
          * @enum {integer}
          */
         ExpiresInDaysEnum: 30 | 90 | 365;
+        HandleChoiceRequest: {
+            /**
+             * @description `telegram`: use the account's username. `keep`: leave the handle as typed.
+             *
+             *     * `telegram` - telegram
+             *     * `keep` - keep
+             */
+            choice: components["schemas"]["ChoiceEnum"];
+        };
+        /**
+         * @description * `filled` - filled
+         *     * `matches` - matches
+         *     * `mismatch` - mismatch
+         *     * `none` - none
+         * @enum {string}
+         */
+        HandleEnum: "filled" | "matches" | "mismatch" | "none";
+        /**
+         * @description * `none` - none
+         *     * `unverified` - unverified
+         *     * `verified` - verified
+         *     * `mismatch` - mismatch
+         * @enum {string}
+         */
+        HandleStateEnum: "none" | "unverified" | "verified" | "mismatch";
         InventorySummary: {
             item_count: number;
             low_stock_count: number;
@@ -1469,6 +1651,24 @@ export interface components {
         LineQtyRequest: {
             line: number;
             qty: number;
+        };
+        LinkStarted: {
+            /** @description The t.me address to open and press Start in. */
+            deep_link: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        Linked: {
+            /**
+             * @description What happened to the typed handle: `filled` (it was blank and now holds the account's username), `matches`, `mismatch` (the person is asked which to keep) or `none` (the account has no username).
+             *
+             *     * `filled` - filled
+             *     * `matches` - matches
+             *     * `mismatch` - mismatch
+             *     * `none` - none
+             */
+            handle: components["schemas"]["HandleEnum"];
+            status: components["schemas"]["TelegramStatus"];
         };
         Loan: {
             readonly id: number;
@@ -1650,6 +1850,13 @@ export interface components {
             readonly committees: components["schemas"]["CommitteeRef"][];
             readonly permissions: string[];
         };
+        /**
+         * @description * `otp_site` - Code sent by the bot (started on the site)
+         *     * `otp_bot` - Code from the bot (started in Telegram)
+         *     * `oauth` - Telegram login
+         * @enum {string}
+         */
+        MethodEnum: "otp_site" | "otp_bot" | "oauth";
         NoteRequest: {
             /** @default  */
             note?: string;
@@ -1669,6 +1876,16 @@ export interface components {
             /** Format: date-time */
             readonly last_used_at: string | null;
         };
+        OidcStart: {
+            /** @description Where to send the browser to log in with Telegram. */
+            url: string;
+        };
+        /**
+         * @description * `site` - site
+         *     * `bot` - bot
+         * @enum {string}
+         */
+        OriginEnum: "site" | "bot";
         PaginatedAuditEntryList: {
             /** @example 123 */
             count: number;
@@ -1758,6 +1975,15 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["User"][];
+        };
+        PatchedAccessRequest: {
+            /**
+             * @description `read`: the bot can only look things up. `read_write`: it may also change things for the person, each change confirmed with a tap, as far as their role allows.
+             *
+             *     * `read` - read
+             *     * `read_write` - read_write
+             */
+            access?: components["schemas"]["AccessAccessEnum"];
         };
         PatchedCommitteeRequest: {
             /** @description Short name as used on the floor, e.g. WIC. */
@@ -1894,6 +2120,11 @@ export interface components {
             preferences: {
                 [key: string]: boolean;
             };
+        };
+        Preview: {
+            /** @description Blank if the Telegram account has no username. */
+            username: string;
+            origin: components["schemas"]["OriginEnum"];
         };
         /** @description The signed-in user's own profile: name, phone, Telegram and theme are theirs to change. */
         Profile: {
@@ -2139,6 +2370,36 @@ export interface components {
             /** Format: date */
             last_put_in: string | null;
         };
+        TelegramAccount: {
+            /** @description Without the @. Blank if the account has none. */
+            username: string;
+            readonly access: components["schemas"]["TokenScopeEnum"];
+            readonly can_message: boolean;
+            readonly method: components["schemas"]["MethodEnum"];
+            /** Format: date-time */
+            readonly linked_at: string;
+        };
+        TelegramStatus: {
+            /** @description Whether linking Telegram is switched on and the bot is named. */
+            available: boolean;
+            /** @description The bot's username, without the @. */
+            bot_username: string;
+            /** @description Whether Telegram login can be used. */
+            oidc_available: boolean;
+            linked: boolean;
+            account: components["schemas"]["TelegramAccount"] | null;
+            /** @description The Telegram handle on the person's profile. */
+            handle: string;
+            /**
+             * @description `verified` while the handle equals the linked account's username; `mismatch` when both exist and differ (the person is asked which to keep); `unverified` when a handle is typed and there is no username to check it against; `none` when blank.
+             *
+             *     * `none` - none
+             *     * `unverified` - unverified
+             *     * `verified` - verified
+             *     * `mismatch` - mismatch
+             */
+            handle_state: components["schemas"]["HandleStateEnum"];
+        };
         /**
          * @description * `system` - Follow my device
          *     * `light` - Light
@@ -2170,6 +2431,10 @@ export interface components {
             phone?: string;
             /** @description Telegram username, written with the @ in front (@example). Blank if not given. */
             telegram?: string;
+            /** @description Whether the person has linked a Telegram account. */
+            readonly telegram_linked: boolean;
+            /** @description Whether the handle equals the username of the Telegram account they linked. */
+            readonly telegram_verified: boolean;
             /** @description False until the person has been through the welcome step that asks for their name, phone and Telegram at their first sign-in; the app shows it before anything else. */
             readonly profile_completed: boolean;
             role: number;
@@ -3564,6 +3829,211 @@ export interface operations {
             };
         };
     };
+    me_notifications_telegram_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preference"][];
+                };
+            };
+        };
+    };
+    me_notifications_telegram_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferenceUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preference"][];
+                };
+            };
+        };
+    };
+    me_telegram_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramStatus"];
+                };
+            };
+        };
+    };
+    me_telegram_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    me_telegram_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedAccessRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramStatus"];
+                };
+            };
+        };
+    };
+    me_telegram_handle_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandleChoiceRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramStatus"];
+                };
+            };
+        };
+    };
+    me_telegram_link_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkStarted"];
+                };
+            };
+        };
+    };
+    me_telegram_link_confirm_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Linked"];
+                };
+            };
+        };
+    };
+    me_telegram_link_verify_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preview"];
+                };
+            };
+        };
+    };
+    me_telegram_oidc_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OidcStart"];
+                };
+            };
+        };
+    };
     me_tokens_list: {
         parameters: {
             query?: never;
@@ -4344,6 +4814,27 @@ export interface operations {
         };
     };
     users_resend_invite_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A unique integer value identifying this user. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    users_unlink_telegram_create: {
         parameters: {
             query?: never;
             header?: never;

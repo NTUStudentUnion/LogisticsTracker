@@ -14,6 +14,8 @@ from apps.core.exceptions import Conflict
 from apps.core.limits import MAX_BULK_USERS
 from apps.core.permissions import RolePermission
 from apps.core.viewsets import AuditedModelViewSet, diff, snapshot
+from apps.telegram import linking as telegram_linking
+from apps.telegram.linking import handle_state
 
 from .authentication import SessionAuthentication401
 from .emails import send_invitation
@@ -52,6 +54,12 @@ class UserSerializer(serializers.ModelSerializer):
         many=True, queryset=Committee.objects.all(), required=False
     )
     invitation_pending = serializers.BooleanField(read_only=True)
+    telegram_linked = serializers.SerializerMethodField(
+        help_text="Whether the person has linked a Telegram account."
+    )
+    telegram_verified = serializers.SerializerMethodField(
+        help_text="Whether the handle equals the username of the Telegram account they linked."
+    )
     display_name = serializers.CharField(
         max_length=User._meta.get_field("display_name").max_length,
         required=False,
@@ -62,6 +70,12 @@ class UserSerializer(serializers.ModelSerializer):
         ),
     )
 
+    def get_telegram_linked(self, obj: User) -> bool:
+        return hasattr(obj, "telegram_account")
+
+    def get_telegram_verified(self, obj: User) -> bool:
+        return handle_state(obj, getattr(obj, "telegram_account", None)) == "verified"
+
     class Meta:
         model = User
         fields = [
@@ -71,6 +85,8 @@ class UserSerializer(serializers.ModelSerializer):
             "display_name_confirmed",
             "phone",
             "telegram",
+            "telegram_linked",
+            "telegram_verified",
             "profile_completed",
             "role",
             "role_name",
@@ -187,7 +203,9 @@ class BulkUserCreatedSerializer(serializers.Serializer):
 
 
 class UserViewSet(AuditedModelViewSet):
-    queryset = User.objects.select_related("role").prefetch_related("committees")
+    queryset = User.objects.select_related("role", "telegram_account").prefetch_related(
+        "committees"
+    )
     serializer_class = UserSerializer
     audit_entity = "user"
     audit_fields = ("email", "display_name", "phone", "telegram", "role", "committees", "is_active")
@@ -204,6 +222,7 @@ class UserViewSet(AuditedModelViewSet):
             "destroy",
             "resend_invite",
             "bulk",
+            "unlink_telegram",
         ],
         "users.manage",
     )
@@ -254,6 +273,25 @@ class UserViewSet(AuditedModelViewSet):
         send_invitation(user, request.user)
         audit.record(request.user, "user.invite_resent", user, f"Resent invitation to {user.email}")
         return Response(status=204)
+
+    @extend_schema(
+        request=None,
+        responses={204: None},
+        description=(
+            "End a person's Telegram link, for example when they lost the account. The bot stops "
+            "answering that Telegram account and nothing more is sent to it except a note that it "
+            "was unlinked."
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="unlink-telegram")
+    def unlink_telegram(self, request, pk=None):
+        user = self.get_object()
+        ensure_can_manage_user(request.user, user)
+        account = telegram_linking.account_for(user)
+        if account is None:
+            raise Conflict("Telegram is not linked for this person.", code="not_linked")
+        telegram_linking.unlink(account, request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def perform_destroy(self, instance):
         if instance.pk == self.request.user.pk:
