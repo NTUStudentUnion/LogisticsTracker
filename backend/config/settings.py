@@ -69,6 +69,7 @@ INSTALLED_APPS = [
     "apps.storage",
     "apps.dashboard",
     "apps.mcp",
+    "apps.telegram",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
@@ -306,6 +307,78 @@ def _worker_trigger_job() -> str:
 # waiting for the scheduled pass (apps/notifications/trigger.py). Blank: never call out.
 WORKER_TRIGGER_JOB = _worker_trigger_job()
 
+# --- Telegram bot (apps/telegram) -------------------------------------------------------------
+# The bot's code runs on Telegram Serverless (`telegram-bot/`) and forwards what people send it to
+# the gateway (`POST /api/telegram/gateway`); this side holds every rule. Read leniently from the
+# environment, like the MCP settings: blank means the default, and anything that is not a clear
+# answer stops start-up rather than silently switching a security control on or off. The web
+# service, the worker and the migrate job share these settings but not the secrets: the gateway
+# secret and the OIDC client secret are the web service's, the bot token is the worker's, so a
+# secret that is not set where it is not needed is normal.
+_TELEGRAM_USERNAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,28}[Bb][Oo][Tt]$")
+_TELEGRAM_BOT_TOKEN = re.compile(r"^[0-9]{3,20}:[A-Za-z0-9_-]{20,}$")
+
+
+def _telegram_enabled() -> bool:
+    raw = env.str("TELEGRAM_ENABLED", default="").strip().lower()
+    if not raw:
+        return False
+    if raw in _TRUE_WORDS | _FALSE_WORDS:
+        return raw in _TRUE_WORDS
+    raise ImproperlyConfigured(f"TELEGRAM_ENABLED must be true or false, not {raw!r}.")
+
+
+def _telegram_rate_limit() -> int:
+    raw = env.str("TELEGRAM_RATE_LIMIT_PER_MINUTE", default="").strip()
+    if not raw:
+        return 30
+    try:
+        value = int(raw)
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise ImproperlyConfigured(
+            f"TELEGRAM_RATE_LIMIT_PER_MINUTE must be a whole number of 0 or more, not {raw!r}."
+        )
+    return value
+
+
+def _telegram_secret(name: str, minimum: int) -> str:
+    value = env.str(name, default="").strip()
+    if value and len(value) < minimum:
+        raise ImproperlyConfigured(
+            f"{name} is too short: use at least {minimum} random characters "
+            '(python -c "import secrets; print(secrets.token_urlsafe(48))").'
+        )
+    return value
+
+
+# The kill switch, and off until it is set up: the gateway and the linking API answer as if they
+# were not there, and no Telegram message is queued or sent. Linked accounts stay linked.
+TELEGRAM_ENABLED = _telegram_enabled()
+# The bot's username (ends in "bot"), without the @: it builds the t.me deep link the site shows.
+TELEGRAM_BOT_USERNAME = env.str("TELEGRAM_BOT_USERNAME", default="").strip().lstrip("@")
+if TELEGRAM_BOT_USERNAME and not _TELEGRAM_USERNAME.match(TELEGRAM_BOT_USERNAME):
+    raise ImproperlyConfigured(
+        "TELEGRAM_BOT_USERNAME must be the bot's username without the @: 5 to 32 letters, digits "
+        f"or underscores, ending in 'bot', not {TELEGRAM_BOT_USERNAME!r}."
+    )
+# The shared secret the Serverless bot sends with every update (web service). The previous one is
+# also accepted, so it can be rotated without a gap: put the new one in the bot, then retire the
+# old one.
+TELEGRAM_GATEWAY_SECRET = _telegram_secret("TELEGRAM_GATEWAY_SECRET", 32)
+TELEGRAM_GATEWAY_SECRET_PREVIOUS = _telegram_secret("TELEGRAM_GATEWAY_SECRET_PREVIOUS", 32)
+# The bot's API token from BotFather (worker only: it sends the notifications). Never logged.
+TELEGRAM_BOT_TOKEN = env.str("TELEGRAM_BOT_TOKEN", default="").strip()
+if TELEGRAM_BOT_TOKEN and not _TELEGRAM_BOT_TOKEN.match(TELEGRAM_BOT_TOKEN):
+    raise ImproperlyConfigured("TELEGRAM_BOT_TOKEN is not shaped like a bot token (12345:AbC...).")
+# "Log in with Telegram" (OpenID Connect): the Client ID and secret BotFather shows under Login
+# Widget. Blank leaves that way of linking off; the OTP ways stay.
+TELEGRAM_OIDC_CLIENT_ID = env.str("TELEGRAM_OIDC_CLIENT_ID", default="").strip()
+TELEGRAM_OIDC_CLIENT_SECRET = _telegram_secret("TELEGRAM_OIDC_CLIENT_SECRET", 16)
+# Updates one Telegram account may send the gateway a minute; 0 turns the limit off.
+TELEGRAM_RATE_LIMIT_PER_MINUTE = _telegram_rate_limit()
+
 # --- Microsoft Entra ID (OAuth 2.0 authorization code flow) -----------------------------------
 MS_TENANT_ID = env("MS_TENANT_ID", default="").strip()
 # Sign-in trusts the email-shaped claims of a token only because the tenant that issued it is the
@@ -416,7 +489,12 @@ LOGGING = {
     "disable_existing_loggers": False,
     # Removes an access key that a client put in a URL by mistake from the dev server's request line
     # (production's request line is set in the Dockerfile, which leaves the query string out).
-    "filters": {"redact_keys": {"()": "apps.accounts.logfilters.RedactAccessKeys"}},
+    "filters": {
+        "redact_keys": {"()": "apps.accounts.logfilters.RedactAccessKeys"},
+        # The Telegram bot token is in the address of every Bot API call: a net under
+        # apps/telegram/botapi.py, which never lets the address out of the module.
+        "redact_telegram": {"()": "apps.telegram.logfilters.RedactBotTokens"},
+    },
     "formatters": {
         "plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"},
         # Django's own format for `runserver`'s request lines, restated because naming the logger
@@ -428,11 +506,15 @@ LOGGING = {
         },
     },
     "handlers": {
-        "console": {"class": "logging.StreamHandler", "formatter": "plain"},
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "plain",
+            "filters": ["redact_telegram"],
+        },
         "django.server": {
             "class": "logging.StreamHandler",
             "formatter": "django.server",
-            "filters": ["redact_keys"],
+            "filters": ["redact_keys", "redact_telegram"],
         },
     },
     "root": {"handlers": ["console"], "level": "INFO"},
