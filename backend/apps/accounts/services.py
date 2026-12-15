@@ -24,6 +24,7 @@ from apps.core.exceptions import Conflict, DomainError
 
 from . import microsoft, tokens
 from .models import AccessToken, Role, TokenScope, User
+from .names import clean_display_name
 from .permissions import with_implied
 
 
@@ -102,9 +103,12 @@ def resolve_microsoft_sign_in(claims: dict) -> SignInResult:
     if not user.is_active:
         return SignInResult(error=SignInError.INACTIVE)
 
-    name = str(claims.get("name") or "").strip()
-    if name and (not user.display_name or user.display_name == user.email.split("@")[0]):
-        user.display_name = name[:120]
+    # Until the person has chosen their own name, the one Microsoft holds (without the directory's
+    # hash signs) is a better guess than the one from their email; they are asked to keep or change
+    # it.
+    name = clean_display_name(claims.get("name"))
+    if name and not user.display_name_confirmed:
+        user.display_name = name
     user.save()
     audit.record(user, "auth.sign_in", user, f"{user.email} signed in with Microsoft")
     return SignInResult(user=user)

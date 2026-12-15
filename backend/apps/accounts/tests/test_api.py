@@ -44,6 +44,98 @@ def test_inviting_a_user(admin, api_client):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("body", [{}, {"display_name": ""}, {"display_name": "   "}])
+def test_inviting_without_a_name_guesses_one_from_the_email(admin, api_client, body):
+    role = Role.objects.get(name="Committee Member")
+    response = api_client(admin).post(
+        "/api/v1/users/", {"email": "#lim.jia.jun@e.ntu.edu.sg", "role": role.id, **body}
+    )
+    assert response.status_code == 201, response.json()
+    assert response.json()["display_name"] == "Lim Jia Jun"
+    assert response.json()["display_name_confirmed"] is False
+    user = User.objects.get(email="#lim.jia.jun@e.ntu.edu.sg")
+    assert (user.display_name, user.display_name_confirmed) == ("Lim Jia Jun", False)
+
+
+@pytest.mark.django_db
+def test_inviting_with_a_name_counts_as_chosen(admin, api_client):
+    role = Role.objects.get(name="Committee Member")
+    response = api_client(admin).post(
+        "/api/v1/users/", {"email": "jt@example.com", "display_name": " Jia Jun ", "role": role.id}
+    )
+    assert response.status_code == 201, response.json()
+    user = User.objects.get(email="jt@example.com")
+    assert (user.display_name, user.display_name_confirmed) == ("Jia Jun", True)
+
+
+@pytest.mark.django_db
+def test_an_administrator_naming_someone_counts_as_chosen(admin, make_user, api_client):
+    user = make_user("john.tan@example.com", display_name="")
+    assert user.display_name_confirmed is False
+    client = api_client(admin)
+    # Saving the form with the suggestion untouched does not choose it for them.
+    client.patch(
+        f"/api/v1/users/{user.pk}/", {"display_name": "John Tan", "phone": "9"}, format="json"
+    )
+    user.refresh_from_db()
+    assert user.display_name_confirmed is False
+    client.patch(f"/api/v1/users/{user.pk}/", {"display_name": "Johnny"}, format="json")
+    user.refresh_from_db()
+    assert (user.display_name, user.display_name_confirmed) == ("Johnny", True)
+
+
+@pytest.mark.django_db
+def test_clearing_a_name_hands_the_choice_back(admin, make_user, api_client):
+    user = make_user("john.tan@example.com", display_name="Johnny")
+    response = api_client(admin).patch(
+        f"/api/v1/users/{user.pk}/", {"display_name": ""}, format="json"
+    )
+    assert response.status_code == 200, response.json()
+    user.refresh_from_db()
+    assert (user.display_name, user.display_name_confirmed) == ("John Tan", False)
+
+
+@pytest.mark.django_db
+def test_saving_the_suggested_name_at_first_sign_in_confirms_it(make_user, api_client):
+    user = make_user("john.tan@example.com", display_name="")
+    client = api_client(user)
+    response = client.patch("/api/v1/me/", {"display_name": "John Tan"}, format="json")
+    assert response.status_code == 200, response.json()
+    assert response.json()["display_name_confirmed"] is True
+    user.refresh_from_db()
+    assert (user.display_name, user.display_name_confirmed) == ("John Tan", True)
+    # Unchanged, so nothing to audit.
+    assert not AuditEntry.objects.filter(action="profile.updated", entity_id=user.pk).exists()
+
+
+@pytest.mark.django_db
+def test_choosing_another_name_at_first_sign_in(make_user, api_client):
+    user = make_user("john.tan@example.com", display_name="")
+    response = api_client(user).patch("/api/v1/me/", {"display_name": "JT"}, format="json")
+    assert response.status_code == 200, response.json()
+    user.refresh_from_db()
+    assert (user.display_name, user.display_name_confirmed) == ("JT", True)
+
+
+@pytest.mark.django_db
+def test_a_blank_chosen_name_is_refused(make_user, api_client):
+    user = make_user("john.tan@example.com", display_name="")
+    response = api_client(user).patch("/api/v1/me/", {"display_name": "  "}, format="json")
+    assert response.status_code == 400
+    assert "display_name" in response.json()
+    user.refresh_from_db()
+    assert user.display_name_confirmed is False
+
+
+@pytest.mark.django_db
+def test_changing_only_the_theme_does_not_choose_the_name(make_user, api_client):
+    user = make_user("john.tan@example.com", display_name="")
+    api_client(user).patch("/api/v1/me/", {"theme": "dark"}, format="json")
+    user.refresh_from_db()
+    assert user.display_name_confirmed is False
+
+
+@pytest.mark.django_db
 def test_duplicate_invitation_is_rejected_case_insensitively(admin, make_user, api_client):
     make_user("taken@example.com")
     role = Role.objects.get(name="Viewer")

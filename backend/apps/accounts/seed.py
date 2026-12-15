@@ -3,6 +3,7 @@
 from django.conf import settings
 
 from .models import Role, User
+from .names import name_from_email
 
 DEFAULT_ROLES = [
     {
@@ -84,7 +85,12 @@ def seed_initial_admin() -> User | None:
     admin_role = Role.objects.get(grants_all=True)
     user, created = User.objects.get_or_create(
         email__iexact=email,
-        defaults={"email": email, "display_name": email.split("@")[0], "role": admin_role},
+        defaults={
+            "email": email,
+            "display_name": name_from_email(email),
+            "display_name_confirmed": False,
+            "role": admin_role,
+        },
     )
     if not created and user.role_id != admin_role.id:
         user.role = admin_role

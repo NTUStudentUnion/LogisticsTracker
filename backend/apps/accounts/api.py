@@ -17,6 +17,7 @@ from apps.core.viewsets import AuditedModelViewSet, diff, snapshot
 from .authentication import SessionAuthentication401
 from .emails import send_invitation
 from .models import AccessToken, Role, User
+from .names import name_from_email
 from .permissions import PERMISSION_CODES
 from .serializers import (
     AccessTokenCreatedSerializer,
@@ -46,6 +47,15 @@ class UserSerializer(serializers.ModelSerializer):
         many=True, queryset=Committee.objects.all(), required=False
     )
     invitation_pending = serializers.BooleanField(read_only=True)
+    display_name = serializers.CharField(
+        max_length=User._meta.get_field("display_name").max_length,
+        required=False,
+        allow_blank=True,
+        help_text=(
+            "Optional. Left blank, a name is guessed from the email and the person chooses"
+            " their own the first time they sign in."
+        ),
+    )
 
     class Meta:
         model = User
@@ -53,6 +63,7 @@ class UserSerializer(serializers.ModelSerializer):
             "id",
             "email",
             "display_name",
+            "display_name_confirmed",
             "phone",
             "role",
             "role_name",
@@ -62,7 +73,7 @@ class UserSerializer(serializers.ModelSerializer):
             "last_login",
             "created_at",
         ]
-        read_only_fields = ["id", "last_login", "created_at"]
+        read_only_fields = ["id", "display_name_confirmed", "last_login", "created_at"]
 
     def validate_email(self, value: str) -> str:
         value = value.strip().lower()
@@ -99,7 +110,8 @@ class UserSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         committees = validated_data.pop("committees", [])
         email = validated_data.pop("email")
-        display_name = validated_data.pop("display_name", "") or email.split("@")[0]
+        # Blank is allowed: `create_user` then guesses a name from the email, unconfirmed.
+        display_name = validated_data.pop("display_name", "")
         user = User.objects.create_user(
             email,
             display_name,
@@ -108,6 +120,18 @@ class UserSerializer(serializers.ModelSerializer):
         )
         user.committees.set(committees)
         return user
+
+    def update(self, instance, validated_data):
+        if "display_name" in validated_data:
+            name = validated_data["display_name"].strip()
+            email = validated_data.get("email", instance.email)
+            if not name:
+                # Clearing the name hands the choice back: they are asked at their next visit.
+                validated_data["display_name"] = name_from_email(email)
+                validated_data["display_name_confirmed"] = False
+            elif name != instance.display_name:
+                validated_data["display_name_confirmed"] = True
+        return super().update(instance, validated_data)
 
 
 class UserViewSet(AuditedModelViewSet):
@@ -229,7 +253,14 @@ class ProfileSerializer(MeSerializer):
     """The signed-in user's own profile: name, phone and appearance are theirs to change."""
 
     class Meta(MeSerializer.Meta):
-        read_only_fields = ["id", "email", "role", "committees", "permissions"]
+        read_only_fields = [
+            "id",
+            "email",
+            "display_name_confirmed",
+            "role",
+            "committees",
+            "permissions",
+        ]
 
 
 class ProfileView(generics.RetrieveUpdateAPIView):
@@ -247,7 +278,11 @@ class ProfileView(generics.RetrieveUpdateAPIView):
 
     def perform_update(self, serializer):
         before = snapshot(serializer.instance, self.audit_fields)
-        user = serializer.save()
+        # Saving a name, even the suggestion unchanged, is the person choosing it: never ask again.
+        extra = (
+            {"display_name_confirmed": True} if "display_name" in serializer.validated_data else {}
+        )
+        user = serializer.save(**extra)
         changes = diff(before, snapshot(user, self.audit_fields))
         if changes:
             audit.record(user, "profile.updated", user, "Updated profile", changes)

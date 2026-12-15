@@ -230,6 +230,10 @@ SPECTACULAR_SETTINGS = {
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "apps.accounts.schema.always_in_responses",
+    ],
     "SCHEMA_PATH_PREFIX": r"/api/v1",
     # Name the enums that several serializers and filters share, so they are one component each.
     "ENUM_NAME_OVERRIDES": {

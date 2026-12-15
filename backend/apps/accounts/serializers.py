@@ -40,6 +40,7 @@ class MeSerializer(serializers.ModelSerializer):
             "id",
             "email",
             "display_name",
+            "display_name_confirmed",
             "phone",
             "theme",
             "role",
