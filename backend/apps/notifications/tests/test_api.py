@@ -41,7 +41,7 @@ def test_i_cannot_opt_into_categories_my_role_does_not_offer(make_user, api_clie
         "/api/v1/me/notifications/", {"preferences": {"ops_digest": True}}
     )
     assert response.status_code == 400
-    assert response.json()["preferences"] == ["Unknown or unavailable categories: ops_digest"]
+    assert response.json()["preferences"] == "Unknown or unavailable categories: ops_digest"
     assert not member.notification_preferences.exists()
 
 
