@@ -22,7 +22,8 @@ block for the dark ones).
 - **Logos** (`public/brand/`) are copied untouched from the design system. Never recolour, crop or
   restyle them. Choose between the existing files: the `light` (white) lockup on the blue sidebar and
   on any dark surface, the `colour` one on a light surface (`dark` is the black mono version).
-  `components/Logo.tsx` picks the right one for the surface and the theme.
+  `components/Logo.tsx` picks the right one for the surface and the theme. They are the union's
+  proprietary marks, not GPL: `public/brand/LICENSE.md` allows their use in this project only.
 - **Copy.** British English, plain words, no jargon, sentence case. Say what will happen ("The
   borrower is emailed"), and what to do about an error.
 

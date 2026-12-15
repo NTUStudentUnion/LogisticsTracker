@@ -86,7 +86,9 @@ Logistics Tracker is free software: you can redistribute it and modify it under 
 General Public License, version 3 or (at your option) any later version (SPDX: `GPL-3.0-or-later`). It
 comes with no warranty. See `LICENSE`.
 
-Copyright (C) 2026 the Logistics Tracker contributors
+Copyright (C) 2026 NTU Students' Union
 
-The logos in `frontend/public/brand/` are the NTU Students' Union's marks. They are not licensed for
-reuse under the GPL and remain the union's. Anyone running their own copy must replace them.
+The logos in `frontend/public/brand/` are not covered by the GPL. They are the NTU Students' Union's
+proprietary marks, under their own licence (`frontend/public/brand/LICENSE.md`): they may be used in this
+project and nowhere else. Anyone who runs a copy of the software for anything other than this project must
+replace them.
