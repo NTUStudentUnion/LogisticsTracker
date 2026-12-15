@@ -1,0 +1,4 @@
+# A placeholder, not a secret: the SECRET_KEY the CI image job gives a throwaway container
+# (.github/workflows/ci.yml, "ci-smoke-test-key-that-protects-nothing-..."). The entry names the commit that
+# added the line; a history rewrite changes that hash and the entry must be renewed.
+0b785374eb1fe8f7b4004131891c5102f8c61d16:.github/workflows/ci.yml:generic-api-key:190
