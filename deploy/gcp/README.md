@@ -1114,20 +1114,14 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   runner sends those signals to this script when a run is cancelled (it signals the step's shell, which may not
   pass them on), how long it waits before it kills the process, and what happens at the job's timeout, which is a
   kill that runs nothing, have not been observed.
-- **Which address `gcloud` reports for a tagged revision.** Terraform puts the predictable one
-  (`TAG---NAME-PROJECTNUMBER.REGION.run.app`) in `ALLOWED_HOSTS`; Google says the deterministic address is the one it
-  shows first, but a longer name that does not fit the 63-character limit has none, and the check is made at
-  plan time only for the tag.
-- **Which address `gcloud` reports for the live service.** Step 6 of the release smoke-tests the service's
-  `status.url`, and Terraform's `ALLOWED_HOSTS` lists the project-number form
-  (`NAME-PROJECTNUMBER.REGION.run.app`), the public address and the candidate's. Cloud Run also has an older,
-  hash-based address for the same service (`NAME-HASH-REGION.a.run.app`), and `status.url` and `terraform output
-  service_url` (the provider's `uri`) are whatever the API reports, not necessarily the project-number form; which
-  it is has not been seen. If `status.url` is not in `ALLOWED_HOSTS`, Django
-  answers every smoke check but the health check with `400`, the live check fails, and **every release is rolled
-  back** at step 6 (the run is red and traffic returns to the previous revision, so nothing is harmed, but nothing
-  ever deploys). The failure says which host was used; the fix is to put that host in the `extra_allowed_hosts` local in `settings.tf`, apply,
-  and run the Deploy workflow again. The same goes for a browser: open `public_base_url`, not `service_url`.
+- **Which address `gcloud` reports (seen, 15 Dec 2026).** It reports the hashed form (`NAME-HASH-XX.a.run.app`) in
+  `status.url` and for a tag, which is not in `ALLOWED_HOSTS`: the first release's candidate smoke test failed with
+  `400` for that reason, and nothing went live. `release.sh` now smoke-tests the project-number form
+  (`NAME-PROJECTNUMBER.REGION.run.app`, and `TAG---` plus it for the candidate), which the service lists in its
+  `run.googleapis.com/urls` annotation; both reach the same revision, and the project-number one was checked to
+  answer `200` where the hashed one answered `400`. If a release ever stops with `400` again, the failure names the
+  host; the fallback is the `extra_allowed_hosts` local in `settings.tf`. A browser must open `public_base_url`,
+  not `service_url`, for the same reason.
 - **The web service starting the worker job** (`worker_on_demand`). The application POSTs to the same `jobs:run` endpoint
   with its own Application Default Credentials (`apps/notifications/trigger.py`). That the web service's account's
   `roles/run.invoker` on the job is enough, how many seconds a started job takes to send the mail (about 5 to 15 is an

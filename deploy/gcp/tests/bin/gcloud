@@ -6,7 +6,10 @@
 #
 # What it models, as the real gcloud documents it (checked against `gcloud ... --help`, 595.0.0):
 #   services describe --format=json   the Knative-style Service: status.traffic[] has revisionName and
-#                                     percent, and for a tag also tag and url; status.url.
+#                                     percent, and for a tag also tag and url; status.url. Both URLs are
+#                                     the hashed a.run.app form and metadata.annotations
+#                                     ["run.googleapis.com/urls"] lists the name-based one too, as the real
+#                                     service answered on the first deploy (15 Dec 2026).
 #   services update --image I [--no-traffic] [--tag T]
 #                                     a new revision. Without --no-traffic it takes all the traffic. With
 #                                     it, traffic that followed "latest" is pinned to the revision that
@@ -22,7 +25,7 @@
 # then exits 1), promote_noop (exits 0 without changing anything), restore (putting traffic back on the
 # original revisions fails), worker_update, same_revision (service update makes no new revision),
 # no_live_url (describe reports no status.url), describe_moved (describe fails once traffic is not on the
-# original revisions).
+# original revisions), no_urls_annotation (describe has no run.googleapis.com/urls annotation).
 #
 # FAKE_SIGNAL, a comma-separated list of migrate_execute, promote, restore and worker_update, makes that call
 # do its work and then send release.sh the signal named by FAKE_SIGNAL_NAME (TERM by default, or INT), as a
@@ -103,22 +106,33 @@ case "$area $verb" in
     if wants describe_moved && [ "$(jq -r '.moved // false' "$state")" = true ]; then
       refuse "describe failed after traffic moved"
     fi
+    # As the real one answered on 15 Dec 2026: status.url and each tag's url are the hashed a.run.app
+    # address, and the annotation lists the name-based address too (a JSON array in a string).
     jq '. as $s | {
+      metadata: {
+        annotations: {
+          "run.googleapis.com/urls": ([
+            "https://\($s.service)-\($s.number).\($s.region).run.app",
+            "https://\($s.service)-h4sh3dh4sh-as.a.run.app"
+          ] | tojson)
+        }
+      },
       status: {
         latestCreatedRevisionName: $s.latest,
         latestReadyRevisionName: $s.latest,
-        url: "https://\($s.service)-\($s.number).\($s.region).run.app",
+        url: "https://\($s.service)-h4sh3dh4sh-as.a.run.app",
         traffic: (
           [$s.traffic | to_entries[] | select(.value > 0)
             | {revisionName: .key, percent: .value}
               + (if $s.latest_flag and .key == $s.latest then {latestRevision: true} else {} end)]
           + [$s.tags | to_entries[]
             | {revisionName: .value, tag: .key,
-               url: "https://\(.key)---\($s.service)-\($s.number).\($s.region).run.app"}]
+               url: "https://\(.key)---\($s.service)-h4sh3dh4sh-as.a.run.app"}]
         )
       }
     }' "$state" | if wants no_tag_url; then jq 'del(.status.traffic[].url)'; else cat; fi |
-      if wants no_live_url; then jq 'del(.status.url)'; else cat; fi
+      if wants no_live_url; then jq 'del(.status.url)'; else cat; fi |
+      if wants no_urls_annotation; then jq 'del(.metadata)'; else cat; fi
     ;;
   "services update")
     if wants service_update; then refuse "the revision did not become ready"; fi

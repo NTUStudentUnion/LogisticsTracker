@@ -244,6 +244,31 @@ tagged_url() {
   jq -r --arg tag "$tag" '[.status.traffic[]? | select(.tag == $tag) | .url // empty][0] // empty'
 }
 
+# Cloud Run gives a service two addresses: https://NAME-PROJECTNUMBER.REGION.run.app and an older, hashed
+# https://NAME-HASH-XX.a.run.app. `status.url` and each tag's `url` are the HASHED one (seen on the first real
+# deploy, 15 Dec 2026, where the candidate failed its smoke test with a 400 for that reason); the name-based one
+# is listed in the run.googleapis.com/urls annotation. ALLOWED_HOSTS holds the name-based form, the only one
+# Terraform can know before the service exists, so that is the form tested. A tag's name-based address is
+# https://TAG---NAME-PROJECTNUMBER.REGION.run.app (Cloud Run's documented form; Terraform allows the same name).
+# Prints the name-based service address, or nothing.
+name_based_url() {
+  jq -r --arg suffix ".$GCP_REGION.run.app" '
+    (.metadata.annotations["run.googleapis.com/urls"]? // "[]") as $urls
+    | [$urls | fromjson? | .[]? | strings | select(startswith("https://") and endswith($suffix))][0] // empty'
+}
+
+# prefer_name_based REPORTED [TAG]: the name-based form of an address the service reported, if it has one.
+prefer_name_based() {
+  base=$(printf '%s' "$service_json" | name_based_url)
+  if [ -z "$base" ]; then
+    printf '%s' "$1"
+  elif [ -n "${2:-}" ]; then
+    printf 'https://%s---%s' "$2" "${base#https://}"
+  else
+    printf '%s' "$base"
+  fi
+}
+
 # Put traffic back as it was before this run. Says so, and fails loudly, if it cannot.
 restore_traffic() {
   # One attempt: whether or not it works, nothing may try again behind its back (`finish` would).
@@ -304,6 +329,7 @@ cand_rev=$(printf '%s' "$service_json" | tagged_revision)
 cand_url=$(printf '%s' "$service_json" | tagged_url)
 [ -n "$cand_rev" ] || fail "No revision carries the tag $tag after the update, so there is nothing to test. The previous revision keeps serving."
 [ -n "$cand_url" ] || fail "Revision $cand_rev is tagged $tag but the service reports no address for the tag, so it cannot be tested. The previous revision keeps serving."
+cand_url=$(prefer_name_based "$cand_url" "$tag")
 say "candidate: $cand_rev at $cand_url"
 now=$(printf '%s' "$service_json" | serving)
 if [ "$now" != "$before" ]; then
@@ -354,6 +380,7 @@ if [ "$now" != "$cand_rev=100" ]; then
 fi
 traffic="moved to $cand_rev"
 live_url=$(printf '%s' "$service_json" | jq -r '.status.url // empty')
+[ -z "$live_url" ] || live_url=$(prefer_name_based "$live_url")
 endgroup
 
 # --- 6. Test what people now reach ----------------------------------------------------------------

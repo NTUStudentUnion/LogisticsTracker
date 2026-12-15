@@ -208,6 +208,12 @@ called "--tag canary"
 called "--remove-tags canary"
 equal "first address smoke-tested" "$(head -n 1 "$dir/smoke.log")" "https://canary---logistics-tracker-123456789012.asia-southeast1.run.app"
 
+scenario "without the urls annotation the addresses the service reports are tested"
+run_release FAKE_FAIL=no_urls_annotation "$image"
+exit_status 0
+equal "addresses smoke-tested" "$(tr '\n' ' ' < "$dir/smoke.log")" \
+  "https://candidate---logistics-tracker-h4sh3dh4sh-as.a.run.app https://logistics-tracker-h4sh3dh4sh-as.a.run.app "
+
 scenario "a run repeated for the revision that already exists"
 run_release FAKE_FAIL=same_revision "$image"
 exit_status 0

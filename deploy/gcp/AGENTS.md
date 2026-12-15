@@ -116,7 +116,8 @@ workflow steps so that its control flow can be tested and an operator can run it
 service and note which revisions serve; (2) `gcloud run jobs update` the `migrate` job to the image and
 `gcloud run jobs execute --wait` it (a failure ends the run before any revision exists); (3) `gcloud run services
 update --image IMAGE --no-traffic --tag CANDIDATE`, then read the tag's revision and address from
-`status.traffic[]` of `gcloud run services describe --format=json` (never built by hand) and check that traffic
+`status.traffic[]` of `gcloud run services describe --format=json` (a tag with no address there fails the run;
+the address tested is its project-number form, see Gotchas) and check that traffic
 did not move (it is put back, and the run fails, if it did); (4) `smoke.sh` against the candidate's address;
 (5) `gcloud run services update-traffic --to-revisions REVISION=100 --remove-tags CANDIDATE`, then check it took;
 (6) `smoke.sh` against the service's own address, putting traffic back on the previous revision if that fails;
@@ -363,8 +364,11 @@ rule in `backend/AGENTS.md` (a new `NOT NULL` column needs a `db_default`).
   address, the run.app address and the tag's address, not a wildcard such as `.run.app`), which is why
   `GCP_CANDIDATE_TAG` must equal Terraform's `candidate_tag` (a local in `settings.tf`), and a tag or service name long
   enough to break the 63-character DNS label has no such address (`candidate` and the 20-character limit on `name`
-  keep it at 45). Whether `gcloud` reports that form
-  for a tag rather than the hash form is documented but unverified (`deploy/gcp/README.md`, last section).
+  keep it at 45). **`gcloud` reports the other, hashed form** (`NAME-HASH-XX.a.run.app`) in `status.url` and in
+  each tag's `url`: the first real deploy (15 Dec 2026) failed its candidate smoke test with a `400` because of
+  it. The project-number address is listed in the `run.googleapis.com/urls` annotation, so `release.sh`
+  (`prefer_name_based`) tests that form, `TAG---` plus it for the candidate, and falls back to the reported
+  address only when the annotation is missing. The fake `gcloud` answers with the hashed form too.
 - **The probe paths answer whatever `Host` they are sent; nothing else does.** `HealthCheckMiddleware`
   (`apps/core/middleware.py`, straight after WhiteNoise) answers `/healthz` and `/api/health` (the process is up
   and the database answers) and `/api/live` (the process answers; **no database**) before `CommonMiddleware` reads
@@ -412,7 +416,8 @@ rule in `backend/AGENTS.md` (a new `NOT NULL` column needs a `db_default`).
   followed "latest" it first pins 100% to the current revision (so the new one is not handed the traffic).
   `release.sh` compares what serves before and after the update and puts traffic back if they differ, because
   a deploy that quietly went live is the one failure the smoke test cannot catch. The tagged address (`--tag`)
-  is how the candidate is reached; read it from `status.traffic[].url`, never build it by hand.
+  is how the candidate is reached; its presence in `status.traffic[]` is what proves the tag has an address,
+  and the address tested is the project-number form (previous item).
 - **A repository variable, not an environment variable, switches the deploy off.** `vars.GCP_PROJECT_ID` in a job
   `if:` is the repository's (a variable defined on the `production` environment is not visible before the job
   has chosen its environment), which is why Terraform's output is for repository variables. An unset one reads as

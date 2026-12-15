@@ -83,3 +83,18 @@ with Application Default Credentials, the `Host` Cloud Run's probes really send,
 for the live service (the smoke test of step 6 needs it in `ALLOWED_HOSTS`; the guide's smoke test is given
 `public_base_url`, not `service_url`), a rotation replacing instances, and the first runs of the workflows and
 Dependabot on GitHub) is listed in `deploy/gcp/README.md`, "What has not been verified".
+
+## The first deployment to Google Cloud (15 Dec 2026)
+
+Project `ntusu-517719`, region `asia-southeast1`. `terraform apply` created all 60 resources at the first attempt
+(Terraform 1.17.3); the second apply removed the certificate placeholder, a third set the SES user and removed the
+SMTP placeholder. On GitHub, CI passed in full (every job), and the Deploy workflow authenticated through Workload
+Identity Federation, built and pushed the image, and ran the `migrate` job (so the Cloud SQL connector, the
+database password secret and the `public` schema rights all worked) and created the candidate revision, whose
+startup probe on `/api/health` passed. The candidate's `/api/health` smoke check passed, and `/` answered `400`:
+`gcloud` reports the **hashed** address (`ntusu-logistics-wc7ai7qtqq-as.a.run.app`, and `candidate---` plus it for
+the tag) in `status.url` and the tag's `url`, not the project-number one Terraform puts in `ALLOWED_HOSTS`. Traffic
+never moved. By hand, the project-number candidate address answered `200` where the hashed one answered `400`,
+and the service lists the project-number address in its `run.googleapis.com/urls` annotation, so `release.sh` now
+tests that form. Entra refused a certificate ending 31 Dec 9999 ("Key credential end date is invalid") and accepted
+one for 100 years.
