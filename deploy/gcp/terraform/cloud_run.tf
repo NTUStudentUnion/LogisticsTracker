@@ -215,9 +215,12 @@ resource "google_cloud_run_v2_service" "app" {
       template[0].containers[0].name,
       template[0].labels,
       template[0].annotations,
-      # `gcloud run services update` names the revision it creates here (seen after the first deploy,
-      # 15 Dec 2026); left managed, every apply would clear it and make an idle revision for nothing.
-      template[0].revision,
+      # NOT `template[0].revision`, although `gcloud run services update` writes the name of the revision it
+      # creates there, so the first plan after a deploy shows Terraform clearing it. Ignoring it was tried
+      # (15 Dec 2026) and broke every setting change: Terraform then sends the live revision's name with
+      # the new settings, and Cloud Run refuses ("409: Revision named '...' with different configuration
+      # already exists"). Cleared, Cloud Run names the new revision itself; it takes no traffic (above),
+      # and the cost is one idle revision when an apply follows a deploy.
       # Traffic is the pipeline's too: it pins 100% to a named revision after the smoke test passes, and
       # a rollback (`gcloud run services update-traffic --to-revisions`) pins it to an older one. If
       # Terraform managed this it would undo a rollback at its next apply.

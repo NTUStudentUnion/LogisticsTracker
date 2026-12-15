@@ -88,7 +88,11 @@ good"). Facts the pipeline depends on:
   `ALLOWED_HOSTS`, and Django answers any other with `400`.
 - **Terraform owns how things run; the pipeline owns the image and the traffic.** The service and both jobs
   ignore changes to their image, container name, `client` and `client_version`, and the service ignores
-  `traffic` and the revision name `gcloud` writes into its template, so an apply never reverts a deploy or a rollback. So the pipeline must change **nothing else** on
+  `traffic`, so an apply never reverts a deploy or a rollback. It does **not** ignore the revision name `gcloud`
+  writes into its template (`template[0].revision`): ignored, every setting change fails with `409: Revision
+  named '...' with different configuration already exists`, because Terraform sends the live revision's name
+  with the new settings (it happened on 15 Dec 2026). So the first plan after a deploy shows the name being
+  cleared, and an apply then makes one idle revision; that is expected. So the pipeline must change **nothing else** on
   them (no `--memory`, `--set-env-vars`, `--command`): Terraform would revert it at its next apply. A setting
   changed in Terraform creates a revision that takes no traffic until the Deploy workflow next runs.
 - The jobs' commands are Terraform's: `migrate` is `sh -c "python manage.py migrate --noinput && python manage.py
