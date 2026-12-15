@@ -268,6 +268,27 @@ them secret, and one secret (`terraform/README.md` describes each):
    below. Until the real password is in, the SMTP server refuses every message, and a message is marked failed for
    good after six refusals.
 
+**Make the mail authenticate, or it lands in junk.** SES accepts a message and the recipient's server can still file
+it as junk or quarantine it: the first invitation of the owner's deployment reached a Microsoft 365 mailbox (NTU's)
+that way, sent before DKIM was active and with SES's own `amazonses.com` as the envelope sender. A domain sends
+well when all three of these pass, which the owner's `ntusu.org` was set up to do on 15 Dec 2026 (all in Route 53
+and SES, nothing in Terraform):
+
+- **DKIM**: Easy DKIM on the SES domain identity, its three `_domainkey` CNAME records published, and the
+  identity's DKIM status `SUCCESS` (`aws sesv2 get-email-identity --email-identity DOMAIN`).
+- **SPF, aligned**: a custom MAIL FROM subdomain (`bounce.DOMAIN`, with `MX 10
+  feedback-smtp.REGION.amazonses.com` and `TXT "v=spf1 include:amazonses.com ~all"`), set with `aws sesv2
+  put-email-identity-mail-from-attributes ... --behavior-on-mx-failure USE_DEFAULT_VALUE`, so that SPF passes for
+  the sender's own domain and not for `amazonses.com`.
+- **DMARC**: `_dmarc.DOMAIN TXT "v=DMARC1; p=none; rua=mailto:reports@dmarc.DOMAIN; adkim=r; aspf=r"`. The
+  reports go to an SES receiving rule (`dmarc.DOMAIN` has `MX 10 inbound-smtp.REGION.amazonaws.com`) that stores
+  them in a private S3 bucket, kept for a year. Start with `p=none`, read the reports for two to four weeks, and
+  move to `p=quarantine` and then `p=reject` once they show nothing but SES sending as the domain: a stricter
+  policy sends any other legitimate sender of the domain to junk.
+
+A message's verdicts can be read from a copy sent to an SES-received address: the stored message carries an
+`Authentication-Results` header (`spf=pass`, `dkim=pass header.i=@DOMAIN`, `dmarc=pass`).
+
 (The application used to be able to send through Microsoft Graph as well; that was removed on 15 Dec 2026. **If you
 granted the app registration the `Mail.Send` application permission for it, remove that permission** (API
 permissions on the app registration), and any Exchange Online application access policy made for it: nothing uses
