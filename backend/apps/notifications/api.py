@@ -55,10 +55,15 @@ class NotificationPreferencesView(APIView):
     def put(self, request):
         body = PreferenceUpdateSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        try:
-            service.set_preferences(request.user, body.validated_data["preferences"])
-        except ValueError as exc:
-            raise serializers.ValidationError({"preferences": str(exc)}) from exc
+        choices = body.validated_data["preferences"]
+        # Checked here, before saving, so the error people see is built from their own keys and
+        # never from an exception's text (which could carry internal detail).
+        unknown = service.unavailable_categories(request.user, choices)
+        if unknown:
+            raise serializers.ValidationError(
+                {"preferences": service.unavailable_categories_message(unknown)}
+            )
+        service.set_preferences(request.user, choices)
         return Response(_preferences_payload(request.user))
 
 
