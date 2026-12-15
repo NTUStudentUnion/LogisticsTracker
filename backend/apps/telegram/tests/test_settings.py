@@ -119,6 +119,26 @@ def test_a_short_secret_is_refused(name):
     assert result.returncode != 0 and name in result.stderr and "too short" in result.stderr
 
 
+PLACEHOLDER = "placeholder-not-a-secret-add-the-real-value-with-gcloud-secrets-versions-add"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "TELEGRAM_GATEWAY_SECRET",
+        "TELEGRAM_GATEWAY_SECRET_PREVIOUS",
+        "TELEGRAM_OIDC_CLIENT_SECRET",
+        "TELEGRAM_BOT_TOKEN",
+    ],
+)
+def test_the_deployments_placeholder_is_never_a_credential(name):
+    """Terraform fills a secret nobody has set yet with a public placeholder so Cloud Run can start;
+    the application must treat it as 'not set', not as a (known) secret or a malformed token."""
+    result = load(**{name: PLACEHOLDER})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split()[3:] == ["False", "False"]
+
+
 def test_a_long_enough_secret_is_taken():
     result = load(TELEGRAM_GATEWAY_SECRET="x" * 40)
     assert result.returncode == 0, result.stderr

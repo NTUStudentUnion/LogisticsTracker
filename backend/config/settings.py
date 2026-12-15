@@ -343,8 +343,16 @@ def _telegram_rate_limit() -> int:
     return value
 
 
+# Terraform puts this text in a secret that only the operator can fill in, so that a Cloud Run
+# revision that references it can start (the same placeholder as the SMTP and Microsoft ones). It is
+# public, so it must never act as a credential: a secret that still holds it is simply not set.
+_SECRET_PLACEHOLDER = "placeholder-not-a-secret"
+
+
 def _telegram_secret(name: str, minimum: int) -> str:
     value = env.str(name, default="").strip()
+    if value.startswith(_SECRET_PLACEHOLDER):
+        return ""
     if value and len(value) < minimum:
         raise ImproperlyConfigured(
             f"{name} is too short: use at least {minimum} random characters "
@@ -370,6 +378,8 @@ TELEGRAM_GATEWAY_SECRET = _telegram_secret("TELEGRAM_GATEWAY_SECRET", 32)
 TELEGRAM_GATEWAY_SECRET_PREVIOUS = _telegram_secret("TELEGRAM_GATEWAY_SECRET_PREVIOUS", 32)
 # The bot's API token from BotFather (worker only: it sends the notifications). Never logged.
 TELEGRAM_BOT_TOKEN = env.str("TELEGRAM_BOT_TOKEN", default="").strip()
+if TELEGRAM_BOT_TOKEN.startswith(_SECRET_PLACEHOLDER):
+    TELEGRAM_BOT_TOKEN = ""
 if TELEGRAM_BOT_TOKEN and not _TELEGRAM_BOT_TOKEN.match(TELEGRAM_BOT_TOKEN):
     raise ImproperlyConfigured("TELEGRAM_BOT_TOKEN is not shaped like a bot token (12345:AbC...).")
 # "Log in with Telegram" (OpenID Connect): the Client ID and secret BotFather shows under Login

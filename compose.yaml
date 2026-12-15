@@ -29,6 +29,15 @@ x-backend-env: &backend-env
   # The MCP endpoint (/api/mcp): kill switch and per-person requests a minute.
   MCP_ENABLED: ${MCP_ENABLED:-true}
   MCP_RATE_LIMIT_PER_MINUTE: ${MCP_RATE_LIMIT_PER_MINUTE:-120}
+  # The Telegram bot (apps/telegram): off until set up; see .env.example.
+  TELEGRAM_ENABLED: ${TELEGRAM_ENABLED:-false}
+  TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+  TELEGRAM_GATEWAY_SECRET: ${TELEGRAM_GATEWAY_SECRET:-}
+  TELEGRAM_GATEWAY_SECRET_PREVIOUS: ${TELEGRAM_GATEWAY_SECRET_PREVIOUS:-}
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+  TELEGRAM_OIDC_CLIENT_ID: ${TELEGRAM_OIDC_CLIENT_ID:-}
+  TELEGRAM_OIDC_CLIENT_SECRET: ${TELEGRAM_OIDC_CLIENT_SECRET:-}
+  TELEGRAM_RATE_LIMIT_PER_MINUTE: ${TELEGRAM_RATE_LIMIT_PER_MINUTE:-30}
   # Equipment photos: a directory on the `media` volume (below) unless this says gcs.
   MEDIA_BACKEND: ${MEDIA_BACKEND:-filesystem}
   GS_BUCKET_NAME: ${GS_BUCKET_NAME:-}
