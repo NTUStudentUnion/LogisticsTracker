@@ -60,9 +60,9 @@ GATEWAY = "/api/telegram/gateway"
 class Gateway:
     """Posts updates to the gateway as the Serverless bot would, and reads what comes back."""
 
-    def __init__(self, client) -> None:
+    def __init__(self, client, start: int = 1000) -> None:
         self.client = client
-        self._ids = itertools.count(1000)
+        self._ids = itertools.count(start)
 
     def post(self, body, *, secret=GATEWAY_SECRET, **extra):
         headers = {"HTTP_AUTHORIZATION": f"Bearer {secret}"} if secret is not None else {}
