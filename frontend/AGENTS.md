@@ -60,7 +60,7 @@ light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
 | Brand blue | `brand`, `brand-solid`, `brand-solid-hover`, `on-brand`, `focus` | `brand` for headings, links, icons and ghost buttons; `brand-solid` for a filled control with `on-brand` text on it; `focus` is the focus ring |
 | Brand red | `accent`, `danger`, `danger-solid`, `danger-solid-hover`, `on-danger`, `danger-tint`, `danger-line` | `accent` for strokes and markers (the active tab); `danger` for error text, required marks and destructive actions; a filled danger button; the tinted error notice |
 | Status tones | `tone-<name>` and `tone-<name>-ink` for `neutral`, `blue`, `yellow`, `sky`, `teal`, `red`, `coral`; also `tone-coral-line` | A tint and the text that goes on it: badges, chips, notices. Use `Badge tone=...` for a chip and `Notice` for a tinted message above a record (`warning` is yellow, `alert` coral, `danger` the red rejection note); reach for the tokens directly only when neither fits |
-| Sidebar | `sidebar`, `sidebar-ink`, `sidebar-ink-muted`, `sidebar-hover`, `sidebar-active`, `sidebar-line`, `sidebar-marker` | The navigation sidebar and the mobile top bar. It stays a deep brand blue in both themes |
+| Sidebar | `sidebar`, `sidebar-ink`, `sidebar-ink-muted`, `sidebar-hover`, `sidebar-active`, `sidebar-line`, `sidebar-marker` | The header across the top, the navigation sidebar and the mobile drawer. It stays a deep brand blue in both themes; `sidebar-marker` is also the notifications count, with `sidebar` text on it |
 
 The brand accents `secondary-yellow`, `secondary-coral`, `secondary-light-blue` and `secondary-teal` do not
 change with the theme, so components do not use them either (the tone tokens are derived from them).
@@ -105,9 +105,9 @@ it checks what ships. Status tones are also held apart from one another by a col
 | `api/` | `schema.d.ts` (generated), `client.ts` (typed fetch with CSRF + 401 handling), `hooks.ts`, `types.ts` |
 | `auth/` | `AuthContext` (current user, `can()`, `canAny()`, sign-out) |
 | `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `ItemThumb.tsx` (an item's cover photo as a fixed-size square), `Logo.tsx` (the right lockup for the surface and theme), `CopyButton.tsx` (copy to the clipboard, with the result announced politely), `Combobox.tsx` / `PickerPanel.tsx` / `pickers.tsx` (the searchable pickers for long lists, see "Pickers for long lists" below) |
-| `layout/` | `AppShell` (sidebar, mobile drawer, user menu) |
+| `layout/` | `AppShell` (the header, the collapsible sidebar, the mobile drawer and the account menu), `MasterSearch` (the search in the header), `NotificationsMenu` (the bell) and `navigation.ts` (the menu entries and the pages search can open) |
 | `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
-| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets), `audit.ts` (`parseVia`), `picker.ts` / `divisions.ts` / `itemPicker.ts` (what the pickers show for a search and a category, the five divisions, and equipment as options) |
+| `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets), `audit.ts` (`parseVia`), `picker.ts` / `divisions.ts` / `itemPicker.ts` (what the pickers show for a search and a category, the five divisions, and equipment as options), `masterSearch.ts` (what the header search looks in and how its results are grouped), `notifications.ts` (what the bell lists, and which of it is new) |
 | `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/` (the audit page shows the "via MCP" marker), `settings/` (the profile page, with the appearance and AI assistant access cards, and the email preferences) |
 | `router.tsx` | routes, `RequireAuth`, `RequirePermission`, lazy pages, error screen |
 
@@ -140,6 +140,35 @@ it checks what ships. Status tones are also held apart from one another by a col
   `theme/tokens.test.ts`; where the ring would be clipped, move it instead (menu items use
   `focus-visible:-outline-offset-2`, which draws it inside the item).
 - Use `cn()` (clsx + tailwind-merge) for class names. New pages are lazy routes in `router.tsx`.
+
+### The app shell: header, sidebar, search and notifications (`layout/`)
+
+The layout follows a cloud console: a header in `sidebar` blue across the top, the sidebar under it on the left,
+and each page on a `canvas` panel with a rounded top-left corner.
+
+- **Header.** From the left: the menu button, the logo (the `light` lockup, a link home) with "Logistics
+  Tracker" from `sm` up, the search in the middle, then the bell and the account menu (the person's initial;
+  it holds their name, email and role, My profile, Email notifications and Sign out). On a desktop the menu
+  button collapses the sidebar; below `lg` it opens the drawer.
+- **Sidebar.** The entries are `MAIN_NAV` and `ADMIN_NAV` in `layout/navigation.ts`, each gated by `anyOf`
+  permissions. Collapsed, it is 4 rem of icons: each label stays for screen readers (`sr-only`) and as a
+  `title`, and the Administration heading becomes a rule. The choice is kept in `localStorage`
+  (`logistics-tracker-sidebar`), and a second Collapse menu button sits at the bottom of the sidebar.
+- **Master search** (`MasterSearch.tsx`, logic in `lib/masterSearch.ts`). Opened by the header field, `/`
+  outside a text field, or Ctrl+K / Cmd+K. It is a Radix `Dialog` with a combobox and a listbox, so the arrow
+  keys move the highlight, Enter opens it and Escape closes. Empty, it lists pages to go to. From two
+  characters it searches, 200 ms after typing stops, the pages (`SEARCH_PAGES`, ranked with the pickers'
+  `rankOptions` over the label, section and `keywords`) and, each only with the permission its list page
+  needs, equipment, loans, storage requests and people, five of each through the lists' own `search`
+  parameter. A group with more shows a "See all N in ..." row that opens that list with `q` already set.
+  **A new page is found only once it is in `navigation.ts`.**
+- **Notifications** (`NotificationsMenu.tsx`, logic in `lib/notifications.ts`). There is no notification
+  store on the server: the bell is built from `/api/v1/dashboard/` (the same query key, `["dashboard"]`, as the
+  dashboard, fetched again every minute), so it lists what needs someone now: overdue loans, stored items past
+  their removal date, loans and storage requests waiting for a decision, approved loans to hand over and low
+  stock, each linking to its record or list. "New" is kept per person in this browser's `localStorage`
+  (`logistics-tracker-notifications-seen:<user id>`): the count is what was not there when the bell was last
+  opened, and opening it clears the count. Email is still how people are told about a change.
 
 ### Pickers for long lists (`components/Combobox.tsx`, `PickerPanel.tsx`, `pickers.tsx`)
 
@@ -397,6 +426,10 @@ keys, then what is connected. Do not grow the intro again; put detail in the tut
   The pickers' logic (`lib/picker.test.ts`, `divisions.test.ts`, `itemPicker.test.ts`) is pure and tested; the
   components were checked by hand in a real browser against the dev stack (light and dark, 390 px and 1280 px, mouse
   and keyboard only, inside the Add equipment dialog and on the loan, storage, inventory and Users pages).
+  The header search and the bell work the same way: `lib/masterSearch.test.ts` and `lib/notifications.test.ts` cover
+  the logic, and the shell was checked in a real browser (Playwright, the dev login, placeholder data) at 1440 and
+  390 px wide, light and dark, with the sidebar open and collapsed, the collapse kept across a reload, a search
+  with results in every group, and the bell's count clearing once it is opened.
 
 ## Gotchas
 

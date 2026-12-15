@@ -956,3 +956,10 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   the connection name the application is given, so it is chosen once: changing it later replaces the instance
   (the validation allows Cloud SQL's own rule, 2 to 98 lower-case letters, digits and hyphens). The PostgreSQL
   database inside it stays `database_name` (`logistics`) because a database name cannot hold a hyphen.
+- **The notifications bell is built from the dashboard summary, not a notification store.** The layout asked
+  for a bell in the header, and nothing on the server records notifications (email is the channel, through
+  the outbox). The dashboard endpoint already returns what needs someone now, scoped to what they may see, so
+  the bell lists that and adds no model, migration or endpoint. What is "new" is kept per person in the
+  browser's `localStorage`, so it does not follow someone to another device; a server-side store with a read
+  state would be the next step if people need that, or need things the dashboard does not hold (a comment, a
+  change by someone else).
