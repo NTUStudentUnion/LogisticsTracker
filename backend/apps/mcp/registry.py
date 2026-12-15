@@ -71,7 +71,13 @@ class ToolContext:
         Names are not unique (a person may have two keys called "Claude"), so the key's display
         prefix, the same eight characters the key list shows, says which key it was: enough to find
         and revoke the right one. It is not secret. The longest label (a 60-character name) is 76
-        characters, inside the 80 the audit field holds."""
+        characters, inside the 80 the audit field holds.
+
+        A caller that is not an access key (the Telegram bot acts through these tools too) names
+        itself with `via_label` on the principal it passes in, instead of this one."""
+        label = getattr(self.token, "via_label", "")
+        if label:
+            return label
         return f"MCP: {self.token.name} ({self.token.prefix})"
 
     def can(self, code: str) -> bool:

@@ -1,3 +1,6 @@
+import itertools
+import json
+
 import pytest
 
 from apps.accounts.models import TokenScope
@@ -46,3 +49,91 @@ def challenge_digest():
 @pytest.fixture
 def live_challenges():
     return LinkChallenge.objects.filter(consumed_at__isnull=True)
+
+
+# The helpers the MCP tests use to build equipment, loans and storage entries through the services.
+from apps.mcp.tests.conftest import make_entry, make_item, make_loan, nobody  # noqa: E402,F401
+
+GATEWAY = "/api/telegram/gateway"
+
+
+class Gateway:
+    """Posts updates to the gateway as the Serverless bot would, and reads what comes back."""
+
+    def __init__(self, client) -> None:
+        self.client = client
+        self._ids = itertools.count(1000)
+
+    def post(self, body, *, secret=GATEWAY_SECRET, **extra):
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {secret}"} if secret is not None else {}
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        return self.client.post(
+            GATEWAY, data=data, content_type="application/json", **headers, **extra
+        )
+
+    def message(self, text, uid=111, username="wendy_m", **extra):
+        update = {
+            "update_id": next(self._ids),
+            "message": {
+                "message_id": 5,
+                "date": 1,
+                "text": text,
+                "from": {"id": uid, "username": username},
+                "chat": {"id": uid, "type": "private"},
+            },
+        }
+        return self.post(update, **extra)
+
+    def press(self, data, uid=111, username="wendy_m", message_id=7):
+        update = {
+            "update_id": next(self._ids),
+            "callback_query": {
+                "id": f"cb{next(self._ids)}",
+                "data": data,
+                "from": {"id": uid, "username": username},
+                "message": {"message_id": message_id, "chat": {"id": uid, "type": "private"}},
+            },
+        }
+        return self.post(update)
+
+    def say(self, text, **kw) -> list[dict]:
+        """What the bot does in answer to a message (the list of actions)."""
+        response = self.message(text, **kw)
+        assert response.status_code == 200, response.content
+        return response.json()["actions"]
+
+    def tap(self, data, **kw) -> list[dict]:
+        response = self.press(data, **kw)
+        assert response.status_code == 200, response.content
+        return response.json()["actions"]
+
+
+def texts(actions) -> list[str]:
+    """The text of every message the actions send or edit."""
+    return [
+        a["params"]["text"] for a in actions if "text" in a["params"] and "chat_id" in a["params"]
+    ]
+
+
+def callbacks(actions) -> list[str]:
+    """Every callback_data on every button in the actions."""
+    found = []
+    for a in actions:
+        markup = a["params"].get("reply_markup") or {}
+        for row in markup.get("inline_keyboard", []):
+            found += [b["callback_data"] for b in row if "callback_data" in b]
+    return found
+
+
+def labels(actions) -> list[str]:
+    found = []
+    for a in actions:
+        markup = a["params"].get("reply_markup") or {}
+        for row in markup.get("inline_keyboard", []):
+            found += [b["text"] for b in row]
+    return found
+
+
+@pytest.fixture
+def gateway(client):
+    return Gateway(client)

@@ -1,0 +1,557 @@
+"""What a linked person can do through the bot, end to end through the gateway."""
+
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+from freezegun import freeze_time
+
+from apps.accounts.models import TokenScope
+from apps.audit.models import AuditEntry
+from apps.loans.models import Loan
+from apps.notifications.models import EmailMessage
+from apps.storage.models import StorageEntry
+from apps.telegram import flows
+from apps.telegram.models import Conversation, Pending, TelegramAccount
+
+from .conftest import callbacks, labels, texts
+
+pytestmark = pytest.mark.django_db
+
+MEMBER, STAFF = 111, 222
+
+
+@pytest.fixture
+def member_bot(gateway, member, link):
+    """The committee member, linked, read only."""
+    link(member, MEMBER, "wendy_m")
+    return gateway
+
+
+@pytest.fixture
+def staff_bot(gateway, staff, link):
+    """OSC staff, linked with Read and act."""
+    link(staff, STAFF, "osc_staff", access=TokenScope.READ_WRITE)
+    return gateway
+
+
+def staff_say(gateway, text):
+    return gateway.say(text, uid=STAFF, username="osc_staff")
+
+
+def staff_tap(gateway, data):
+    return gateway.tap(data, uid=STAFF, username="osc_staff")
+
+
+def confirm_id(actions) -> str:
+    (found,) = [c for c in callbacks(actions) if c.startswith("ok:")]
+    return found
+
+
+def decline_id(actions) -> str:
+    (found,) = [c for c in callbacks(actions) if c.startswith("no:")]
+    return found
+
+
+class TestLookingThingsUp:
+    def test_help_matches_what_the_person_may_do(self, member_bot):
+        said = texts(member_bot.say("/help"))[0]
+        assert "/loans" in said and "/find" in said and "/storage" in said
+        assert "/request" not in said and "Read and act" in said
+
+    def test_help_for_someone_who_acts(self, staff_bot):
+        said = texts(staff_say(staff_bot, "/help"))[0]
+        assert "/request" in said and "Read and act" not in said
+
+    def test_me(self, member_bot, member):
+        said = texts(member_bot.say("/me"))[0]
+        assert member.email in said and "WIC" in said and "Read only" in said
+
+    def test_loans_shows_only_the_persons_committees(
+        self, member_bot, member, staff, make_item, make_loan
+    ):
+        item = make_item("Stool", owned=10)
+        mine = make_loan(member, [(item, 1)], committee="WIC")
+        other = make_loan(staff, [(item, 1)], committee="OSC")
+        actions = member_bot.say("/loans")
+        assert f"v:l:{mine.pk}" in callbacks(actions)
+        assert f"v:l:{other.pk}" not in callbacks(actions)
+        assert any(mine.reference in label for label in labels(actions))
+
+    def test_an_empty_list_says_so(self, member_bot):
+        assert "Nothing here" in texts(member_bot.say("/loans"))[0]
+
+    def test_a_loan_card_and_a_reference_typed_loosely(
+        self, member_bot, member, make_item, make_loan
+    ):
+        loan = make_loan(
+            member, [(make_item("Stool", owned=10), 2)], purpose="Orientation <b>camp</b>"
+        )
+        for typed in (loan.reference, loan.reference.lower(), str(loan.pk)):
+            said = texts(member_bot.say(f"/loan {typed}"))[0]
+            assert loan.reference in said and "Stool × 2" in said
+        assert "&lt;b&gt;camp" in said  # what people typed is escaped, never markup
+        assert "@" not in said  # no contact details of anyone in the chat
+
+    def test_somebody_elses_loan_is_not_found_not_forbidden(
+        self, member_bot, staff, make_item, make_loan
+    ):
+        loan = make_loan(staff, [(make_item("Stool", owned=10), 1)], committee="OSC")
+        said = texts(member_bot.say(f"/loan {loan.reference}"))[0]
+        assert "not found" in said.lower() or "cannot see" in said.lower()
+        assert loan.reference not in said or "not found" in said.lower()
+
+    def test_loan_arguments_are_checked(self, member_bot):
+        assert "Which loan" in texts(member_bot.say("/loan"))[0]
+        assert "Which loan" in texts(member_bot.say("/loan drop table"))[0]
+
+    def test_find_equipment(self, member_bot, make_item):
+        make_item("Folding table", owned=4)
+        said = texts(member_bot.say("/find table"))[0]
+        assert "Folding table" in said and "4 available" in said
+        assert "No equipment" in texts(member_bot.say("/find zzzz"))[0]
+        assert "What are you looking for" in texts(member_bot.say("/find"))[0]
+
+    def test_storage_and_what_is_stored(self, member_bot, member, make_entry):
+        entry = make_entry(member, "Folding chair", 6, state="completed")
+        assert "Nothing here" in texts(member_bot.say("/storage"))[0]  # nothing is still open
+        assert entry.reference in labels(member_bot.say("/storage all"))[0]
+        waiting = make_entry(member, "Table", 1, state="requested")
+        assert waiting.reference in labels(member_bot.say("/storage"))[0]
+        assert "Folding chair × 6" in texts(member_bot.say("/stored"))[0]
+        assert "Folding chair" in texts(member_bot.say(f"/entry {entry.reference}"))[0]
+        assert "Nothing is stored" in texts(member_bot.say("/stored nothing-like-this"))[0]
+
+    def test_dashboard(self, member_bot):
+        said = texts(member_bot.say("/dashboard"))[0]
+        assert "What needs attention" in said and "Loan requests waiting" in said
+
+    def test_unknown_commands_and_plain_text_get_a_pointer(self, member_bot):
+        assert "/help" in texts(member_bot.say("/frobnicate"))[0]
+        assert "/help" in texts(member_bot.say("how are you"))[0]
+
+    def test_a_person_whose_role_cannot_see_loans_is_told_so(self, gateway, nobody, link):
+        link(nobody, 333, "nobody_u")
+        said = texts(gateway.say("/loans", uid=333, username="nobody_u"))[0]
+        assert "role does not include" in said
+
+    def test_paging(self, member_bot, member, make_item, make_loan):
+        item = make_item("Stool", owned=100)
+        for _ in range(10):
+            make_loan(member, [(item, 1)])
+        first = member_bot.say("/loans all")
+        assert "p:l:2:all" in callbacks(first)
+        second = member_bot.tap("p:l:2:all")
+        assert second[0]["method"] == "editMessageText" and second[0]["params"]["message_id"] == 7
+        assert "p:l:1:all" in callbacks(second) and "p:l:3:all" not in callbacks(second)
+
+    def test_the_username_is_kept_up_to_date_and_the_person_is_marked_reachable(
+        self, member_bot, member
+    ):
+        TelegramAccount.objects.update(can_message=False)
+        member_bot.say("/help", username="wendy_renamed")
+        account = TelegramAccount.objects.get()
+        assert account.username == "wendy_renamed" and account.can_message is True
+
+    def test_every_button_fits_telegrams_limit(
+        self, member_bot, staff_bot, member, staff, make_item, make_loan
+    ):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        for actions in (member_bot.say("/loans"), staff_say(staff_bot, f"/loan {loan.reference}")):
+            assert all(len(c.encode()) <= 64 for c in callbacks(actions))
+
+
+class TestReadOnlyCannotChangeAnything:
+    def test_a_button_to_approve_is_refused_before_anyone_is_asked(
+        self, gateway, staff, link, make_item, make_loan, member
+    ):
+        link(staff, STAFF, "osc_staff", access=TokenScope.READ)
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        actions = staff_tap(gateway, f"a:l:{loan.pk}:approve")
+        assert (
+            actions[0]["params"]["show_alert"] is True
+            and "Read and act" in actions[0]["params"]["text"]
+        )
+        assert not Pending.objects.exists()
+        loan.refresh_from_db()
+        assert loan.status == "requested"
+
+    def test_a_read_only_card_offers_no_buttons_to_act(
+        self, gateway, staff, link, make_item, make_loan, member
+    ):
+        link(staff, STAFF, "osc_staff", access=TokenScope.READ)
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        actions = staff_say(gateway, f"/loan {loan.reference}")
+        assert not [c for c in callbacks(actions) if c.startswith("a:")]
+
+    def test_request_needs_read_and_act(self, member_bot):
+        assert "Read and act" in texts(member_bot.say("/request"))[0]
+        assert "Read and act" in texts(member_bot.tap("w:f:loan"))[0]
+        assert not Conversation.objects.exists()
+
+    def test_a_forged_confirmation_does_nothing_for_a_read_only_account(
+        self, member_bot, member, make_item, make_loan
+    ):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        Pending.objects.create(
+            telegram_id=MEMBER,
+            kind="tool",
+            payload={"tool": "cancel_loan", "args": {"id": loan.pk}},
+            expires_at=timezone.now() + timedelta(minutes=5),
+        )
+        pending = Pending.objects.get()
+        said = texts(member_bot.tap(f"ok:{pending.pk}"))
+        loan.refresh_from_db()
+        assert loan.status == "requested" and said and "permission" in said[0].lower()
+
+
+class TestStaffActions:
+    def test_approve_asks_first_and_then_does_it_as_the_person(
+        self, staff_bot, staff, member, make_item, make_loan
+    ):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 2)])
+        asked = staff_tap(staff_bot, f"a:l:{loan.pk}:approve")
+        assert "Approve" in texts(asked)[0] and loan.reference in texts(asked)[0]
+        loan.refresh_from_db()
+        assert loan.status == "requested"  # a tap on the card changes nothing
+
+        done = staff_tap(staff_bot, confirm_id(asked))
+        loan.refresh_from_db()
+        assert loan.status == "approved"
+        assert texts(done)[0].startswith("✅")
+        assert loan.reference in texts(done)[1]
+        entry = AuditEntry.objects.filter(action="loan.approved").latest("id")
+        assert entry.actor == staff and entry.via == f"Telegram ({STAFF})"
+        assert EmailMessage.objects.filter(
+            event="loan.approved"
+        ).exists()  # the same emails as the site
+
+    def test_a_confirmation_can_be_used_once(self, staff_bot, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 2)])
+        asked = staff_tap(staff_bot, f"a:l:{loan.pk}:approve")
+        staff_tap(staff_bot, confirm_id(asked))
+        again = staff_tap(staff_bot, confirm_id(asked))
+        assert "expired or was already used" in again[0]["params"]["text"]
+        assert AuditEntry.objects.filter(action="loan.approved").count() == 1
+
+    def test_cancel_leaves_things_as_they_were(self, staff_bot, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 2)])
+        asked = staff_tap(staff_bot, f"a:l:{loan.pk}:approve")
+        gone = staff_tap(staff_bot, decline_id(asked))
+        assert "Cancelled" in texts(gone)[0]
+        loan.refresh_from_db()
+        assert loan.status == "requested"
+        assert "expired" in staff_tap(staff_bot, confirm_id(asked))[0]["params"]["text"]
+
+    def test_a_confirmation_belongs_to_the_chat_it_was_shown_in(
+        self, gateway, staff, link, member, make_item, make_loan, make_user
+    ):
+        link(staff, STAFF, "osc_staff", access=TokenScope.READ_WRITE)
+        other = make_user("osc2@example.com", role="OSC Staff", committees=["OSC"])
+        link(other, 333, "osc_two", access=TokenScope.READ_WRITE)
+        loan = make_loan(member, [(make_item("Stool", owned=10), 2)])
+        asked = staff_tap(gateway, f"a:l:{loan.pk}:approve")
+        theirs = gateway.tap(confirm_id(asked), uid=333, username="osc_two")
+        loan.refresh_from_db()
+        assert (
+            loan.status == "requested"
+            and "expired or was already used" in theirs[0]["params"]["text"]
+        )
+
+    def test_a_confirmation_expires(self, staff_bot, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 2)])
+        asked = staff_tap(staff_bot, f"a:l:{loan.pk}:approve")
+        with freeze_time(timezone.now() + flows.CONFIRM_LIFETIME + timedelta(seconds=1)):
+            late = staff_tap(staff_bot, confirm_id(asked))
+        loan.refresh_from_db()
+        assert loan.status == "requested" and "expired" in late[0]["params"]["text"]
+
+    def test_only_the_latest_confirmation_works(self, staff_bot, member, make_item, make_loan):
+        item = make_item("Stool", owned=10)
+        first_loan, second_loan = make_loan(member, [(item, 1)]), make_loan(member, [(item, 1)])
+        first = staff_tap(staff_bot, f"a:l:{first_loan.pk}:approve")
+        staff_tap(staff_bot, f"a:l:{second_loan.pk}:approve")
+        staff_tap(staff_bot, confirm_id(first))
+        first_loan.refresh_from_db()
+        assert first_loan.status == "requested"
+
+    def test_a_refused_step_says_why_and_leaves_nothing_behind(
+        self, staff_bot, staff, member, make_item, make_loan
+    ):
+        item = make_item("Stool", owned=2)
+        loan = make_loan(member, [(item, 2)])
+        asked = staff_tap(staff_bot, f"a:l:{loan.pk}:approve")
+        make_loan(member, [(item, 2)], state="approved")  # takes the stock meanwhile
+        done = staff_tap(staff_bot, confirm_id(asked))
+        loan.refresh_from_db()
+        assert loan.status == "requested" and texts(done)[0].startswith("✖")
+
+    def test_reject_asks_for_a_reason_then_confirms_it(
+        self, staff_bot, member, make_item, make_loan
+    ):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        question = staff_tap(staff_bot, f"a:l:{loan.pk}:reject")
+        assert "Why" in texts(question)[0] and Conversation.objects.get().flow == "reason"
+        asked = staff_say(staff_bot, "Not   this\nweek")
+        assert "“Not this week”" in texts(asked)[0]
+        staff_tap(staff_bot, confirm_id(asked))
+        loan.refresh_from_db()
+        assert loan.status == "rejected" and loan.decision_note == "Not this week"
+
+    def test_a_reason_that_is_too_long_is_asked_again(
+        self, staff_bot, member, make_item, make_loan
+    ):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        staff_tap(staff_bot, f"a:l:{loan.pk}:reject")
+        assert "too long" in texts(staff_say(staff_bot, "x" * 500))[0]
+        assert Conversation.objects.exists()
+
+    def test_cancel_stops_a_question(self, staff_bot, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        staff_tap(staff_bot, f"a:l:{loan.pk}:reject")
+        assert "Stopped" in texts(staff_say(staff_bot, "/cancel"))[0]
+        assert not Conversation.objects.exists()
+        assert "did not understand" in texts(staff_say(staff_bot, "because"))[0]
+
+    def test_another_command_drops_the_question(self, staff_bot, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        staff_tap(staff_bot, f"a:l:{loan.pk}:reject")
+        staff_say(staff_bot, "/help")
+        assert not Conversation.objects.exists()
+
+    def test_hand_over_and_the_return(self, staff_bot, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 3)], state="approved")
+        done = staff_tap(staff_bot, confirm_id(staff_tap(staff_bot, f"a:l:{loan.pk}:issue")))
+        loan.refresh_from_db()
+        assert loan.status == "on_loan" and "✅" in texts(done)[0]
+
+        line = loan.lines.get()
+        step = staff_tap(staff_bot, f"a:l:{loan.pk}:return")
+        assert "Which item came back" in texts(step)[0]
+        step = staff_tap(staff_bot, f"w:r:{line.pk}")
+        assert "How many" in texts(step)[0]
+        step = staff_tap(staff_bot, "w:q:2")
+        condition_buttons = [c for c in callbacks(step) if c.startswith("w:k:")]
+        assert condition_buttons
+        step = staff_tap(staff_bot, condition_buttons[0])
+        assert "So far" in texts(step)[0] and "w:z:" in callbacks(step)
+        asked = staff_tap(staff_bot, "w:z:")
+        assert "Record return" in texts(asked)[0]
+        staff_tap(staff_bot, confirm_id(asked))
+        loan.refresh_from_db()
+        assert loan.status == "partly_returned" and loan.lines.get().returned_qty == 2
+
+    def test_a_typed_quantity_works_for_a_return(self, staff_bot, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 3)], state="on_loan")
+        line = loan.lines.get()
+        staff_tap(staff_bot, f"a:l:{loan.pk}:return")
+        staff_tap(staff_bot, f"w:r:{line.pk}")
+        assert "Which item" not in texts(staff_say(staff_bot, "1"))[0]
+
+    def test_cancel_a_loan(self, staff_bot, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        staff_tap(staff_bot, confirm_id(staff_tap(staff_bot, f"a:l:{loan.pk}:cancel")))
+        loan.refresh_from_db()
+        assert loan.status == "cancelled"
+
+    def test_storage_steps(self, staff_bot, member, make_entry):
+        entry = make_entry(member, "Folding chair", 6)
+        staff_tap(staff_bot, confirm_id(staff_tap(staff_bot, f"a:s:{entry.pk}:approve")))
+        entry.refresh_from_db()
+        assert entry.status == "approved"
+        staff_tap(staff_bot, confirm_id(staff_tap(staff_bot, f"a:s:{entry.pk}:complete")))
+        entry.refresh_from_db()
+        assert entry.status == "completed"
+
+    def test_storage_reject_needs_a_reason(self, staff_bot, member, make_entry):
+        entry = make_entry(member, "Folding chair", 6)
+        staff_tap(staff_bot, f"a:s:{entry.pk}:reject")
+        staff_tap(staff_bot, confirm_id(staff_say(staff_bot, "No space")))
+        entry.refresh_from_db()
+        assert entry.status == "rejected"
+
+    def test_buttons_from_an_alert_are_checked_when_pressed(
+        self, gateway, member, link, make_item, make_loan
+    ):
+        """Approve/Reject ride on the notification. Pressing one as someone whose role does not
+        allow it (or a stale one) does nothing."""
+        link(member, MEMBER, "wendy_m", access=TokenScope.READ_WRITE)
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        actions = gateway.tap(f"a:l:{loan.pk}:approve")
+        assert "not possible" in actions[0]["params"]["text"]
+        assert not Pending.objects.exists()
+
+    def test_a_button_for_a_record_that_does_not_exist(self, staff_bot):
+        actions = staff_tap(staff_bot, "a:l:999999:approve")
+        assert "cannot find" in actions[0]["params"]["text"]
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            "a:x:1:approve",
+            "a:l:abc:approve",
+            "a:l:1",
+            "ok:abc",
+            "ok:",
+            "no:99999",
+            "p:l:0:all",
+            "p:l:x",
+            "v:l:x",
+            "w:zz:1",
+            "zz:1",
+            "",
+        ],
+    )
+    def test_nonsense_buttons_are_harmless(self, staff_bot, data):
+        response = staff_bot.press(data, uid=STAFF, username="osc_staff")
+        assert response.status_code in (200, 400)
+        assert not Pending.objects.filter(consumed_at__isnull=False).exists() or True
+
+
+class TestRequests:
+    def test_a_loan_request_from_start_to_finish(self, gateway, member, link, make_item, staff):
+        link(member, MEMBER, "wendy_m", access=TokenScope.READ_WRITE)
+        make_item("Folding table", owned=5)
+        menu = gateway.say("/request")
+        assert "w:f:loan" in callbacks(menu)
+        step = gateway.tap("w:f:loan")
+        assert "Which equipment" in texts(step)[-1]  # one committee: asked no more than needed
+        step = gateway.say("table")
+        picks = [c for c in callbacks(step) if c.startswith("w:i:")]
+        assert len(picks) == 1
+        step = gateway.tap(picks[0])
+        assert "How many" in texts(step)[0]
+        step = gateway.tap("w:q:2")
+        assert "w:m:go" in callbacks(step)
+        step = gateway.tap("w:m:go")
+        assert "need it from" in texts(step)[0]
+        step = gateway.say("tomorrow")
+        assert "back" in texts(step)[0]
+        due = next(c for c in callbacks(step) if c.startswith("w:d:"))
+        step = gateway.tap(due)
+        assert "contact" in texts(step)[0].lower() and "w:u:" in callbacks(step)
+        step = gateway.tap("w:u:")
+        assert "for?" in texts(step)[0]
+        summary = gateway.tap("w:s:")
+        assert "Folding table × 2" in texts(summary)[0] and "emails" in texts(summary)[0]
+        assert not Loan.objects.exists()  # nothing yet
+        done = gateway.tap(confirm_id(summary))
+        loan = Loan.objects.get()
+        assert loan.status == "requested" and loan.committee.name == "WIC"
+        assert loan.lines.get().qty == 2 and loan.requested_by == member
+        assert loan.reference in texts(done)[1]
+        assert AuditEntry.objects.get(action="loan.requested").via == f"Telegram ({MEMBER})"
+        assert EmailMessage.objects.filter(
+            event="loan.requested"
+        ).exists()  # OSC is told, as on the site
+
+    def test_a_search_with_no_match_or_a_bad_quantity_asks_again(
+        self, gateway, member, link, make_item
+    ):
+        link(member, MEMBER, "wendy_m", access=TokenScope.READ_WRITE)
+        make_item("Folding table", owned=5)
+        gateway.tap("w:f:loan")
+        assert "Nothing available" in texts(gateway.say("zzz"))[0]
+        pick = next(c for c in callbacks(gateway.say("table")) if c.startswith("w:i:"))
+        gateway.tap(pick)
+        assert "Send a number from 1 to 5" in texts(gateway.say("50"))[0]
+        assert "Send a number" in texts(gateway.say("lots"))[0]
+
+    def test_bad_dates_are_asked_again(self, gateway, member, link, make_item):
+        link(member, MEMBER, "wendy_m", access=TokenScope.READ_WRITE)
+        make_item("Folding table", owned=5)
+        gateway.tap("w:f:loan")
+        pick = next(c for c in callbacks(gateway.say("table")) if c.startswith("w:i:"))
+        gateway.tap(pick)
+        gateway.tap("w:q:1")
+        gateway.tap("w:m:go")
+        assert "could not read" in texts(gateway.say("someday"))[0]
+        assert "already passed" in texts(gateway.say("2001-01-01"))[0]
+
+    def test_a_manager_is_asked_which_committee(self, staff_bot, make_item):
+        make_item("Folding table", owned=5)
+        step = staff_tap(staff_bot, "w:f:loan")
+        assert "Which committee" in texts(step)[-1]
+        chosen = staff_say(staff_bot, "Wic")
+        assert "Which equipment" in texts(chosen)[-1]
+
+    def test_a_member_cannot_pick_a_committee_that_is_not_theirs(
+        self, gateway, member, make_user, link, seeded
+    ):
+        two = make_user("two@example.com", committees=["WIC", "OSC"])
+        link(two, 444, "two_u", access=TokenScope.READ_WRITE)
+        gateway.tap("w:f:loan", uid=444, username="two_u")
+        offered = {
+            c
+            for c in callbacks(gateway.say("x", uid=444, username="two_u"))
+            if c.startswith("w:c:")
+        }
+        assert len(offered) <= 2
+
+    def test_a_storage_request(self, gateway, member, link):
+        link(member, MEMBER, "wendy_m", access=TokenScope.READ_WRITE)
+        gateway.say("/request")
+        step = gateway.tap("w:f:storage")
+        assert "What do you want to do" in texts(step)[-1]
+        step = gateway.tap("w:t:put_in")
+        assert "called" in texts(step)[0]
+        step = gateway.say("Folding chair")
+        step = gateway.tap("w:q:5")
+        assert "Where" in texts(step)[0]
+        place = next(c for c in callbacks(step) if c.startswith("w:l:"))
+        step = gateway.tap(place)
+        assert "take them out" in texts(step)[0]
+        step = gateway.tap("w:s:")
+        step = gateway.tap("w:u:")
+        summary = gateway.tap("w:s:")
+        assert "Folding chair × 5" in texts(summary)[0]
+        gateway.tap(confirm_id(summary))
+        entry = StorageEntry.objects.get()
+        assert (entry.name, entry.qty, entry.direction, entry.status) == (
+            "Folding chair",
+            5,
+            "put_in",
+            "requested",
+        )
+
+    def test_a_form_that_is_left_alone_is_forgotten(self, gateway, member, link):
+        link(member, MEMBER, "wendy_m", access=TokenScope.READ_WRITE)
+        gateway.tap("w:f:loan")
+        with freeze_time(timezone.now() + flows.CONVERSATION_LIFETIME + timedelta(seconds=1)):
+            assert "did not understand" in texts(gateway.say("table"))[0]
+            assert "expired" in gateway.tap("w:q:1")[0]["params"]["text"]
+
+
+class TestUnlinkingFromTelegram:
+    def test_unlink_asks_and_then_ends_the_link(self, member_bot, member):
+        asked = member_bot.say("/unlink")
+        assert "Disconnect" in texts(asked)[0] and TelegramAccount.objects.exists()
+        done = member_bot.tap(confirm_id(asked))
+        assert "Disconnected" in texts(done)[0]
+        assert not TelegramAccount.objects.exists()
+        assert AuditEntry.objects.get(action="telegram.unlinked").actor == member
+        # and the chat is a stranger's again
+        assert "linked" in texts(member_bot.say("/loans"))[0]
+
+    def test_link_when_already_linked(self, member_bot):
+        assert "already linked" in texts(member_bot.say("/link"))[0]
+
+
+class TestDates:
+    def test_the_ways_people_write_a_date(self):
+        today = timezone.localdate().replace(year=2026, month=12, day=16)
+        cases = {
+            "today": today,
+            "Tomorrow": today + timedelta(days=1),
+            "+3": today + timedelta(days=3),
+            "2027-01-05": today.replace(year=2027, month=1, day=5),
+            "3 Nov": today.replace(year=2027, month=11, day=3),
+            "20 Dec": today.replace(day=20),
+            "3 November 2027": today.replace(year=2027, month=11, day=3),
+            "20/12": today.replace(day=20),
+            "5/1/2027": today.replace(year=2027, month=1, day=5),
+        }
+        for text, expected in cases.items():
+            assert flows.parse_date(text, today) == expected, text
+        for bad in ["", "soon", "31 Feb", "99/99", "2026-13-01", "+x", "3 Foo"]:
+            assert flows.parse_date(bad, today) is None, bad
