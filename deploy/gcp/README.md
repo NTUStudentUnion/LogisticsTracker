@@ -199,6 +199,14 @@ run if it does not exist; create it first (Settings, Environments) if you want *
 person has to approve each deploy, or a rule that only `main` may deploy to it. Also protect `main` itself with
 required reviews and the CI checks (section 11 says why this is the real gate).
 
+With required reviewers on, a deploy that a repository administrator started (they pushed to `main`, or merged the
+pull request) is approved automatically by the workflow's *Approve the deployment (administrator)* job; anyone
+else's waits for a reviewer. The job needs a repository secret, `DEPLOY_APPROVER_TOKEN`: a fine-grained personal
+access token of an administrator who is one of the required reviewers, for this repository only, with *Actions:
+read* and *Deployments: read and write*. The environment must not have *Prevent self-review* on. Without the secret
+every deploy waits for a manual approval, as it would without the job. The approval is still recorded on the run,
+and the deploy job still declares `production`, so Google's check is unchanged.
+
 ### 1.4 Microsoft sign-in
 
 Sign-in uses one Entra app registration. (It is for signing people in only: email does not go through Microsoft,

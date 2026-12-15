@@ -51,6 +51,72 @@ jobs:
             echo "variables from \`terraform output -raw github_repository_variables\`; the next push to main deploys."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Approves the production environment's required-reviewer gate on its own when a repository administrator
+  # started the run: they pushed to main themselves, or merged the pull request (a merge's push event names
+  # whoever merged it as the actor). Anyone else's run waits for a person to approve it, as before. A re-run
+  # counts only if the person re-running it is an administrator too.
+  #
+  # The gate is not removed, only answered: the approval goes through GitHub's own pending-deployments API, is
+  # recorded with a comment on the run, and the deploy job still declares `production`, which Google checks.
+  # GITHUB_TOKEN cannot approve deployments, so this uses DEPLOY_APPROVER_TOKEN, a fine-grained personal access
+  # token of an administrator who is a required reviewer of `production` (repository: this one only;
+  # permissions: Actions read, Deployments read and write). The environment must allow self-review
+  # (prevent_self_review off), because the approver is the same person who started the run. Without the
+  # secret this job does nothing and the deploy waits for a manual approval.
+  auto-approve:
+    name: Approve the deployment (administrator)
+    needs: ci
+    if: ${{ vars.GCP_PROJECT_ID != '' && github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    # Long enough to wait out a deploy already running in the deploy-production concurrency group.
+    timeout-minutes: 50
+    permissions: {}
+    env:
+      GH_TOKEN: ${{ secrets.DEPLOY_APPROVER_TOKEN }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      ACTOR: ${{ github.actor }}
+      TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+    steps:
+      - name: Approve if an administrator started the run
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice title=Auto-approve::DEPLOY_APPROVER_TOKEN is not set; the deploy waits for a manual approval."
+            exit 0
+          fi
+
+          is_admin() {
+            [ "$(gh api "repos/$REPO/collaborators/$1/permission" --jq .permission 2>/dev/null)" = "admin" ]
+          }
+          for who in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            if ! is_admin "$who"; then
+              echo "::notice title=Auto-approve::$who is not an administrator of $REPO; the deploy waits for a manual approval."
+              exit 0
+            fi
+          done
+
+          # Wait for the deploy job to reach the environment gate (it may first queue behind a running deploy),
+          # then approve it. Stop if the job ends without ever waiting (cancelled by a newer push, or skipped).
+          while :; do
+            env_id=$(gh api "repos/$REPO/actions/runs/$RUN_ID/pending_deployments" \
+              --jq '[.[] | select(.environment.name == "production" and .current_user_can_approve)][0].environment.id // empty' || true)
+            if [ -n "$env_id" ]; then
+              jq -n --argjson id "$env_id" --arg who "$ACTOR" \
+                '{environment_ids: [$id], state: "approved", comment: "Approved automatically: started by @\($who), a repository administrator."}' \
+                | gh api --method POST "repos/$REPO/actions/runs/$RUN_ID/pending_deployments" --input - --silent
+              echo "### Deployment approved automatically" >> "$GITHUB_STEP_SUMMARY"
+              echo "Started by @$ACTOR, a repository administrator." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            status=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" \
+              --jq '[.jobs[] | select(.name == "Deploy to Google Cloud")][0].status // empty' || true)
+            if [ "$status" = "completed" ]; then
+              echo "The deploy job finished without waiting for approval; nothing to approve."
+              exit 0
+            fi
+            sleep 10
+          done
+
   deploy:
     name: Deploy to Google Cloud
     needs: ci
