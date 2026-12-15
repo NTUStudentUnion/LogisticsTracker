@@ -1,0 +1,231 @@
+"""Telegram copies of notifications: who gets them, what they say, and what they leave out."""
+
+from unittest import mock
+
+import pytest
+import responses
+from django.core.management import call_command
+
+from apps.notifications import service
+from apps.notifications.content import EmailContent
+from apps.notifications.jobs import JobsReport
+from apps.notifications.models import EmailMessage, NotificationPreference
+from apps.telegram import notify
+from apps.telegram.models import TelegramMessage, TelegramPreference
+
+from .conftest import BOT_TOKEN
+
+pytestmark = pytest.mark.django_db
+
+
+def content(**extra):
+    base = {
+        "subject": "Loan LN-00001 is due back soon",
+        "heading": "Due soon",
+        "paragraphs": ["Please return the items by Friday."],
+        "details": [("Reference", "LN-00001"), ("Committee", "WIC")],
+        "action_label": "View your loan",
+        "action_url": "https://logistics.example.org/loans/1",
+    }
+    return EmailContent(**{**base, **extra})
+
+
+def send_to(user, category="loan_reminders", event="loan.due_soon", **extra):
+    return service.send(category, service.recipients_for(user), content(), event=event, **extra)
+
+
+class TestWhoGetsOne:
+    def test_a_linked_person_gets_the_email_and_the_telegram_copy(self, member, link):
+        link(member, 111)
+        send_to(member)
+        assert EmailMessage.objects.filter(to_email=member.email).count() == 1
+        copy = TelegramMessage.objects.get()
+        assert (copy.chat_id, copy.category, copy.event) == (111, "loan_reminders", "loan.due_soon")
+
+    def test_an_unlinked_person_gets_only_the_email(self, member):
+        send_to(member)
+        assert not TelegramMessage.objects.exists()
+
+    def test_a_category_switched_off_on_telegram_is_not_sent_there(self, member, link):
+        link(member, 111)
+        TelegramPreference.objects.create(user=member, category="loan_reminders", enabled=False)
+        send_to(member)
+        assert not TelegramMessage.objects.exists()
+        assert EmailMessage.objects.count() == 1
+
+    def test_the_two_channels_are_chosen_separately(self, member, link):
+        link(member, 111)
+        NotificationPreference.objects.create(user=member, category="loan_reminders", enabled=False)
+        send_to(member)
+        assert not EmailMessage.objects.exists()
+        assert TelegramMessage.objects.count() == 1
+
+    def test_a_category_the_person_may_not_have_is_not_sent(self, member, link):
+        link(member, 111)
+        send_to(member, category="ops_requests", event="loan.requested")
+        assert not TelegramMessage.objects.exists()
+
+    def test_staff_get_the_operations_categories(self, staff, link):
+        link(staff, 222)
+        service.send(
+            "ops_requests",
+            service.ops_recipients(),
+            content(),
+            event="loan.requested",
+            related=("loan", 7),
+        )
+        assert TelegramMessage.objects.get().chat_id == 222
+
+    def test_someone_who_cannot_be_messaged_is_skipped(self, member, link):
+        account = link(member, 111)
+        account.can_message = False
+        account.save()
+        send_to(member)
+        assert not TelegramMessage.objects.exists()
+
+    def test_an_inactive_person_is_skipped(self, member, link):
+        link(member, 111)
+        member.is_active = False
+        member.save()
+        assert (
+            notify.mirror(
+                "loan_reminders",
+                [service.Recipient(email=member.email, user=member)],
+                content(),
+                event="loan.due_soon",
+            )
+            == 0
+        )
+
+    def test_a_transactional_email_is_not_mirrored(self, member, link):
+        link(member, 111)
+        service.send(None, service.recipients_for(member), content(), event="account.invited")
+        assert not TelegramMessage.objects.exists()
+
+    def test_nothing_while_the_bot_is_off(self, member, link, settings):
+        link(member, 111)
+        settings.TELEGRAM_ENABLED = False
+        send_to(member)
+        assert not TelegramMessage.objects.exists()
+        assert EmailMessage.objects.count() == 1
+
+    def test_a_reminder_with_a_dedupe_key_is_queued_once(self, member, link):
+        link(member, 111)
+        send_to(member, dedupe_key="loan.due_soon:1:2")
+        send_to(member, dedupe_key="loan.due_soon:1:2")
+        assert TelegramMessage.objects.count() == 1
+        assert EmailMessage.objects.count() == 1
+
+    def test_a_failure_while_mirroring_never_takes_the_email_down(self, member, link):
+        link(member, 111)
+        with mock.patch("apps.telegram.notify.summary", side_effect=RuntimeError("boom")):
+            created = send_to(member)
+        assert len(created) == 1 and not TelegramMessage.objects.exists()
+
+
+class TestWhatItSays:
+    def test_a_summary_leaves_out_what_people_typed(self):
+        text = notify.summary(
+            content(
+                details=[
+                    ("Reference", "LN-00001"),
+                    ("Purpose", "Orientation camp, call me on 9123 4567"),
+                    ("Remarks", "Do not tell Alice"),
+                    ("Contact email", "borrower@example.com"),
+                    ("Something new", "unlisted rows are dropped"),
+                ]
+            )
+        )
+        assert "LN-00001" in text
+        for secret in ("9123", "Alice", "borrower@example.com", "unlisted", "Purpose", "Remarks"):
+            assert secret not in text
+
+    def test_the_digests_rows_are_kept(self):
+        text = notify.summary(
+            content(details=[("Overdue loans", "3"), ("Due back in the next 2 days", "4")])
+        )
+        assert "<b>Overdue loans:</b> 3" in text and "Due back in the next 2 days" in text
+
+    def test_everything_is_escaped(self):
+        text = notify.summary(
+            content(subject="<script>x</script> & co", paragraphs=["a < b"], notes=["Reason:\n<i>"])
+        )
+        assert "<script>" not in text and "&lt;script&gt;" in text and "a &lt; b" in text
+        assert "<i>" not in text
+
+    def test_a_long_note_is_cut(self):
+        text = notify.summary(content(notes=["Reason:\n" + "word " * 200]))
+        assert "<b>Reason:</b>" in text and text.count("word") < 60 and text.endswith("…")
+
+    def test_only_the_opening_paragraphs_are_kept(self):
+        text = notify.summary(content(paragraphs=["one", "two", "three"]))
+        assert "two" in text and "three" not in text
+
+
+class TestButtons:
+    def test_a_new_request_offers_approve_and_reject_and_a_view_button(self):
+        rows = notify.buttons(content(), "loan.requested", ("loan", 7))
+        assert [b["callback_data"] for b in rows[0]] == ["a:l:7:approve", "a:l:7:reject"]
+        assert rows[1][0]["url"].startswith("https://")
+        storage = notify.buttons(content(), "storage.requested", ("storage", 3))
+        assert storage[0][0]["callback_data"] == "a:s:3:approve"
+
+    def test_other_events_only_get_the_view_button(self):
+        rows = notify.buttons(content(), "loan.approved", ("loan", 7))
+        assert len(rows) == 1 and "url" in rows[0][0]
+
+    def test_no_link_button_when_the_site_is_not_https(self, settings):
+        settings.PUBLIC_BASE_URL = "http://localhost:5173"
+        assert notify.buttons(content(), "loan.approved", ("loan", 7)) == []
+
+
+class TestPreferences:
+    def test_everything_is_on_until_the_person_says_otherwise(self, member, staff):
+        assert set(notify.preference_map(member).values()) == {True}
+        assert "ops_requests" in notify.preference_map(staff)
+        assert "ops_requests" not in notify.preference_map(member)
+
+    def test_choices_are_saved_and_unknown_or_unavailable_ones_refused(self, member):
+        assert notify.preference_map(member)["loan_updates"] is True
+        notify.set_preferences(member, {"loan_updates": False})
+        assert notify.preference_map(member)["loan_updates"] is False
+        with pytest.raises(ValueError):
+            notify.set_preferences(member, {"ops_requests": True})
+
+
+class TestTheWorkerSendsThem:
+    @responses.activate
+    def test_a_worker_pass_delivers_telegram_as_well_as_email(self, member, link):
+        link(member, 111)
+        responses.add(
+            responses.POST,
+            f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+            json={"ok": True, "result": {}},
+        )
+        send_to(member)
+        with mock.patch(
+            "apps.notifications.management.commands.run_worker.run_due_jobs",
+            return_value=JobsReport(),
+        ):
+            call_command("run_worker", "--once")
+        assert TelegramMessage.objects.get().status == "sent"
+        assert EmailMessage.objects.get().status == "sent"
+
+    def test_a_broken_telegram_pass_fails_the_run_but_not_the_email(self, member, link):
+        from django.core.management import CommandError
+
+        link(member, 111)
+        send_to(member)
+        with (
+            mock.patch(
+                "apps.notifications.management.commands.run_worker.run_due_jobs",
+                return_value=JobsReport(),
+            ),
+            mock.patch(
+                "apps.notifications.management.commands.run_worker.deliver_telegram",
+                side_effect=RuntimeError("boom"),
+            ),
+            pytest.raises(CommandError, match="Telegram delivery failed"),
+        ):
+            call_command("run_worker", "--once")
+        assert EmailMessage.objects.get().status == "sent"

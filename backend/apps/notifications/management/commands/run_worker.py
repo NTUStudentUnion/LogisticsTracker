@@ -28,6 +28,7 @@ from django.db import DatabaseError, close_old_connections
 from apps.notifications import trigger
 from apps.notifications.jobs import run_due_jobs
 from apps.notifications.service import deliver_pending
+from apps.telegram.outbox import deliver_pending as deliver_telegram
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +94,12 @@ class Command(BaseCommand):
         except Exception:
             logger.exception("Email delivery failed")
             problems.append("email delivery failed")
-        if ran or sent:
-            logger.info("Worker pass: jobs=%s emails=%s", ran, sent)
+        telegram_sent = 0
+        try:
+            telegram_sent = deliver_telegram(should_stop=stop.is_set)
+        except Exception:
+            logger.exception("Telegram delivery failed")
+            problems.append("Telegram delivery failed")
+        if ran or sent or telegram_sent:
+            logger.info("Worker pass: jobs=%s emails=%s telegram=%s", ran, sent, telegram_sent)
         return problems

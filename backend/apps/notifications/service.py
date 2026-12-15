@@ -129,6 +129,7 @@ def send(
     """
     cat = category_for(category) if category else None
     created: list[EmailMessage] = []
+    recipients = list(recipients)
     for recipient in recipients:
         if cat and recipient.user and not is_enabled(recipient.user, cat):
             continue
@@ -149,6 +150,14 @@ def send(
                 related_id=related[1] if related else None,
                 dedupe_key=key,
             )
+        )
+    if category:
+        # The same notification, as a summary, on Telegram for people who linked it (their own
+        # choice, apart from email's). It never raises: the email above must stand either way.
+        from apps.telegram import notify
+
+        notify.mirror(
+            category, recipients, content, event=event, dedupe_key=dedupe_key, related=related
         )
     if created:
         trigger.start_worker_after_commit()
