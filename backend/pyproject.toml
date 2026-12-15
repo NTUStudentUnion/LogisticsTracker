@@ -20,6 +20,7 @@ dependencies = [
     "django-storages[google]>=1.14.6",
     "jsonschema>=4.26.0",
     "google-auth>=2.40",
+    "pyjwt[crypto]>=2.9",
 ]
 
 [dependency-groups]
