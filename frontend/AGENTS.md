@@ -24,6 +24,16 @@ block for the dark ones).
   on any dark surface, the `colour` one on a light surface (`dark` is the black mono version).
   `components/Logo.tsx` picks the right one for the surface and the theme. They are the union's
   proprietary marks, not GPL: `public/brand/LICENSE.md` allows their use in this project only.
+- **The banner** (`components/BrandBanner.tsx`): lockup 1, a rule and "LOGISTICS TRACKER" on one line, in
+  lettering that follows the lockup's own "NTU STUDENTS' UNION" (Poppins Bold, capitals as tall, the same spacing
+  between letters; the owner's instruction), the layout the owner chose on 15 Dec 2026 for the emails' banner (`backend/apps/notifications/assets/make_banner.py`
+  draws that one; keep the two alike). It is an SVG holding the untouched lockup file and real text, so it
+  scales with its width (size it with `w-full max-w-*`), stays sharp, and follows the theme as `Logo` does (the
+  rule and the words are `brand`). It is one image to a screen reader, named "NTU Students' Union, Logistics
+  Tracker", and is the heading of the sign-in page; the consent screen shows it too. Not in the sidebar or the
+  mobile top bar: at their width one line would make the words about 7 px tall, so they keep the lockup with
+  the small "Logistics Tracker" label. Checked in a real browser on the sign-in page: light, dark, 1280 and
+  360 px.
 - **Copy.** British English, plain words, no jargon, sentence case. Say what will happen ("The
   borrower is emailed"), and what to do about an error.
 

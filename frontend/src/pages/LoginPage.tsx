@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { ME_KEY, useAuth } from "@/auth/AuthContext";
-import { Logo } from "@/components/Logo";
+import { BrandBanner } from "@/components/BrandBanner";
 import { Button, ErrorNote, Spinner, buttonClass, cn } from "@/components/ui";
 
 const SIGN_IN_ERRORS: Record<string, string> = {
@@ -117,10 +117,12 @@ export function LoginPage() {
       <div className="w-full max-w-md overflow-hidden rounded-card border border-line-strong bg-surface shadow-xl">
         <div className="h-1.5 bg-accent" aria-hidden />
         <div className="p-8">
-          {/* The colour lockup on a light card, the white one on a dark card; the files are never recoloured. */}
-          <Logo lockup={1} on="surface" alt="NTU Students' Union" className="mx-auto h-24 w-auto" />
-          <h1 className="page-title mt-6 text-center">Logistics Tracker</h1>
-          <p className="mt-2 text-center text-ink-muted">
+          {/* The lockup and the product's name as one banner (the colour lockup on a light card, the white
+              one on a dark card; the files are never recoloured), which is the page's heading. */}
+          <h1>
+            <BrandBanner className="mx-auto w-full max-w-sm" />
+          </h1>
+          <p className="mt-5 text-center text-ink-muted">
             Loans, storage and equipment for the Operations Support Committee and every committee we support.
           </p>
 

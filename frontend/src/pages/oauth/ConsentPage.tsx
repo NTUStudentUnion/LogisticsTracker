@@ -6,7 +6,7 @@ import { useApiMutation } from "@/api/hooks";
 import type { AccessKeyScope } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { AccessScopeChoice } from "@/components/AccessScopeChoice";
-import { Logo } from "@/components/Logo";
+import { BrandBanner } from "@/components/BrandBanner";
 import { Button, ErrorNote, Notice, Spinner } from "@/components/ui";
 import { DEFAULT_SCOPE, scopeLabel } from "@/lib/accessKeys";
 import { authorizeParams, destinationLabel, endsOn } from "@/lib/assistantAccess";
@@ -65,7 +65,7 @@ export function ConsentPage() {
       <main className="w-full max-w-lg overflow-hidden rounded-card border border-line-strong bg-surface shadow-xl">
         <div className="h-1.5 bg-accent" aria-hidden />
         <div className="space-y-5 p-6 sm:p-8">
-          <Logo lockup={1} on="surface" alt="NTU Students' Union" className="mx-auto h-16 w-auto" />
+          <BrandBanner className="mx-auto w-full max-w-xs" />
 
           {request.isPending && <Spinner label="Checking the request" />}
 

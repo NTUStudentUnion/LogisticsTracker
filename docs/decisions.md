@@ -166,6 +166,15 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   key that does not belong to the certificate, an encrypted key) leaves Microsoft sign-in off with a warning, rather
   than failing at start-up, because the deployment starts with a placeholder. The client secret was removed, not
   kept beside it: a second credential type would be a second thing that can expire.
+- **Emails embed their banner and, for now, write the site's address out instead of linking it (15 Dec 2026).**
+  Microsoft 365 filed every invitation as high-confidence spam (`SCL 9`) with SPF, DKIM and DMARC all passing, and
+  NTU's tenant hid it entirely. Test messages to an Outlook.com mailbox isolated the cause to any reference to the
+  day-old `logistics.ntusu.org`: a link went to Junk, and so did the logo loaded from it as an image, while the same
+  email with neither reached the inbox. So the banner travels inside the message (`multipart/related`, `cid:`),
+  which is also the better design (no "download pictures" prompt), and `EMAIL_LINKS=false` writes addresses out
+  with zero-width spaces in the host name until links stop being penalised; rewording was tried first and changed
+  nothing. The banner is the owner's design choice (lockup, rule, "LOGISTICS TRACKER" on one line, lettering
+  matched to the lockup's), and the sign-in and consent pages show the same banner as an SVG.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.
 - The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather
