@@ -214,6 +214,9 @@ resource "google_cloud_run_v2_service" "app" {
       template[0].containers[0].name,
       template[0].labels,
       template[0].annotations,
+      # `gcloud run services update` names the revision it creates here (seen after the first deploy,
+      # 15 Dec 2026); left managed, every apply would clear it and make an idle revision for nothing.
+      template[0].revision,
       # Traffic is the pipeline's too: it pins 100% to a named revision after the smoke test passes, and
       # a rollback (`gcloud run services update-traffic --to-revisions`) pins it to an older one. If
       # Terraform managed this it would undo a rollback at its next apply.

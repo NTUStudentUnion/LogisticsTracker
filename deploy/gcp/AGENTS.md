@@ -88,7 +88,7 @@ good"). Facts the pipeline depends on:
   `ALLOWED_HOSTS`, and Django answers any other with `400`.
 - **Terraform owns how things run; the pipeline owns the image and the traffic.** The service and both jobs
   ignore changes to their image, container name, `client` and `client_version`, and the service ignores
-  `traffic`, so an apply never reverts a deploy or a rollback. So the pipeline must change **nothing else** on
+  `traffic` and the revision name `gcloud` writes into its template, so an apply never reverts a deploy or a rollback. So the pipeline must change **nothing else** on
   them (no `--memory`, `--set-env-vars`, `--command`): Terraform would revert it at its next apply. A setting
   changed in Terraform creates a revision that takes no traffic until the Deploy workflow next runs.
 - The jobs' commands are Terraform's: `migrate` is `sh -c "python manage.py migrate --noinput && python manage.py
