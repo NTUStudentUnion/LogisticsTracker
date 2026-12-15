@@ -214,8 +214,18 @@ class TestTheFavicon:
 
     @pytest.mark.skipif(not FRONTEND_INDEX.exists(), reason="frontend/ is not mounted here")
     def test_it_is_the_icon_the_page_names(self):
-        html = FRONTEND_INDEX.read_text(encoding="utf-8")
-        assert re.search(r'<link rel="icon"[^>]*href="([^"]+)"', html).group(1) == FAVICON_SOURCE
+        icons: list[str | None] = []
+
+        class Links(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                named = dict(attrs)
+                if tag == "link" and named.get("rel") == "icon":
+                    icons.append(named.get("href"))
+
+        parser = Links()
+        parser.feed(FRONTEND_INDEX.read_text(encoding="utf-8"))
+        parser.close()
+        assert icons == [FAVICON_SOURCE]
 
 
 class TestTheHeadersOnEveryKindOfFile:
