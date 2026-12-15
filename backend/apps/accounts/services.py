@@ -41,23 +41,26 @@ class SignInResult:
     error: SignInError | None = None
 
 
-def candidate_emails(claims: dict) -> list[str]:
+def candidate_emails(claims: dict, *, mailbox: bool = True) -> list[str]:
     """Emails an Entra ID token may carry, lower-cased and de-duplicated.
 
     Only call this for the claims of a token whose tenant has been verified
     (`microsoft.tenant_is_allowed`): the email-shaped claims are set by whoever administers the
-    tenant that issued the token, so they mean something only when that tenant is the union's own.
+    tenant that issued the token, so they mean something only when this site trusts that tenant.
     The account's sign-in name (`preferred_username`, `upn`) comes first; `email` (the mailbox
     address, which can differ from the sign-in name for an alias) and `emails` follow, so a person
     whose sign-in name matches an invitation is never bound to someone else's invitation by their
     mailbox address.
+
+    `mailbox=False` leaves `email` and `emails` out, for a token from one of the extra directories
+    (`MS_EXTRA_TENANT_IDS`). A sign-in name has to be in a domain verified in the directory that
+    issued it, and Microsoft lets only one directory verify a domain, so another directory cannot
+    issue the home directory's sign-in names. A mailbox address is an attribute its administrators
+    may type freely, so it could name a pending invitee of the home directory.
     """
-    values = [
-        claims.get("preferred_username"),
-        claims.get("upn"),
-        claims.get("email"),
-        *(claims.get("emails") or []),
-    ]
+    values = [claims.get("preferred_username"), claims.get("upn")]
+    if mailbox:
+        values += [claims.get("email"), *(claims.get("emails") or [])]
     seen: list[str] = []
     for value in values:
         if isinstance(value, str) and "@" in value:
@@ -79,7 +82,7 @@ def resolve_microsoft_sign_in(claims: dict) -> SignInResult:
     if not microsoft.tenant_is_allowed(claims):
         return SignInResult(error=SignInError.WRONG_TENANT)
     oid = str(claims.get("oid") or claims.get("sub") or "")
-    emails = candidate_emails(claims)
+    emails = candidate_emails(claims, mailbox=microsoft.is_home_tenant(claims))
     if not oid or not emails:
         return SignInResult(error=SignInError.NO_EMAIL)
 

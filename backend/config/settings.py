@@ -316,6 +316,30 @@ if not DEBUG and MS_TENANT_ID.lower() in _MS_MULTI_TENANT_ALIASES:
         "Set it to your own directory (tenant) ID, or leave it blank to switch Microsoft "
         "sign-in off."
     )
+# Other directories whose accounts may sign in too, by directory (tenant) ID: a comma-separated
+# list, blank for none. Only IDs (a GUID each), never an alias or a domain name, and only next to a
+# home MS_TENANT_ID that is an ID as well: with a list, sign-in goes through Microsoft's
+# `organizations` endpoint and the token's `tid` must be the home tenant or one listed
+# (apps/accounts/microsoft.py). A mistake here stops start-up in development too, because there is
+# no safe way to read it.
+_MS_TENANT_GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+MS_EXTRA_TENANT_IDS = tuple(
+    value.strip().lower()
+    for value in env("MS_EXTRA_TENANT_IDS", default="").split(",")
+    if value.strip()
+)
+if MS_EXTRA_TENANT_IDS:
+    _bad_tenants = [value for value in MS_EXTRA_TENANT_IDS if not _MS_TENANT_GUID.match(value)]
+    if _bad_tenants:
+        raise ImproperlyConfigured(
+            f"MS_EXTRA_TENANT_IDS holds {', '.join(map(repr, _bad_tenants))}: list directory "
+            "(tenant) IDs only, such as 00000000-0000-0000-0000-000000000000, separated by commas."
+        )
+    if not _MS_TENANT_GUID.match(MS_TENANT_ID.lower()):
+        raise ImproperlyConfigured(
+            "MS_EXTRA_TENANT_IDS needs MS_TENANT_ID to be your own directory (tenant) ID, such as "
+            f"00000000-0000-0000-0000-000000000000, not {MS_TENANT_ID!r}."
+        )
 MS_CLIENT_ID = env("MS_CLIENT_ID", default="")
 MS_CLIENT_SECRET = env("MS_CLIENT_SECRET", default="")
 

@@ -929,6 +929,55 @@ run "a_directory_id_or_domain_is_a_valid_tenant" {
   }
 }
 
+run "extra_tenants_reach_the_application_as_one_list" {
+  command = plan
+
+  variables {
+    microsoft_tenant_id        = "d8f2c979-6ca1-41d6-92d5-7b3fd1f5f8c9"
+    microsoft_extra_tenant_ids = ["15ce9348-be2a-462b-8fc0-e1765a9b204a", "11111111-2222-3333-4444-555555555555"]
+  }
+
+  assert {
+    condition     = local.web_env.MS_EXTRA_TENANT_IDS == "15ce9348-be2a-462b-8fc0-e1765a9b204a,11111111-2222-3333-4444-555555555555"
+    error_message = "The extra tenants should reach the application as MS_EXTRA_TENANT_IDS, comma-separated."
+  }
+}
+
+run "no_extra_tenants_leaves_the_variable_out" {
+  command = plan
+
+  variables {
+    microsoft_tenant_id = "d8f2c979-6ca1-41d6-92d5-7b3fd1f5f8c9"
+  }
+
+  assert {
+    condition     = !contains(keys(local.web_env), "MS_EXTRA_TENANT_IDS")
+    error_message = "With no extra tenants MS_EXTRA_TENANT_IDS is left out of the environment."
+  }
+}
+
+run "refuses_an_alias_or_a_domain_as_an_extra_tenant" {
+  command = plan
+
+  variables {
+    microsoft_tenant_id        = "d8f2c979-6ca1-41d6-92d5-7b3fd1f5f8c9"
+    microsoft_extra_tenant_ids = ["organizations", "e.ntu.edu.sg"]
+  }
+
+  expect_failures = [var.microsoft_extra_tenant_ids]
+}
+
+run "refuses_extra_tenants_next_to_a_home_tenant_that_is_not_an_id" {
+  command = plan
+
+  variables {
+    microsoft_tenant_id        = "e.ntu.edu.sg"
+    microsoft_extra_tenant_ids = ["15ce9348-be2a-462b-8fc0-e1765a9b204a"]
+  }
+
+  expect_failures = [var.microsoft_extra_tenant_ids]
+}
+
 run "a_blank_tenant_is_allowed_before_the_app_registration_exists" {
   command = plan
 

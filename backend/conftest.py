@@ -16,6 +16,7 @@ def isolate_environment(settings, tmp_path):
     """Tests must not depend on the container's environment: pin the settings that vary."""
     settings.DEV_LOGIN_ENABLED = False
     settings.MS_TENANT_ID = ""
+    settings.MS_EXTRA_TENANT_IDS = ()
     settings.MS_CLIENT_ID = ""
     settings.MS_CLIENT_SECRET = ""
     settings.INITIAL_ADMIN_EMAIL = ""

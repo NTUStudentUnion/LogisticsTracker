@@ -244,6 +244,22 @@ variable "microsoft_tenant_id" {
   }
 }
 
+variable "microsoft_extra_tenant_ids" {
+  description = "Other Entra directories whose accounts may also sign in (MS_EXTRA_TENANT_IDS), by directory (tenant) ID; empty for none. With any listed, sign-in uses Microsoft's organizations endpoint and the application accepts a token only from microsoft_tenant_id or one of these. Set the app registration's supported account types to match (multiple Entra ID tenants, allowing only these). An account from one of these is matched to its invitation by its sign-in name only, never its mailbox address."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for id in var.microsoft_extra_tenant_ids : can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", id))])
+    error_message = "microsoft_extra_tenant_ids must hold directory (tenant) IDs only, such as 00000000-0000-0000-0000-000000000000: never an alias such as \"organizations\" or a domain name. The application refuses to start otherwise."
+  }
+
+  validation {
+    condition     = length(var.microsoft_extra_tenant_ids) == 0 || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.microsoft_tenant_id))
+    error_message = "microsoft_extra_tenant_ids needs microsoft_tenant_id to be your own directory (tenant) ID, not blank or a domain name. The application refuses to start otherwise."
+  }
+}
+
 variable "microsoft_client_id" {
   description = "The Entra app registration's application (client) ID (MS_CLIENT_ID). Not a secret. Register the redirect URI from the microsoft_redirect_uri output on the app registration."
   type        = string

@@ -34,6 +34,7 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 
 # Fill these in once the app registration exists, then apply again. Until then Microsoft sign-in stays off.
 # microsoft_tenant_id = "00000000-0000-0000-0000-000000000000"   # your own directory, never common/organizations/consumers
+# microsoft_extra_tenant_ids = []   # other directories' tenant IDs whose accounts may sign in too (IDs only)
 # microsoft_client_id = "00000000-0000-0000-0000-000000000000"
 # initial_admin_email = "first.admin@example.edu.sg"
 # microsoft_secret_placeholder = false   # only once the real client secret is in Secret Manager

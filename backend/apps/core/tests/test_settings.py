@@ -12,8 +12,14 @@ BACKEND = Path(__file__).resolve().parents[3]
 def load_settings(**env) -> subprocess.CompletedProcess:
     # Start from a clean slate so the developer's own environment cannot change the outcome.
     clean = {k: v for k, v in os.environ.items() if k not in {"DEBUG", "SECRET_KEY"}}
+    # PRINT_SETTING names a setting to print once loaded (read by this script, not by the settings).
     return subprocess.run(
-        [sys.executable, "-c", "import config.settings"],
+        [
+            sys.executable,
+            "-c",
+            "import os, config.settings as s; n = os.environ.get('PRINT_SETTING'); "
+            "n and print(repr(getattr(s, n)))",
+        ],
         cwd=BACKEND,
         env={**clean, "DATABASE_URL": "sqlite:////tmp/unused.db", **env},
         capture_output=True,
@@ -65,6 +71,46 @@ def test_production_accepts_one_tenant_or_none():
 
 def test_development_may_use_a_multi_tenant_alias():
     assert load_settings(DEBUG="true", MS_TENANT_ID="common").returncode == 0
+
+
+HOME_TENANT = "d8f2c979-6ca1-41d6-92d5-7b3fd1f5f8c9"
+
+
+def test_extra_tenants_are_read_as_a_list_of_directory_ids():
+    result = production(
+        MS_TENANT_ID=HOME_TENANT,
+        MS_EXTRA_TENANT_IDS=" 15CE9348-be2a-462b-8fc0-e1765a9b204a , ,"
+        "11111111-2222-3333-4444-555555555555",
+        PRINT_SETTING="MS_EXTRA_TENANT_IDS",
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == (
+        "('15ce9348-be2a-462b-8fc0-e1765a9b204a', '11111111-2222-3333-4444-555555555555')"
+    )
+
+
+def test_extra_tenants_must_be_directory_ids_in_any_mode():
+    for debug in ("false", "true"):
+        for bad in ("common", "organizations", "e.ntu.edu.sg", "15ce9348"):
+            result = load_settings(
+                DEBUG=debug,
+                SECRET_KEY="a-long-random-value-0123456789",
+                MS_TENANT_ID=HOME_TENANT,
+                MS_EXTRA_TENANT_IDS=f"15ce9348-be2a-462b-8fc0-e1765a9b204a,{bad}",
+            )
+            assert result.returncode != 0, (debug, bad)
+            assert "MS_EXTRA_TENANT_IDS" in result.stderr
+
+
+def test_extra_tenants_need_the_home_tenant_to_be_a_directory_id():
+    for home in ("", "e.ntu.edu.sg", "common"):
+        result = load_settings(
+            DEBUG="true",
+            MS_TENANT_ID=home,
+            MS_EXTRA_TENANT_IDS="15ce9348-be2a-462b-8fc0-e1765a9b204a",
+        )
+        assert result.returncode != 0, home
+        assert "MS_EXTRA_TENANT_IDS needs MS_TENANT_ID" in result.stderr
 
 
 def test_production_refuses_a_transport_that_does_not_exist_and_says_what_replaced_graph():

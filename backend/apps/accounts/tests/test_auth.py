@@ -382,6 +382,104 @@ def test_a_tenant_given_as_a_domain_needs_a_tenant_id_and_a_sign_in_name_in_that
     assert sign_in(client)["Location"] == f"{BASE}/login?error=wrong_tenant"
 
 
+HOME = "d8f2c979-6ca1-41d6-92d5-7b3fd1f5f8c9"
+EXTRA = "15ce9348-be2a-462b-8fc0-e1765a9b204a"
+
+
+@pytest.fixture
+def two_tenants(ms, settings):
+    """The home directory plus one extra directory allowed by `MS_EXTRA_TENANT_IDS`."""
+    settings.MS_TENANT_ID = HOME
+    settings.MS_EXTRA_TENANT_IDS = (EXTRA,)
+    settings.DEBUG = False
+    return ms
+
+
+class TestExtraTenants:
+    """`MS_EXTRA_TENANT_IDS`: other directories whose accounts may sign in, by ID only."""
+
+    @pytest.mark.django_db
+    def test_an_account_from_the_home_or_the_extra_directory_signs_in(
+        self, client, two_tenants, make_user
+    ):
+        make_user("ada@example.com")
+        make_user("e0123456@u.example.com")
+        two_tenants.claims = {"oid": "oid-1", "tid": HOME, "preferred_username": "ada@example.com"}
+        assert sign_in(client)["Location"] == f"{BASE}/loans"
+        client.post("/api/auth/logout")
+        two_tenants.claims = {
+            "oid": "oid-2",
+            "tid": EXTRA.upper(),
+            "preferred_username": "E0123456@u.example.com",
+        }
+        assert sign_in(client)["Location"] == f"{BASE}/loans"
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize("tid", ["11111111-2222-3333-4444-555555555555", "", None])
+    def test_any_other_directory_is_refused(self, client, two_tenants, make_user, tid):
+        pending = make_user("ada@example.com")
+        two_tenants.claims = {"oid": "oid-1", "preferred_username": "ada@example.com"}
+        if tid is not None:
+            two_tenants.claims["tid"] = tid
+        assert sign_in(client)["Location"] == f"{BASE}/login?error=wrong_tenant"
+        pending.refresh_from_db()
+        assert pending.microsoft_oid is None
+
+    @pytest.mark.django_db
+    def test_the_extra_directory_cannot_claim_an_invitation_by_mailbox_address(
+        self, client, two_tenants, make_user
+    ):
+        """Its administrators may type any `mail`; only the sign-in name is matched for it."""
+        pending_admin = make_user("boss@example.com", role="Admin")
+        two_tenants.claims = {
+            "oid": "oid-x",
+            "tid": EXTRA,
+            "preferred_username": "someone@other.example",
+            "email": "boss@example.com",
+            "emails": ["boss@example.com"],
+        }
+        assert sign_in(client)["Location"] == f"{BASE}/login?error=not_invited"
+        pending_admin.refresh_from_db()
+        assert pending_admin.microsoft_oid is None
+
+    @pytest.mark.django_db
+    def test_the_home_directory_still_matches_a_mailbox_alias(self, client, two_tenants, make_user):
+        user = make_user("ada.lovelace@example.com")
+        two_tenants.claims = {
+            "oid": "oid-1",
+            "tid": HOME,
+            "preferred_username": "e0123456@u.example.com",
+            "email": "ada.lovelace@example.com",
+        }
+        assert sign_in(client)["Location"] == f"{BASE}/loans"
+        user.refresh_from_db()
+        assert user.microsoft_oid == "oid-1"
+
+    @pytest.mark.django_db
+    def test_an_alias_as_home_tenant_signs_nobody_in_even_in_debug(self, ms, make_user, settings):
+        from apps.accounts.services import SignInError, resolve_microsoft_sign_in
+
+        make_user("ada@example.com")
+        settings.MS_TENANT_ID = "common"
+        settings.MS_EXTRA_TENANT_IDS = (EXTRA,)
+        settings.DEBUG = True
+        claims = {"oid": "o", "tid": EXTRA, "preferred_username": "ada@example.com"}
+        assert resolve_microsoft_sign_in(claims).error == SignInError.WRONG_TENANT
+
+    def test_sign_in_starts_at_the_organizations_endpoint_only_with_extra_tenants(self, settings):
+        settings.MS_TENANT_ID = HOME
+        settings.MS_EXTRA_TENANT_IDS = ()
+        assert microsoft.authority() == f"https://login.microsoftonline.com/{HOME}"
+        settings.MS_EXTRA_TENANT_IDS = (EXTRA,)
+        assert microsoft.authority() == "https://login.microsoftonline.com/organizations"
+
+    def test_candidate_emails_can_leave_the_mailbox_claims_out(self):
+        from apps.accounts.services import candidate_emails
+
+        claims = {"preferred_username": "a@x.com", "upn": "b@x.com", "email": "c@x.com"}
+        assert candidate_emails(claims, mailbox=False) == ["a@x.com", "b@x.com"]
+
+
 def test_the_settings_and_the_microsoft_module_name_the_same_multi_tenant_aliases():
     import re
     from pathlib import Path

@@ -146,6 +146,16 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   mailbox alias that differs from their sign-in name. Trusting only the immutable `oid` after first binding was
   already the case; trusting only `oid` from the first sign-in would need an administrator to type each person's
   `oid`, which nobody has.
+- **A list of named extra directories may sign in too (`MS_EXTRA_TENANT_IDS`, the owner's request, 15 Dec
+  2026).** A second Entra directory's people need the site, and the app registration was set to "Multiple Entra
+  ID tenants" allowing only that directory and the union's. The aliases stay refused: the list holds directory
+  IDs only, the home `MS_TENANT_ID` must then be an ID too, sign-in starts at the `organizations` endpoint and
+  `tid` must be one of the named directories. For an extra directory's token only the sign-in name
+  (`preferred_username`, `upn`) is matched to an invitation, not `email`/`emails`: a sign-in name is in a domain
+  that only the issuing directory can have verified, while a mailbox address is free text to that directory's
+  administrators and could name one of the union's pending invitees. The cost is that a person from an extra
+  directory must be invited by their sign-in name. What remains trusted is each listed directory's
+  administrators, for their own directory's sign-in names, which is what listing it means.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.
 - The pre-paint theme script is inline in `index.html` and allowed by hash in the production CSP, rather

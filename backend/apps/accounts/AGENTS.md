@@ -12,15 +12,28 @@ token, so they identify someone **only when that tenant is the union's own**. In
    can skip it; the view only maps the error to `/login?error=wrong_tenant`). It **fails closed**: a blank
    `MS_TENANT_ID` allows nobody; `common`, `organizations` and `consumers` allow nobody unless `DEBUG` is on;
    a tenant ID requires `tid` to equal it; a domain name requires a `tid` and a `preferred_username` in that
-   domain. Nothing else is read before this passes.
+   domain. With `MS_EXTRA_TENANT_IDS` set (other directories the owner trusts, by ID), `tid` must be
+   `MS_TENANT_ID` or one of them. Nothing else is read before this passes.
 2. `settings.py` refuses to start with one of those three aliases when `DEBUG` is off (blank is fine: the Cloud
    Run image runs without Microsoft settings). The alias set is written in `settings.py` and in
-   `microsoft.MULTI_TENANT_ALIASES`; a test holds them equal.
+   `microsoft.MULTI_TENANT_ALIASES`; a test holds them equal. It also refuses, in any mode, an entry of
+   `MS_EXTRA_TENANT_IDS` that is not a GUID, and a list next to an `MS_TENANT_ID` that is not one.
 3. Only then are claims used: the person is looked up by `oid` (or `sub`) first; otherwise the invitation is
    matched by `preferred_username`, `upn`, `email`, `emails`, **in that order** (the sign-in name before the
    mailbox address, so a person whose sign-in name matches an invitation is never bound to someone else's by
    their mailbox address). The `email` claim is kept as a fallback because an invitation is sometimes typed as a
    mailbox alias that differs from the sign-in name; inside the verified tenant its administrators set it.
+   **For a token from an extra directory only the sign-in name is matched** (`candidate_emails(claims,
+   mailbox=False)`, chosen by `microsoft.is_home_tenant`): a sign-in name must be in a domain verified in the
+   directory that issued it, and only one directory can verify a domain, so another directory cannot present the
+   home directory's names; a mailbox address is typed freely by that directory's administrators and could name
+   a pending invitee. So people from an extra directory are invited by their sign-in name.
+
+**Several directories (`MS_EXTRA_TENANT_IDS`).** One directory: MSAL's authority is that directory, and Microsoft
+itself accepts only its accounts. With a list: the authority is `organizations` (`microsoft.authority()`), which
+accepts any work account, so `tenant_is_allowed` is then the only lock, and the app registration's supported
+account types should be "Multiple Entra ID tenants", allowing only the same directories (a second lock, at
+Microsoft). Added at the owner's request on 15 Dec 2026, for a second directory whose people use the site.
 
 Tests: `tests/test_auth.py` ("Which tenant, and which claims, sign-in trusts"), `apps/core/tests/test_settings.py`.
 

@@ -30,8 +30,9 @@ locals {
       ENABLE_ADMIN         = tostring(var.enable_django_admin)
       INITIAL_ADMIN_EMAIL  = var.initial_admin_email
 
-      MS_TENANT_ID = var.microsoft_tenant_id
-      MS_CLIENT_ID = var.microsoft_client_id
+      MS_TENANT_ID        = var.microsoft_tenant_id
+      MS_EXTRA_TENANT_IDS = join(",", var.microsoft_extra_tenant_ids)
+      MS_CLIENT_ID        = var.microsoft_client_id
       # Email always goes through SMTP (Amazon SES). The password is a secret, below. SMTP_USE_TLS stays at
       # the application's default, true: STARTTLS, which is what Amazon SES's port 587 speaks.
       EMAIL_TRANSPORT    = "smtp"

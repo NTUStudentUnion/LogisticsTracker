@@ -211,6 +211,14 @@ see "Sending email" below.) Create it in the Entra admin centre (Identity > Appl
    only your own directory's administrators control those: in a multi-tenant setup anyone could create a tenant
    of their own, give an account the address of a pending invitation (the first administrator's, say) and sign
    in as them.
+
+   **People from another directory too.** If accounts from a second directory you trust must sign in, set the
+   supported account types to *Multiple Entra ID tenants* with *Allow only certain tenants*, listing your own
+   directory and theirs, and put their directory (tenant) IDs in `microsoft_extra_tenant_ids` (IDs only;
+   `microsoft_tenant_id` stays your own ID). Sign-in then starts at Microsoft's `organizations` endpoint and the
+   site accepts a token only from those directories. Invite people from another directory **by their sign-in
+   name**: for them the site never matches an invitation by mailbox address, because that directory's
+   administrators could type any address there, a pending invitee's of yours included.
 2. **Register the redirect URI.** On the app registration, Authentication, add a **Web** platform with the exact
    value of `terraform output -raw microsoft_redirect_uri` (the public address plus `/api/auth/microsoft/callback`).
    Microsoft refuses sign-in from an address that is not listed. Register it again if `public_base_url` or
@@ -268,6 +276,7 @@ Add to `terraform.tfvars`:
 
 ```hcl
 microsoft_tenant_id          = "DIRECTORY-TENANT-ID"
+microsoft_extra_tenant_ids   = []                           # other directories' tenant IDs, only if they sign in too
 microsoft_client_id          = "APPLICATION-CLIENT-ID"
 email_from_address           = "logistics@your-domain"     # an address the SMTP service may send as (SES: a verified one)
 smtp_username                = "AKIAEXAMPLEEXAMPLE"        # and its password in the NAME-smtp-password secret (above)
