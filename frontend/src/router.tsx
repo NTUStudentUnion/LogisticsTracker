@@ -2,6 +2,8 @@ import { Link, Navigate, Outlet, createBrowserRouter, useLocation } from "react-
 import { useAuth } from "@/auth/AuthContext";
 import { AppShell } from "@/layout/AppShell";
 import { Card, EmptyState, LinkButton } from "@/components/ui";
+import { needsDisplayName } from "@/lib/displayName";
+import { ChooseNamePage } from "@/pages/ChooseNamePage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { Providers } from "@/Providers";
@@ -19,6 +21,8 @@ function RequireAuth() {
     const next = location.pathname + location.search;
     return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />;
   }
+  // Invited without a name: they choose one first, and the page they asked for follows at the same address.
+  if (needsDisplayName(user)) return <ChooseNamePage user={user} />;
   return <Outlet />;
 }
 

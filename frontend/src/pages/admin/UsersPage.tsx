@@ -25,6 +25,7 @@ import {
   Td,
   Th,
 } from "@/components/ui";
+import { inviteNameHint } from "@/lib/displayName";
 import { formatDateTime } from "@/lib/format";
 import { useUrlState } from "@/lib/urlState";
 
@@ -127,7 +128,7 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
               disabled={!!user && !user.invitation_pending}
             />
           </Field>
-          <Field label="Name" error={fieldError("display_name")}>
+          <Field label="Name" hint={inviteNameHint(user)} error={fieldError("display_name")}>
             <Input
               value={fields.display_name}
               onChange={(event) => set("display_name", event.target.value)}

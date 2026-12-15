@@ -1597,6 +1597,8 @@ export interface components {
             /** Format: email */
             readonly email: string;
             readonly display_name: string;
+            /** @description False while the display name is only a guess (from the email, then from Microsoft at sign-in); the person is asked to choose their name, which sets it. */
+            readonly display_name_confirmed: boolean;
             readonly phone: string;
             /**
              * @description Light or dark appearance; `system` follows the person's device.
@@ -1824,6 +1826,7 @@ export interface components {
         PatchedUserRequest: {
             /** Format: email */
             email?: string;
+            /** @description Optional. Left blank, a name is guessed from the email and the person chooses their own the first time they sign in. */
             display_name?: string;
             phone?: string;
             role?: number;
@@ -1854,6 +1857,8 @@ export interface components {
             /** Format: email */
             readonly email: string;
             display_name: string;
+            /** @description False while the display name is only a guess (from the email, then from Microsoft at sign-in); the person is asked to choose their name, which sets it. */
+            readonly display_name_confirmed: boolean;
             phone?: string;
             /**
              * @description Light or dark appearance; `system` follows the person's device.
@@ -2106,7 +2111,10 @@ export interface components {
             readonly id: number;
             /** Format: email */
             email: string;
+            /** @description Optional. Left blank, a name is guessed from the email and the person chooses their own the first time they sign in. */
             display_name: string;
+            /** @description False while the display name is only a guess (from the email, then from Microsoft at sign-in); the person is asked to choose their name, which sets it. */
+            readonly display_name_confirmed: boolean;
             phone?: string;
             role: number;
             readonly role_name: string;
@@ -2121,7 +2129,8 @@ export interface components {
         UserRequest: {
             /** Format: email */
             email: string;
-            display_name: string;
+            /** @description Optional. Left blank, a name is guessed from the email and the person chooses their own the first time they sign in. */
+            display_name?: string;
             phone?: string;
             role: number;
             committees?: number[];

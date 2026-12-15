@@ -7,6 +7,7 @@ from django.utils.functional import cached_property
 
 from apps.core.models import TimeStampedModel
 
+from .names import name_from_email
 from .permissions import PERMISSION_CODES, READ_ONLY_CODES
 
 
@@ -54,12 +55,17 @@ class UserManager(BaseUserManager["User"]):
         return self.get(email__iexact=email)
 
     def create_user(self, email: str, display_name: str = "", **extra) -> "User":
+        """Without a display name the account is called by a name guessed from the email, and the
+        person is asked to choose their own the first time they sign in
+        (`display_name_confirmed`)."""
         email = self.normalize_email(email).lower()
         if not email:
             raise ValueError("An email address is required.")
         if "role" not in extra and "role_id" not in extra:
             raise ValueError("A role is required.")
-        user = self.model(email=email, display_name=display_name or email.split("@")[0], **extra)
+        display_name = (display_name or "").strip()
+        extra.setdefault("display_name_confirmed", bool(display_name))
+        user = self.model(email=email, display_name=display_name or name_from_email(email), **extra)
         user.set_unusable_password()
         user.save(using=self._db)
         return user
@@ -93,6 +99,14 @@ class User(TimeStampedModel, AbstractBaseUser):
     # uniqueness case-insensitive at the database level.
     email = models.EmailField(max_length=254, unique=True)
     display_name = models.CharField(max_length=120)
+    display_name_confirmed = models.BooleanField(
+        default=True,
+        db_default=True,
+        help_text=(
+            "False while the display name is only a guess (from the email, then from Microsoft"
+            " at sign-in); the person is asked to choose their name, which sets it."
+        ),
+    )
     phone = models.CharField(max_length=40, blank=True)
     role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name="users")
     committees = models.ManyToManyField("catalog.Committee", blank=True, related_name="members")

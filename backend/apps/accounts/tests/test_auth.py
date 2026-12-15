@@ -167,11 +167,49 @@ def test_callback_without_a_started_flow_is_rejected(client, ms):
 
 @pytest.mark.django_db
 def test_display_name_is_filled_from_the_microsoft_profile(client, ms, make_user):
-    user = make_user("ada@example.com")
+    user = make_user("ada@example.com", display_name="")
     ms.claims["name"] = "Ada Lovelace"
     sign_in(client)
     user.refresh_from_db()
     assert user.display_name == "Ada Lovelace"
+    # Still only a suggestion: the person is asked to keep it or change it.
+    assert user.display_name_confirmed is False
+
+
+@pytest.mark.django_db
+def test_the_suggested_name_loses_the_directorys_hash_signs(client, ms, make_user):
+    user = make_user("ada@example.com", display_name="")
+    ms.claims["name"] = "#Students' Union-Information Technology Committee Chairperson#"
+    sign_in(client)
+    user.refresh_from_db()
+    assert user.display_name == "Students' Union-Information Technology Committee Chairperson"
+
+
+@pytest.mark.django_db
+def test_a_chosen_display_name_is_never_replaced_at_sign_in(client, ms, make_user):
+    user = make_user("ada@example.com", display_name="Ada")
+    ms.claims["name"] = "#LOVELACE ADA#"
+    sign_in(client)
+    user.refresh_from_db()
+    assert (user.display_name, user.display_name_confirmed) == ("Ada", True)
+
+
+@pytest.mark.django_db
+def test_a_blank_microsoft_name_keeps_the_guess_from_the_email(client, ms, make_user):
+    user = make_user("ada.lovelace@example.com", display_name="")
+    ms.claims["preferred_username"] = "ada.lovelace@example.com"
+    ms.claims["name"] = "##"
+    sign_in(client)
+    user.refresh_from_db()
+    assert (user.display_name, user.display_name_confirmed) == ("Ada Lovelace", False)
+
+
+@pytest.mark.django_db
+def test_me_says_whether_the_name_has_been_chosen(make_user, api_client):
+    guessed = make_user("ada@example.com", display_name="")
+    chosen = make_user("bob@example.com", display_name="Bob")
+    assert api_client(guessed).get("/api/auth/me").json()["display_name_confirmed"] is False
+    assert api_client(chosen).get("/api/auth/me").json()["display_name_confirmed"] is True
 
 
 @pytest.mark.django_db
