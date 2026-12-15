@@ -52,8 +52,13 @@ output "artifact_registry_path" {
 }
 
 output "runtime_service_account" {
-  description = "The account the application runs as."
+  description = "The account the web service runs as."
   value       = google_service_account.runtime.email
+}
+
+output "jobs_service_account" {
+  description = "The account the migrate and worker jobs (and one-off commands) run as."
+  value       = google_service_account.jobs.email
 }
 
 output "deployer_service_account" {

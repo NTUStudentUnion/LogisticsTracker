@@ -672,6 +672,20 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   bullet above is left as the record of why SES was chosen. The 20-second figure the guides gave for a hung mail
   server was the Graph request's; the SMTP connection's own timeout is also 20 seconds (`MAILERS` in
   `backend/config/settings.py`), but it applies to each step of the conversation, not to the whole message.
+- **The web service and the jobs run as different service accounts, and each gets only the secrets it uses**
+  (15 Dec 2026). One account read all four secrets for all three workloads, so a compromise of the web service,
+  the one workload the internet reaches, could read the SMTP password it never needs, and a job could read the
+  Microsoft client secret it never needs. Worked out from the code: Django needs `SECRET_KEY` and the database
+  password everywhere; `MS_CLIENT_SECRET` is read only by Microsoft sign-in (`apps/accounts/microsoft.py`, web
+  requests); `SMTP_PASSWORD` is used only to deliver mail, which only the worker does (`deliver_pending`; the web
+  service queues and, with `worker_on_demand`, asks Cloud Run to start the job). So the web service gets three
+  (no SMTP password), the worker job three (no Microsoft secret) and `migrate` two. No start-up check had to be
+  loosened: settings default both optional secrets to blank. The grant is what matters, not the variable, so
+  there are two accounts (`NAME-run` for the service, kept under its old Terraform name so it is not replaced,
+  and the new `NAME-jobs`), each granted `secretAccessor` on its own secrets, `cloudsql.client`, and the photo
+  bucket role (the jobs' for one-off commands such as `prune_item_images`, which run as the worker job). The
+  `migrate` job shares the worker's account and so could read the SMTP password through the API although it is
+  not given it; a third account was judged not worth it, as the job is not reachable from outside.
 - **The worker is started on demand, and the schedule becomes a safety net** (the owner asked for mail that is
   faster and cheaper than a pass every minute). Options weighed: merge the worker into the web service (always-on
   CPU, about $63 to $70 a month for the service alone); send inside the web request (1 to 3 seconds, but a slow

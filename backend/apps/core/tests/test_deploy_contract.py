@@ -175,6 +175,101 @@ def test_the_list_of_variables_terraform_need_not_set_names_only_variables_that_
     assert not stale, f"the application no longer reads {sorted(stale)}: remove them from the list"
 
 
+# --- which workload gets which secret -------------------------------------------------------------
+
+
+def secret_names(workload: str) -> set[str]:
+    """The names in `local.<workload>_secret_names` of secrets.tf."""
+    text = read(TERRAFORM / "secrets.tf")
+    match = re.search(rf"{workload}_secret_names\s*=\s*\[(.*?)\]", text, re.S)
+    assert match, f"secrets.tf has no {workload}_secret_names: update this test"
+    return set(re.findall(r'"([A-Z][A-Z0-9_]+)"', match.group(1)))
+
+
+def backend_code() -> dict[str, str]:
+    """The application's own code (not its tests or migrations), by path relative to backend/."""
+    backend = ROOT / "backend"
+    return {
+        str(path.relative_to(backend)).replace("\\", "/"): read(path)
+        for path in backend.rglob("*.py")
+        if "tests" not in path.parts
+        and "migrations" not in path.parts
+        and ".venv" not in path.parts
+        and path.name not in {"conftest.py"}
+    }
+
+
+def test_each_secret_goes_only_to_the_workloads_that_read_it():
+    web, migrate, worker = (secret_names(name) for name in ("web", "migrate", "worker"))
+    everything = terraform_secrets()
+    assert web | migrate | worker == everything, (
+        "a secret no workload is given, or one that is unknown"
+    )
+    # Django will not start without these, and every workload uses the database.
+    assert {"SECRET_KEY", "DB_PASSWORD"} <= web & migrate & worker
+    # Microsoft sign-in is a web-only thing: the one reader of the client secret is below.
+    assert "MS_CLIENT_SECRET" in web
+    assert "MS_CLIENT_SECRET" not in migrate | worker
+    # Only the worker delivers mail; the web service and `migrate` never send.
+    assert "SMTP_PASSWORD" in worker
+    assert "SMTP_PASSWORD" not in web | migrate
+
+
+def terraform_secrets() -> set[str]:
+    text = read(TERRAFORM / "secrets.tf")
+    block = re.search(r"\n  secrets = \{(.*?)\n  \}", text, re.S)
+    assert block, "secrets.tf no longer has local.secrets: update this test"
+    return set(re.findall(r"^\s+([A-Z][A-Z0-9_]+)\s*=", block.group(1), re.M))
+
+
+def test_the_microsoft_client_secret_is_read_only_by_sign_in():
+    readers = {path for path, code in backend_code().items() if "MS_CLIENT_SECRET" in code} - {
+        "config/settings.py"
+    }
+    assert readers == {"apps/accounts/microsoft.py"}, readers
+    # ... and Microsoft sign-in is reached from web requests only, never by a job or the worker.
+    users = {path for path, code in backend_code().items() if "microsoft.is_configured" in code}
+    assert all(path.endswith("_views.py") for path in users), users
+
+
+def test_the_smtp_password_is_read_only_where_mail_is_sent_and_only_the_worker_sends():
+    code = backend_code()
+    readers = {path for path, text in code.items() if "SMTP_PASSWORD" in text}
+    assert readers == {"config/settings.py"}, readers
+    # Delivery (the only thing that opens the SMTP connection) is called by the worker alone.
+    callers = {
+        path
+        for path, text in code.items()
+        if re.search(r"\b(deliver_pending|deliver_one)\(", text)
+        and path != "apps/notifications/service.py"
+    }
+    assert callers == {"apps/notifications/management/commands/run_worker.py"}, callers
+    # Nothing else sends a message (a view that mailed directly would need the password).
+    senders = {
+        path
+        for path, text in code.items()
+        if re.search(r"\bsend_mail\(|\bemail\.send\(\)|get_connection\(|get_mailer\(", text)
+    }
+    assert senders <= {"apps/notifications/transports.py"}, senders
+
+
+def test_the_jobs_are_not_given_the_web_services_account_or_the_other_way_round():
+    run = read(TERRAFORM / "cloud_run.tf")
+    service = re.search(r'resource "google_cloud_run_v2_service" "app" \{.*?\n\}\n', run, re.S)
+    migrate = re.search(r'resource "google_cloud_run_v2_job" "migrate" \{.*?\n\}\n', run, re.S)
+    worker = re.search(r'resource "google_cloud_run_v2_job" "worker" \{.*?\n\}\n', run, re.S)
+    assert service and migrate and worker, "cloud_run.tf changed shape: update this test"
+    assert (
+        "service_account                  = google_service_account.runtime.email"
+        in service.group(0)
+    )
+    for job in (migrate, worker):
+        assert "service_account = google_service_account.jobs.email" in job.group(0)
+    assert "for_each = local.web_secrets" in service.group(0)
+    assert "for_each = local.migrate_secrets" in migrate.group(0)
+    assert "for_each = local.worker_secrets" in worker.group(0)
+
+
 # --- the probes ---------------------------------------------------------------------------------
 
 

@@ -1,6 +1,7 @@
 # Cloud Run: the web service, and the two jobs. All three run the ONE application image (the web
-# service its default command, the jobs a different one), as the same runtime service account, with the
-# same environment.
+# service its default command, the jobs a different one) with the same plain environment. The web
+# service runs as one service account and the two jobs as another, and each is given only the secrets it
+# uses (secrets.tf says which, and why).
 #
 # Who owns what, because two tools write to these resources:
 #
@@ -69,7 +70,7 @@ locals {
 
 # IAM changes reach Cloud Run's checks after a short, undocumented delay. A revision created in that
 # gap is refused ("Permission denied on secret"), which fails the very first apply and leaves a
-# half-built service to clean up. A one-time pause after the runtime account's grants is cheaper. The
+# half-built service to clean up. A one-time pause after the web and jobs accounts' grants is cheaper. The
 # service and both jobs depend on it (a `depends_on` cannot read a local, so each names the same list), on
 # the secret versions their revisions read, and on the APIs being enabled.
 resource "time_sleep" "runtime_iam_propagation" {
@@ -77,8 +78,11 @@ resource "time_sleep" "runtime_iam_propagation" {
 
   depends_on = [
     google_project_iam_member.runtime_cloudsql_client,
+    google_project_iam_member.jobs_cloudsql_client,
     google_secret_manager_secret_iam_member.runtime_accessor,
+    google_secret_manager_secret_iam_member.jobs_accessor,
     google_storage_bucket_iam_member.runtime_objects,
+    google_storage_bucket_iam_member.jobs_objects,
   ]
 }
 
@@ -107,7 +111,7 @@ resource "google_cloud_run_v2_service" "app" {
 
     # The Cloud SQL connection: Cloud Run mounts a unix socket at /cloudsql/PROJECT:REGION:NAME and
     # connects it to the instance through the Cloud SQL connector. The caller must hold
-    # roles/cloudsql.client (the runtime account does).
+    # roles/cloudsql.client (the web service's and the jobs' accounts both do).
     volumes {
       name = "cloudsql"
       cloud_sql_instance {
@@ -146,7 +150,7 @@ resource "google_cloud_run_v2_service" "app" {
       }
 
       dynamic "env" {
-        for_each = local.secrets
+        for_each = local.web_secrets
         content {
           name = env.key
           value_source {
@@ -232,7 +236,7 @@ resource "google_cloud_run_v2_service" "app" {
     }
   }
 
-  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder, google_secret_manager_secret_version.smtp_password_placeholder]
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder]
 }
 
 # A private service is a legitimate choice (an organization policy that restricts sharing to your own
@@ -283,7 +287,7 @@ resource "google_cloud_run_v2_job" "migrate" {
     task_count  = 1
 
     template {
-      service_account = google_service_account.runtime.email
+      service_account = google_service_account.jobs.email
       max_retries     = 0
       timeout         = "${var.migrate_job_timeout_seconds}s"
 
@@ -324,7 +328,7 @@ resource "google_cloud_run_v2_job" "migrate" {
         }
 
         dynamic "env" {
-          for_each = local.secrets
+          for_each = local.migrate_secrets
           content {
             name = env.key
             value_source {
@@ -350,7 +354,7 @@ resource "google_cloud_run_v2_job" "migrate" {
     ]
   }
 
-  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder, google_secret_manager_secret_version.smtp_password_placeholder]
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password]
 }
 
 resource "google_cloud_run_v2_job" "worker" {
@@ -365,7 +369,7 @@ resource "google_cloud_run_v2_job" "worker" {
     task_count  = 1
 
     template {
-      service_account = google_service_account.runtime.email
+      service_account = google_service_account.jobs.email
       max_retries     = 0
       timeout         = "${var.worker_job_timeout_seconds}s"
 
@@ -406,7 +410,7 @@ resource "google_cloud_run_v2_job" "worker" {
         }
 
         dynamic "env" {
-          for_each = local.secrets
+          for_each = local.worker_secrets
           content {
             name = env.key
             value_source {
@@ -432,5 +436,5 @@ resource "google_cloud_run_v2_job" "worker" {
     ]
   }
 
-  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_secret_placeholder, google_secret_manager_secret_version.smtp_password_placeholder]
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.smtp_password_placeholder]
 }

@@ -173,12 +173,19 @@ resource "google_sql_user" "app" {
   deletion_policy = "ABANDON"
 }
 
-# The runtime account may connect to Cloud SQL. Cloud SQL instances have no IAM policy of their own,
-# so this is granted on the project: with a project used for this application alone, that is this
-# one instance. (An IAM condition on resource.name would narrow it further; it is not used because
-# Cloud Run's connection check is not documented to evaluate against that name.)
+# The web service's account, and the jobs' account, may connect to Cloud SQL (all three workloads use the
+# database). Cloud SQL instances have no IAM policy of their own, so this is granted on the project: with
+# a project used for this application alone, that is this one instance. (An IAM condition on
+# resource.name would narrow it further; it is not used because Cloud Run's connection check is not
+# documented to evaluate against that name.)
 resource "google_project_iam_member" "runtime_cloudsql_client" {
   project = var.project_id
   role    = "roles/cloudsql.client"
   member  = google_service_account.runtime.member
+}
+
+resource "google_project_iam_member" "jobs_cloudsql_client" {
+  project = var.project_id
+  role    = "roles/cloudsql.client"
+  member  = google_service_account.jobs.member
 }

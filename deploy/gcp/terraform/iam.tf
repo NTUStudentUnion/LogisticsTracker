@@ -1,4 +1,4 @@
-# The deploy pipeline's identity and everything it may do. The runtime account's roles are beside what
+# The deploy pipeline's identity and everything it may do. The web and jobs accounts' roles are beside what
 # they protect (database.tf, secrets.tf, storage.tf) and the scheduler's is in scheduler.tf; README.md
 # lists every role of every account in one table, with the reason for each.
 #
@@ -60,20 +60,26 @@ resource "google_cloud_run_v2_job_iam_member" "deployer_updates_jobs" {
 }
 
 # Cloud Run only lets an identity deploy a revision that runs as a service account if that identity may
-# act as the account. This grants "act as" on the runtime account, which is the only account the
-# pipeline ever deploys as, and on no other.
+# act as the account. This grants "act as" on the two accounts the pipeline deploys as (the web service's,
+# and the jobs'), and on no other: the scheduler's account runs nothing, so the pipeline never needs it.
 resource "google_service_account_iam_member" "deployer_acts_as_runtime" {
   service_account_id = google_service_account.runtime.name
   role               = "roles/iam.serviceAccountUser"
   member             = google_service_account.deployer.member
 }
 
+resource "google_service_account_iam_member" "deployer_acts_as_jobs" {
+  service_account_id = google_service_account.jobs.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = google_service_account.deployer.member
+}
+
 # Deliberately NOT granted to the deployer:
-#   - any Secret Manager role: it never reads or sets a secret (Cloud Run checks that the RUNTIME
-#     account can read them when a revision is created);
+#   - any Secret Manager role: it never reads or sets a secret (Cloud Run checks that the account each
+#     workload runs as can read that workload's secrets when a revision is created);
 #   - Cloud SQL, Cloud Storage or Scheduler roles: the pipeline touches none of them;
 #   - roles/serviceusage.serviceUsageConsumer: only a deploy straight from source needs it, and this
 #     pipeline deploys an image it has already pushed;
 #   - roles/run.admin: its extra, setIamPolicy, is exactly what a pipeline should not have.
 # Cloud Run's own service agent reads the image from Artifact Registry (it has that access to
-# repositories in the same project automatically), so the runtime account needs no registry role either.
+# repositories in the same project automatically), so neither the web nor the jobs account needs a registry role.

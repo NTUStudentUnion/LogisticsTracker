@@ -51,7 +51,7 @@ locals {
 # someone else can create OWNER/NAME again, push a workflow to a main branch, declare
 # `environment: production` (GitHub creates an environment the first time a workflow names it) and satisfy
 # every other part of the condition. They could then act as the deploy account and run any image as the
-# application's runtime account, which reads the database, the secrets and every photo.
+# application's service accounts, which between them read the database, the secrets and every photo.
 #
 # It is a warning and not a required variable on purpose: the ID cannot be asked for before the repository
 # exists, a refusal here would block the bootstrap of a project whose repository is still being created, and

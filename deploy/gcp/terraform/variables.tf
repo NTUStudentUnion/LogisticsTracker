@@ -766,7 +766,7 @@ variable "worker_schedule_enabled" {
 }
 
 variable "worker_on_demand" {
-  description = "Start the worker job as soon as the application queues an email, instead of waiting for the next scheduled pass: the web service asks Cloud Run to run the job (WORKER_TRIGGER_JOB) and the mail leaves in seconds. Grants the runtime account roles/run.invoker on the worker job only (it can start the job, not change its arguments). The scheduled pass stays as the safety net for retries, the hourly reminders and the weekly digest, so with this on, worker_schedule can be slow (for example every 15 minutes). If the call fails nothing is lost: the mail waits for the scheduled pass."
+  description = "Start the worker job as soon as the application queues an email, instead of waiting for the next scheduled pass: the web service asks Cloud Run to run the job (WORKER_TRIGGER_JOB) and the mail leaves in seconds. Grants the web service's account roles/run.invoker on the worker job only (it can start the job, not change its arguments). The scheduled pass stays as the safety net for retries, the hourly reminders and the weekly digest, so with this on, worker_schedule can be slow (for example every 15 minutes). If the call fails nothing is lost: the mail waits for the scheduled pass."
   type        = bool
   default     = false
 }

@@ -1,6 +1,7 @@
-# Secret Manager. Cloud Run reads all three through secret references (never as plain values in the
+# Secret Manager. Cloud Run reads the secrets through secret references (never as plain values in the
 # service definition), always at version "latest", so a new version reaches the application the next time
-# an instance starts. Only the runtime service account may read them.
+# an instance starts. Each workload is given only the secrets it uses, and only the account it runs as
+# may read them (the locals before the last two resources say which; the web service and the two jobs run as two accounts).
 #
 #   secret-key               Django's SECRET_KEY. Generated here.
 #   database-password        the PostgreSQL password of the application's user (DB_PASSWORD). Generated here.
@@ -111,14 +112,49 @@ locals {
     MS_CLIENT_SECRET = google_secret_manager_secret.microsoft_client_secret
     SMTP_PASSWORD    = google_secret_manager_secret.smtp_password
   }
+
+  # Which workload reads which secret, worked out from the code (the test in
+  # backend/apps/core/tests/test_deploy_contract.py reads the code to hold these to it):
+  #
+  #   SECRET_KEY, DB_PASSWORD  every workload: Django refuses to start without SECRET_KEY, and each one
+  #                            uses the database.
+  #   MS_CLIENT_SECRET         the web service only. Microsoft sign-in (apps/accounts/microsoft.py, called
+  #                            by the sign-in views) is the one reader.
+  #   SMTP_PASSWORD            the worker job only. Mail is delivered by the worker (`deliver_pending`,
+  #                            called only by `run_worker`); the web service queues it and never sends.
+  #                            The migrate job, which runs `migrate` and `seed_defaults`, sends nothing.
+  #
+  # Neither the Microsoft client secret nor the SMTP password is checked when the application starts
+  # (settings.py defaults both to blank), so no start-up check needed loosening for a workload without it.
+  web_secret_names     = ["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_SECRET"]
+  migrate_secret_names = ["SECRET_KEY", "DB_PASSWORD"]
+  worker_secret_names  = ["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD"]
+
+  web_secrets     = { for name in local.web_secret_names : name => local.secrets[name] }
+  migrate_secrets = { for name in local.migrate_secret_names : name => local.secrets[name] }
+  worker_secrets  = { for name in local.worker_secret_names : name => local.secrets[name] }
+
+  # What the jobs' account may read: the union of its two jobs' secrets. (Both jobs run as it, so the
+  # migrate job's container could read the SMTP password through the API although it is not given it;
+  # the migrate job is not reachable from the internet, and a separate account for it would buy little.)
+  jobs_secrets = merge(local.migrate_secrets, local.worker_secrets)
 }
 
-# Only the runtime account reads them, and only these four: the role is granted on each secret,
-# not on the project. (The pipeline's account holds no secret access at all.)
+# Two accounts read the secrets, each only its own, and the role is granted on each secret, not on the
+# project: the web service's account reads three (not the SMTP password) and the jobs' account reads
+# three (not the Microsoft client secret). The pipeline's account holds no secret access at all.
 resource "google_secret_manager_secret_iam_member" "runtime_accessor" {
-  for_each = local.secrets
+  for_each = local.web_secrets
 
   secret_id = each.value.id
   role      = "roles/secretmanager.secretAccessor"
   member    = google_service_account.runtime.member
+}
+
+resource "google_secret_manager_secret_iam_member" "jobs_accessor" {
+  for_each = local.jobs_secrets
+
+  secret_id = each.value.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = google_service_account.jobs.member
 }

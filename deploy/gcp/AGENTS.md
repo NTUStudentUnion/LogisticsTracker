@@ -35,7 +35,7 @@ serving; each migration is one PostgreSQL transaction, so a failed one leaves th
 **The worker on Cloud Run** is the same image running `python manage.py run_worker --once`, as a Cloud Run job
 that Cloud Scheduler starts every minute (task count 1, parallelism 1), and, with Terraform's `worker_on_demand`,
 that the web service also starts at once whenever it queues an email (`backend/apps/notifications/AGENTS.md`, "Starting the worker when mail
-is queued": the runtime account holds `roles/run.invoker` on that one job and `WORKER_TRIGGER_JOB` names it), in
+is queued": the web service's account holds `roles/run.invoker` on that one job and `WORKER_TRIGGER_JOB` names it), in
 which case the scheduled pass is only the safety net and `worker_schedule` can be `*/15 * * * *`. The code guarantees three things
 (`backend/apps/notifications/AGENTS.md`): the execution **fails** (exit status 1) when a scheduled job or the delivery step raised; passes
 may **overlap** (one that runs past the next minute, or a retried task) without sending a message or running a
@@ -74,10 +74,20 @@ good"). Facts the pipeline depends on:
   changed in Terraform creates a revision that takes no traffic until the Deploy workflow next runs.
 - The jobs' commands are Terraform's: `migrate` is `sh -c "python manage.py migrate --noinput && python manage.py
   seed_defaults"`, `worker` is `python manage.py run_worker --once`; the pipeline only updates their image.
+- **Two service accounts, and each workload gets only the secrets it uses.** The web service runs as `NAME-run`
+  (Terraform name `runtime`) and the two jobs as `NAME-jobs` (`jobs`); `local.web_secrets`, `migrate_secrets` and
+  `worker_secrets` in `secrets.tf` say which of the four secrets each is given as environment variables, and
+  `runtime_accessor` / `jobs_accessor` grant the matching `secretAccessor` roles. The web service has no SMTP
+  password (it only queues mail; `deliver_pending` is called by `run_worker` alone), the jobs have no Microsoft
+  client secret (only sign-in reads it). `test_deploy_contract.py` holds this to the code (who reads
+  `MS_CLIENT_SECRET`, who sends) and `plan.tftest.hcl` to the plan. **A new secret** needs an entry in each
+  workload list that uses it. The deployer may act as both accounts, the web service's `worker_on_demand` call is
+  made as `NAME-run`, and the jobs' account also holds the photo bucket role because a one-off command
+  (`prune_item_images`) is an execution of the worker job.
 - The deploy job must run on `main` and declare `environment: production` with `permissions: id-token: write`:
   the provider's attribute condition requires the branch and the environment (each can be turned off with a
   variable), and the deployer holds `roles/run.developer` on the service and the two jobs, Artifact Registry
-  writer on the repository and `serviceAccountUser` on the runtime account, and nothing else.
+  writer on the repository and `serviceAccountUser` on the web service's account and on the jobs' account, and nothing else.
 - Until the first deploy replaces the placeholder image the worker job cannot run, so its Scheduler executions
   fail every minute (`worker_schedule_enabled = false` silences it).
 

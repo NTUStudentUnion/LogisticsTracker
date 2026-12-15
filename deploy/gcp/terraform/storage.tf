@@ -7,7 +7,8 @@
 #   - uniform bucket-level access: no per-object ACLs exist, so no object can be made public;
 #   - public access prevention enforced: even an IAM grant to allUsers or allAuthenticatedUsers is refused;
 #   - no CORS configuration: a browser never talks to the bucket;
-#   - one reader, writer and deleter: the runtime service account, below.
+#   - two readers, writers and deleters, below: the web service's account and the jobs' account (for
+#     one-off commands such as prune_item_images).
 locals {
   photo_bucket_name = coalesce(var.photo_bucket_name, "${var.project_id}-${var.name}-photos")
 }
@@ -53,4 +54,13 @@ resource "google_storage_bucket_iam_member" "runtime_objects" {
   bucket = google_storage_bucket.photos.name
   role   = "roles/storage.objectUser"
   member = google_service_account.runtime.member
+}
+
+# The jobs' account holds the same role on the same bucket, for one reason: a one-off management command
+# is an execution of the worker job, and `prune_item_images` (list and delete stray photo files) is one
+# (deploy/gcp/README.md). The scheduled worker pass itself never touches a photo.
+resource "google_storage_bucket_iam_member" "jobs_objects" {
+  bucket = google_storage_bucket.photos.name
+  role   = "roles/storage.objectUser"
+  member = google_service_account.jobs.member
 }

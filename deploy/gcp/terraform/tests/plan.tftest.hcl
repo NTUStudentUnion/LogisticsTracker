@@ -18,6 +18,38 @@ mock_provider "google" {
 mock_provider "random" {}
 mock_provider "time" {}
 
+# The service accounts' addresses are computed by Google, so a plan does not know them; giving them values
+# lets a run say which account runs a workload and which one holds a grant (each_workload_gets_only_the_secrets_it_uses).
+override_resource {
+  target          = google_service_account.runtime
+  override_during = plan
+  values = {
+    email  = "logistics-tracker-run@demo-project.iam.gserviceaccount.com"
+    member = "serviceAccount:logistics-tracker-run@demo-project.iam.gserviceaccount.com"
+    name   = "projects/demo-project/serviceAccounts/logistics-tracker-run@demo-project.iam.gserviceaccount.com"
+  }
+}
+
+override_resource {
+  target          = google_service_account.jobs
+  override_during = plan
+  values = {
+    email  = "logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"
+    member = "serviceAccount:logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"
+    name   = "projects/demo-project/serviceAccounts/logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"
+  }
+}
+
+override_resource {
+  target          = google_service_account.deployer
+  override_during = plan
+  values = {
+    email  = "logistics-tracker-deploy@demo-project.iam.gserviceaccount.com"
+    member = "serviceAccount:logistics-tracker-deploy@demo-project.iam.gserviceaccount.com"
+    name   = "projects/demo-project/serviceAccounts/logistics-tracker-deploy@demo-project.iam.gserviceaccount.com"
+  }
+}
+
 # A dedicated-core tier, so that the shared-core warning (the default tier) does not make every run fail,
 # and a repository ID, so that the warning about leaving it out does not either; the runs that are about
 # those two say so. The service's size is written out as 2 workers x 4 threads x 2 instances, which is what
@@ -214,7 +246,7 @@ run "the_worker_is_not_started_on_demand_unless_asked" {
 
   assert {
     condition     = length(google_cloud_run_v2_job_iam_member.runtime_runs_worker) == 0
-    error_message = "Without worker_on_demand the runtime account holds no role on the worker job."
+    error_message = "Without worker_on_demand the web service's account holds no role on the worker job."
   }
 }
 
@@ -238,7 +270,12 @@ run "worker_on_demand_lets_the_web_service_start_the_worker_job_and_nothing_else
 
   assert {
     condition     = length(google_cloud_run_v2_job_iam_member.runtime_runs_worker) == 1 && google_cloud_run_v2_job_iam_member.runtime_runs_worker[0].role == "roles/run.invoker" && google_cloud_run_v2_job_iam_member.runtime_runs_worker[0].name == "logistics-tracker-worker"
-    error_message = "The runtime account may start the worker job: roles/run.invoker on that job only, which cannot override its arguments or start the migrate job."
+    error_message = "The web service's account may start the worker job: roles/run.invoker on that job only, which cannot override its arguments or start the migrate job."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_job_iam_member.runtime_runs_worker[0].member == "serviceAccount:logistics-tracker-run@demo-project.iam.gserviceaccount.com"
+    error_message = "The caller is the web service's account, not the jobs' one: it is the web service that queues the mail."
   }
 
   assert {
@@ -296,8 +333,66 @@ run "smtp_email_is_set_up_for_a_provider_such_as_amazon_ses" {
   }
 
   assert {
-    condition     = contains(keys(google_secret_manager_secret_iam_member.runtime_accessor), "SMTP_PASSWORD")
-    error_message = "The runtime account reads the SMTP password, granted on that one secret."
+    condition     = contains(keys(google_secret_manager_secret_iam_member.jobs_accessor), "SMTP_PASSWORD") && !contains(keys(google_secret_manager_secret_iam_member.runtime_accessor), "SMTP_PASSWORD")
+    error_message = "The jobs' account reads the SMTP password (the worker sends the mail), granted on that one secret; the web service's account does not."
+  }
+}
+
+# Which workload is given which secret, and which account may read it. The first list is a workload's
+# environment as Cloud Run will have it; the grants are what lets a compromised container read the secret
+# through the Secret Manager API even if it were not given it as a variable.
+run "each_workload_gets_only_the_secrets_it_uses" {
+  command = plan
+
+  assert {
+    condition     = toset([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_SECRET"])
+    error_message = "The web service gets SECRET_KEY, DB_PASSWORD and the Microsoft client secret as secret references, and not the SMTP password: it queues mail and never sends it."
+  }
+
+  assert {
+    condition     = toset([for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD"])
+    error_message = "The migrate job gets SECRET_KEY and DB_PASSWORD only: it migrates and seeds, signs nobody in and sends nothing."
+  }
+
+  assert {
+    condition     = toset([for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD"])
+    error_message = "The worker job gets SECRET_KEY, DB_PASSWORD and the SMTP password, and not the Microsoft client secret: it sends mail and signs nobody in."
+  }
+
+  # No secret is also given as a plain value, by any workload.
+  assert {
+    condition     = length(setintersection(toset(keys(local.web_env)), toset(keys(local.secrets)))) == 0
+    error_message = "A secret must never be a plain environment variable."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.app.template[0].service_account == "logistics-tracker-run@demo-project.iam.gserviceaccount.com" && google_cloud_run_v2_job.migrate.template[0].template[0].service_account == "logistics-tracker-jobs@demo-project.iam.gserviceaccount.com" && google_cloud_run_v2_job.worker.template[0].template[0].service_account == "logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"
+    error_message = "The web service runs as NAME-run; the migrate and worker jobs run as NAME-jobs."
+  }
+
+  assert {
+    condition     = toset(keys(google_secret_manager_secret_iam_member.runtime_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_SECRET"]) && toset([for m in google_secret_manager_secret_iam_member.runtime_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-run@demo-project.iam.gserviceaccount.com"])
+    error_message = "The web service's account may read exactly its three secrets, and not the SMTP password."
+  }
+
+  assert {
+    condition     = toset(keys(google_secret_manager_secret_iam_member.jobs_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD"]) && toset([for m in google_secret_manager_secret_iam_member.jobs_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"])
+    error_message = "The jobs' account may read exactly its three secrets, and not the Microsoft client secret."
+  }
+
+  assert {
+    condition     = google_project_iam_member.runtime_cloudsql_client.role == "roles/cloudsql.client" && google_project_iam_member.jobs_cloudsql_client.role == "roles/cloudsql.client" && google_project_iam_member.jobs_cloudsql_client.member == "serviceAccount:logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"
+    error_message = "Both accounts connect to Cloud SQL (all three workloads use the database)."
+  }
+
+  assert {
+    condition     = google_storage_bucket_iam_member.runtime_objects.role == "roles/storage.objectUser" && google_storage_bucket_iam_member.jobs_objects.role == "roles/storage.objectUser" && google_storage_bucket_iam_member.jobs_objects.bucket == google_storage_bucket_iam_member.runtime_objects.bucket
+    error_message = "Both accounts reach the photo bucket: the jobs' one for one-off commands such as prune_item_images."
+  }
+
+  assert {
+    condition     = google_service_account_iam_member.deployer_acts_as_runtime.member == google_service_account.deployer.member && google_service_account_iam_member.deployer_acts_as_jobs.member == google_service_account.deployer.member
+    error_message = "The pipeline may act as the web service's account and the jobs' account (Cloud Run refuses a deploy otherwise)."
   }
 }
 

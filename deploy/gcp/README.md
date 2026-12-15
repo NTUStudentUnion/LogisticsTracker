@@ -69,8 +69,8 @@ used here exists in that version's `--help`, and nothing was run against a real 
 
 ### What you need
 
-- A Google Cloud project that holds only this application, with billing linked. (The runtime account's
-  `roles/cloudsql.client` is granted on the whole project, which is why the project should be its own.)
+- A Google Cloud project that holds only this application, with billing linked. (The web service's and the
+  jobs' accounts hold `roles/cloudsql.client` on the whole project, which is why the project should be its own.)
 - On your machine: `gcloud` (signed in as someone who may create all of this; on a project of its own, Owner is
   the usual shortcut), Terraform 1.9 or newer (the module is checked with the version pinned in `.github/ci-tools/Dockerfile`), and `git`. `gh` (GitHub's
   command-line tool) is optional and saves some clicking.
@@ -147,7 +147,7 @@ default database tier** (`db-f1-micro` is a shared-core machine with 25 connecti
 level agreement; section 10). The service's own defaults (1 worker x 2 threads, 3 instances) are sized for it.
 
 Expect the first apply to take a while: creating the Cloud SQL instance alone takes several minutes, and there is a
-deliberate 60-second pause after the runtime account's grants. When it finishes:
+deliberate 60-second pause after the web and jobs accounts' grants. When it finishes:
 
 - The service and both jobs exist and run Google's "hello" container (`placeholder_image`). The service's address
   shows Google's placeholder page until the first deploy replaces it.
@@ -805,23 +805,32 @@ assistant calls them before it has anything). To close
 - **No keys anywhere.** GitHub reaches Google through Workload Identity Federation: a short-lived token, accepted
   only for this repository, the `main` branch and the `production` environment (`terraform output
   workload_identity_attribute_condition` prints the exact condition). No service account key exists, and the
-  pipeline has no secrets, only variables. The photo bucket and the database take the runtime account's identity
+  pipeline has no secrets, only variables. The photo bucket and the database take the service accounts' identity
   (Application Default Credentials and the Cloud SQL connector), not keys.
+- **Two service accounts, each with only its own secrets.** The web service runs as `NAME-run` and the `migrate`
+  and `worker` jobs (and so every one-off command, which is an execution of the worker job) as `NAME-jobs`. The
+  web service is the one workload reachable from the internet, so it can read `SECRET_KEY`, the database password
+  and the Microsoft client secret, **not the SMTP password**: it only queues mail, the worker sends it. The jobs
+  can read `SECRET_KEY`, the database password and the SMTP password, **not the Microsoft client secret**: nothing
+  they do signs anyone in. Each workload is given as environment variables only the secrets it uses (the `migrate`
+  job two: it neither signs anyone in nor sends), but the limit that matters is what the account may read through
+  the Secret Manager API, and the table in `terraform/README.md`, "Who may do what", lists it. Both accounts reach
+  Cloud SQL and the photo bucket (the jobs need the bucket for `prune_item_images`).
 - **Whoever can deploy can run code as the application.** A push to `main` that passes CI becomes the running
   application, which can read the database password, `SECRET_KEY`, the Microsoft secret and every photo. So the
   real gate on production is **who may merge to `main`** (use branch protection with required reviews and CI),
   and, if you want a second person, required reviewers on the `production` environment. The deploy account itself
-  is narrow: it cannot read a secret, cannot change who may call the service, and may act only as the runtime
-  account. The same goes for anyone who may run a job with other arguments (section 5): treat that as database access.
+  is narrow: it cannot read a secret, cannot change who may call the service, and may act only as the web
+  service's and the jobs' accounts. The same goes for anyone who may run a job with other arguments (section 5): treat that as database access.
 - **The worker's trigger is narrower still.** The Scheduler account holds `roles/run.invoker` on the worker job,
   which allows starting it but not overriding its arguments, so it cannot be made to run anything else. With
-  `worker_on_demand` the runtime account holds the same role on the same job, so a compromised web service can
+  `worker_on_demand` the web service's account (`NAME-run`) holds the same role on the same job, so a compromised web service can
   start the worker (which only does what the worker always does) and nothing more.
 - **The database has a public address but no authorised networks**, so no connection from the internet is
   possible; it takes TLS only (`ENCRYPTED_ONLY`) and is reached through a connector that checks IAM. Deletion
   protection is on, in Terraform and in Cloud SQL itself.
 - **Photos are private** in every way Cloud Storage can say so (uniform access, public access prevention enforced,
-  no CORS), and only the runtime account can read them. Browsers never see the bucket; the application serves each
+  no CORS), and only the web and jobs accounts can read them. Browsers never see the bucket; the application serves each
   photo after checking the person's permission.
 - **The state bucket holds secrets** (section 1.1). Restrict it to the people who run Terraform.
 - **Cookies and headers.** Production runs with `DEBUG=false`, HTTPS-only cookies and the security headers that
@@ -844,7 +853,7 @@ All of these are what the code and Google's documentation predict; none was obse
 | The release stops at the migrate job. | A migration failed. | Read `gcloud run jobs logs read "$NAME-migrate" --region "$REGION"`. The previous revision still serves. Fix forward, push again. |
 | The candidate's smoke test fails with `400`. | The candidate's host name is not in `ALLOWED_HOSTS`: `GCP_CANDIDATE_TAG` differs from Terraform's `candidate_tag`, the service `name` is too long for the address, or `gcloud` reports a different form of the tag address. | Compare `terraform output allowed_hosts` with the address in the log. |
 | The release stops at the migrate job with `permission denied for schema public`. | PostgreSQL 15 and later let only the database's owner create tables in the `public` schema. Cloud SQL makes every built-in user a member of `cloudsqlsuperuser`, which should cover the application's user; that has not been seen on a real instance. | Google's documented fix is `GRANT ALL ON SCHEMA public TO cloudsqlsuperuser;`. Run it as the `postgres` user: give that user a password (`gcloud sql users set-password postgres --instance "$DB_INSTANCE" --prompt-for-password`), connect as in section 5 with `user=postgres`, and then run the Deploy workflow again. |
-| The candidate's smoke test fails with `503`, `504` or times out. | The new revision cannot start: it cannot reach the database, `DB_PASSWORD` does not match, or a secret has no usable version or the runtime account cannot read it. | `gcloud run services logs read "$NAME" --region "$REGION" --limit 100`; section 6 on secrets. |
+| The candidate's smoke test fails with `503`, `504` or times out. | The new revision cannot start: it cannot reach the database, `DB_PASSWORD` does not match, or a secret has no usable version or the account the workload runs as cannot read it (`NAME-run` for the service, `NAME-jobs` for the jobs). | `gcloud run services logs read "$NAME" --region "$REGION" --limit 100`; section 6 on secrets. |
 | The service shows Google's "hello" page. | No real deploy has finished yet. | Run the Deploy workflow. |
 | Every worker execution fails. | Before the first deploy, expected. After it, the job failed: read its log. | `gcloud run jobs executions list --job "$NAME-worker" --region "$REGION"`, then the logs. |
 | Microsoft says the redirect URI does not match (AADSTS50011). | The Entra app registration lacks the exact address, or the site is reached at a different address. | Register `terraform output -raw microsoft_redirect_uri`; set `custom_domain` if you use another domain. |
@@ -852,7 +861,7 @@ All of these are what the code and Google's documentation predict; none was obse
 | Sign-in succeeds at Microsoft and the application says you are not invited. | The email is not in *Users*. | Invite it (as an administrator), or section 8. |
 | Sign-in looks fine and drops you back at the sign-in page, or a form fails with `403`. | The address in the browser is not `PUBLIC_BASE_URL` (a custom domain without `custom_domain` set). | Set `custom_domain` (or `public_base_url`), apply and deploy. |
 | No email arrives. | The worker is failing or paused, or the SMTP settings are wrong (`smtp_host`, `smtp_username`, the password in the `NAME-smtp-password` secret, an `email_from_address` the SMTP service will not send as). | *Email outbox* in the application shows each message's last error; check the worker's executions. |
-| A photo upload fails with `403` or `Permission denied`. | The runtime account cannot reach the bucket, or `MEDIA_BACKEND` is not `gcs`. | Terraform sets both; look for drift, `terraform plan`. |
+| A photo upload fails with `403` or `Permission denied`. | The web service's account (`NAME-run`) cannot reach the bucket, or `MEDIA_BACKEND` is not `gcs`. | Terraform sets both; look for drift, `terraform plan`. |
 | Big uploads get a `503`. | The instance ran out of memory. | Raise `memory` (section 7), apply, deploy. |
 | `FATAL: remaining connection slots are reserved ...` in the logs. | More connections than the database tier allows. | Lower `max_instances` or raise `database_tier`; the plan normally refuses this. |
 | An assistant gets `401` from `/api/mcp`. | The key is missing, mistyped, revoked, expired, or its owner is deactivated; the application deliberately does not say which. | The person checks **My profile**, or makes a new key. |
@@ -1052,7 +1061,7 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   ever deploys). The failure says which host was used; the fix is to put that host in `extra_allowed_hosts`, apply,
   and run the Deploy workflow again. The same goes for a browser: open `public_base_url`, not `service_url`.
 - **The web service starting the worker job** (`worker_on_demand`). The application POSTs to the same `jobs:run` endpoint
-  with its own Application Default Credentials (`apps/notifications/trigger.py`). That the runtime account's
+  with its own Application Default Credentials (`apps/notifications/trigger.py`). That the web service's account's
   `roles/run.invoker` on the job is enough, how many seconds a started job takes to send the mail (about 5 to 15 is an
   estimate), and that the call costs a request only a fraction of a second are all unobserved. The first sign of
   trouble is a warning "Could not start the worker job" or "Starting the worker job answered 403" in the web
@@ -1065,8 +1074,8 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   executions list (section 1.6) staying empty or failing after a good deploy, or the Scheduler job's own log
   showing a `403` or `404`.
 - **Real Cloud Storage.** Photo storage was exercised only against an in-memory bucket and `fake-gcs-server`. That
-  Application Default Credentials on Cloud Run work as the library expects, that the runtime account's object
-  rights are enough for upload, read and delete, and that the bucket's retention and versioning behave as described
+  Application Default Credentials on Cloud Run work as the library expects, that the web service's account's object
+  rights are enough for upload, read and delete (and the jobs' account's for `prune_item_images`), and that the bucket's retention and versioning behave as described
   in section 9 are untested. The first photo upload after the first deploy is the test.
 - **The Cloud SQL connection end to end.** The unix-socket form was checked against a local PostgreSQL socket, never
   against the Cloud SQL connector that Cloud Run mounts at `/cloudsql/...`: that the socket path is the one
