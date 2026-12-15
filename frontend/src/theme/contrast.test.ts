@@ -61,6 +61,8 @@ need("sidebar-ink", SIDEBAR, TEXT, "sidebar text");
 need("sidebar-ink", SIDEBAR, GRAPHIC, "sidebar focus ring (drawn in the text colour)");
 need("sidebar-ink-muted", SIDEBAR, TEXT, "sidebar section labels and secondary text");
 need("sidebar-marker", SIDEBAR, GRAPHIC, "active page marker");
+need("sidebar", ["sidebar-marker"], TEXT, "the count on the notifications bell");
+need("sidebar-marker", SIDEBAR, GRAPHIC, "the notifications count badge against the header");
 
 describe.each(Object.entries(THEMES))("%s theme colour contrast", (_name, tokens: Tokens) => {
   it("defines every token the pairs refer to", () => {
