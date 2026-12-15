@@ -7,7 +7,25 @@ import { THEME_COLOURS, THEME_STORAGE_KEY, resolveTheme, type ThemePreference } 
  * flash of the wrong theme). It cannot import src/theme/theme.ts, so these tests run the real script
  * against fakes and hold it to the same answers as resolveTheme.
  */
-const script = indexHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "";
+const script = inlineScript(indexHtml);
+
+/**
+ * The text of the first `<script>` with no attributes. It ends where a browser's tokenizer ends
+ * script data: at the first `</script` (in any case) followed by whitespace, `/` or `>`. A regular
+ * expression such as /<script>(.*?)<\/script>/ would miss end tags like `</script >`.
+ */
+function inlineScript(html: string): string {
+  const lower = html.toLowerCase();
+  const openTag = "<script>";
+  const start = lower.indexOf(openTag);
+  if (start === -1) return "";
+  const from = start + openTag.length;
+  for (let end = lower.indexOf("</script", from); end !== -1; end = lower.indexOf("</script", end + 1)) {
+    const next = lower.charAt(end + "</script".length);
+    if (next !== "" && "\t\n\f\r />".includes(next)) return html.slice(from, end);
+  }
+  return "";
+}
 
 interface Page {
   stored?: string | null;
