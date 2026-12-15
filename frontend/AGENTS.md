@@ -109,7 +109,7 @@ it checks what ships. Status tones are also held apart from one another by a col
 | `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
 | `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets), `audit.ts` (`parseVia`), `picker.ts` / `divisions.ts` / `itemPicker.ts` (what the pickers show for a search and a category, the five divisions, and equipment as options), `masterSearch.ts` (what the header search looks in and how its results are grouped), `notifications.ts` (what the bell lists, and which of it is new) |
 | `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/` (the audit page shows the "via MCP" marker), `settings/` (the profile page, with the appearance and AI assistant access cards, and the email preferences) |
-| `router.tsx` | routes, `RequireAuth` (which shows `pages/ChooseNamePage.tsx` instead of the page asked for while the person's name is still a guess, `display_name_confirmed` false; the page follows at the same address once they save one), `RequirePermission`, lazy pages, error screen |
+| `router.tsx` | routes, `RequireAuth` (which shows `pages/WelcomePage.tsx` instead of the page asked for while `needsProfileSetup(user)`: the name is still a guess, `display_name_confirmed` false, or the profile has not been completed, `profile_completed` false; the page follows at the same address once they save), `RequirePermission`, lazy pages, error screen |
 
 ### Frontend conventions
 
@@ -183,7 +183,9 @@ lifetime in days) stay native `Select`s: a picker is for lists where finding the
 | Piece | Role |
 |---|---|
 | `lib/picker.ts` | The pure half, no React: `fold` (compare text without capitals, accents, apostrophes or punctuation, so "Students' Union" and "u-shop" are found by "students union" and "ushop"), `matchScore` / `rankOptions` (every word of the search must match; an exact abbreviation ranks first, then a prefix, then a word of the full name, then a part of one, then the words that are never shown), `groupsFor`, `countByGroup` (the chip counts follow the search), `buildView` (browsing is grouped under headings; typing or choosing a chip is one flat list; **`pinned` options**, a person's own committees, come first: a section of their own above the divisions when browsing, and first among equally good matches when searching, never above a better match), `moveActive` / `settleActive` / `moveChip` (the keyboard; disabled rows are skipped), `scrollToReveal` and `resultsAnnouncement`. Tested in `picker.test.ts`. |
-| `lib/displayName.ts` | Choosing a display name: `needsDisplayName`, `displayNameProblem`, `inviteNameHint` (the hint under Name in the invite dialog) and `DISPLAY_NAME_MAX_LENGTH` (**keep equal to `MAX_LENGTH` in `backend/apps/accounts/names.py`**: `displayName.test.ts` reads that file). |
+| `lib/displayName.ts` | Choosing a display name: `displayNameProblem`, `inviteNameHint` (the hint under Name in the invite dialog) and `DISPLAY_NAME_MAX_LENGTH` (**keep equal to `MAX_LENGTH` in `backend/apps/accounts/names.py`**: `displayName.test.ts` reads that file). |
+| `lib/profile.ts` | The contact details on a profile and the welcome step: `needsProfileSetup` (what `RequireAuth` asks), `normaliseTelegram` (trims, takes the username out of a `t.me` link, adds a missing `@` only when the result is then valid), `telegramProblem` and `phoneProblem` (the words shown under a field), `PHONE_MAX_LENGTH` and `TELEGRAM_MAX_LENGTH` (**keep equal to the backend's**: `profile.test.ts` reads `backend/apps/accounts/contacts.py` and compares the pattern and the limit). The server is stricter than the form on purpose: it takes only `@name`, and the form does the tidying. |
+| `lib/bulkUsers.ts` | Adding many people at once, the pure half of `pages/admin/BulkInviteDialog.tsx`: `parseDelimited` (CSV, TSV or semicolons, quotes, a byte-order mark, the starting line of every record), `readRows` (a header row of Email, Name, Phone, Telegram, Role, Committees in any order, or email, name, phone, Telegram by position, or a list of `Name <address>` mailboxes), `prepareRows` (checks every row and finds each role and committee by name), `summarise`, `toRequest`, and `serverRowProblems` / `serverListProblem` (read the server's refusal, keyed by row position). `MAX_BULK_USERS` (**keep equal to `core/limits.py`**: `bulkUsers.test.ts` reads it). |
 | `lib/divisions.ts` | The union's five divisions in the order of ntususg.org/excos (`DIVISIONS`, each with a status tone), `NO_DIVISION` ("Whole union"), `committeeLabel` (the full name, else the short name) and `committeeOptions`. **Keep `DIVISIONS` equal to `Division` in `backend/apps/catalog/models.py`**: `divisions.test.ts` reads that file and fails if they differ (skipped where `backend/` is not mounted). |
 | `lib/itemPicker.ts` | Equipment as options (`itemOptions`: tag "4 available", "Owned by OSC", the cover, and `taken` rows that cannot be chosen twice on one loan) and what a committee has stored (`storedItemOptions`, keyed `room|name` as the ledger is). |
 | `PickerPanel` | The search box, the chips and the list. It holds no choice: it reports `onPick(value)`. Focus **stays in the search box** and the arrow keys move a highlight through the list (`aria-activedescendant`), so a person types, presses Down and Enter. The chips are a `radiogroup` with a roving tab stop (arrow keys move and choose); a mouse click on a chip puts focus back in the search box. Group headings are sticky; a screen reader is told the number of results (a polite live region). |
@@ -408,6 +410,23 @@ keys, then what is connected. Do not grow the intro again; put detail in the tut
   the server's reason; a button to tell the assistant appears **only** when the server's body has a
   `return_url` (`ApiError.body`), and otherwise nothing sends the browser anywhere. Checked in a real
   browser (the list in `docs/verification.md`), including with the keyboard order and a 390 px wide window.
+- **The welcome step** (`pages/WelcomePage.tsx`) is the one screen a person sees before anything else on their
+  first sign-in, and again for anyone whose profile has not been completed (an invitation that has never signed in,
+  or anyone added since the step existed; people who were already signed in when it was introduced are not asked).
+  It confirms the name (required, filled in from Microsoft or guessed from the address) and offers a phone number
+  and a Telegram username, **both optional**: a person who has none must not be stuck on this page. Saving sends one
+  `PATCH /api/v1/me/` with `profile_completed: true`, which the server accepts only as `true`, so the flag can never
+  be switched back. The same two fields are on the Profile page and in the administrator's user dialog.
+- **Adding many people** (`pages/admin/BulkInviteDialog.tsx`, opened by *Add many people* on the Users page)
+  takes a pasted list or a CSV file, reads and checks it in the browser (`lib/bulkUsers.ts`) and shows every row with
+  what is wrong with it before anything is sent. Role and committees are chosen once for everyone and a column may
+  override them for a person; the browser turns names into ids, so a typo shows as "There is no role called ..."
+  and never reaches the server. Sending makes one `POST /api/v1/users/bulk/`, which adds everyone or nobody; when
+  the server refuses a row (an address that is already registered, which only it knows), the dialog marks that row
+  from `ApiError.body` and the person corrects the list and sends it again. Until a role is chosen the dialog shows
+  one message above the list instead of marking every row. An Excel file is refused with how to save it as CSV
+  (reading `.xlsx` would need a library for a task a paste does). *Email each person* is on by default and sends the
+  same invitation email as a single invitation.
 - **The Audit page** (`pages/admin/AuditPage.tsx`) shows a "via MCP" badge and the key's name under the
   person's name when `via` is set (`parseVia`, in `lib/audit.ts`, splits `"MCP: <key name> (<key prefix>)"`).
   The key's name is text a person typed, so it is rendered as text and wraps; the prefix is the eight

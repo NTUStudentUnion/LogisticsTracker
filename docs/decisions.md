@@ -135,6 +135,38 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   does it), and a manager who tries to deactivate the last Admin now gets a `403` instead of the old `400` (the
   last-administrator check stays behind it). The frontend was left as it was: the forms show the server's message,
   and the role list in the user form still offers roles the server will refuse.
+- **A Telegram username on every profile, a welcome step on first sign-in, and adding people in bulk (16 Dec
+  2026).** The owner asked for the three features; **everything below about how they behave (optional fields, who is
+  prompted, all or nothing, the limit) is a default chosen while building them, not something the owner specified**, and
+  is open to change. *Telegram:* `User.telegram`, kept in the form `@name` (5 to 32 characters, a letter
+  first, letters, digits and underscores, no double or trailing underscore: Telegram's own rules, written once in
+  `apps/accounts/contacts.py` and mirrored in `lib/profile.ts`, with a test that reads one from the other). The server
+  accepts only that form; the browser tidies what people type (it adds a missing `@` and takes the name out of a
+  `t.me` link) because a person who writes `example` means `@example`, but an API client that sends `example` has
+  made a mistake worth telling it about. It is **not unique**: it is only a way to reach someone, a handle may be shared (a committee's
+  account), and a unique column would refuse a legitimate entry for little in return.
+  *The welcome step:* one page (`WelcomePage`, which replaced `ChooseNamePage`) for the name, the phone number and
+  the Telegram username, shown while `display_name_confirmed` or `profile_completed` is false. **Phone and Telegram
+  are optional**: the owner asked that people be "prompted to complete" their profile, and a required field would
+  lock out anyone without Telegram; making either required later is a validation rule on that page and in
+  `ProfileSerializer`, nothing more. The flag is a column (`User.profile_completed`) and not derived from "phone and
+  Telegram are not empty", because "optional and left empty on purpose" must stay answered. Migration 0007 sets it
+  **false only for invitations that have never signed in**, so people already using the system are not stopped at a
+  page on the first request after a release; new accounts take the column's default (false), and `db_default=True`
+  keeps a running copy of the previous release, which does not know the column, inserting accounts that are not
+  asked. The API accepts `profile_completed: true` and refuses `false`, so an account that has been through the
+  step never has to do it again. *Bulk add:* `POST /api/v1/users/bulk/` (`users.manage`), **all or nothing** (a request is one
+  transaction, `ATOMIC_REQUESTS`), at most 200 rows (`MAX_BULK_USERS`), each row validated by the same serializer and the same
+  privilege rules as a single invitation, so it is no way around "a manager may only grant what they hold". A
+  failed list changes nothing, which makes "fix the rows and send it again" safe where "some were added" would
+  force the person to work out which. The list is read in the browser (pasted or a CSV file, no new dependency; Excel
+  files are refused with the way to save one as CSV), and role and committee **names** are turned into ids there,
+  so the server's contract stays the ordinary one and a typo is caught before it is sent. Alternatives weighed:
+  adding the good rows and reporting the bad (partial success: the person must work out who was added before sending the
+  rest); a server-side CSV upload (a second parser and a multipart endpoint, for no gain over reading it in
+  the browser); making `/users/` accept a list (it would change the single invitation's contract, and its
+  generated types, to serve a second use). Invitation emails are optional in a bulk add (`send_invitations`, on by default), since
+  a list is often prepared before the day people are meant to be told.
 - **Microsoft sign-in trusts the token's tenant first, and refuses multi-tenant mode in production (found in a
   review, 15 Dec 2026).** Sign-in binds a Microsoft identity (`oid`) to an invitation by email claims, which the
   issuing tenant's administrators write. With `MS_TENANT_ID` set to `common`, `organizations` or `consumers`
