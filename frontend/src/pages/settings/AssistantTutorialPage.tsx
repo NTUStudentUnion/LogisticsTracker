@@ -5,7 +5,6 @@ import { CopyButton } from "@/components/CopyButton";
 import { Button, Card, Input, LinkButton, buttonClass, cn } from "@/components/ui";
 import { CLAUDE_CONNECTORS_URL, connectorAddress, isLocalOrigin } from "@/lib/assistantAccess";
 import {
-  CONNECTOR_NAME,
   STEP_PARAM,
   TUTORIAL_STEPS,
   TUTORIAL_TROUBLESHOOTING,
@@ -19,7 +18,7 @@ import {
  * How to connect Claude to the tracker, one step at a time. The steps are data in `lib/tutorial.ts`; this is
  * their layout. The step is in the address (`?step=3`), so Back and Forward move between steps, a reload keeps
  * the place and a step can be shared. Each step is its instruction, a few sentences, and something to look at:
- * the path to click, the two things to copy, or a screenshot of this site. The Back and Next bar sticks to the
+ * the path to click, the address to copy, or a screenshot. The Back and Next bar sticks to the
  * bottom of the window while the step is taller than it (a screenshot of a whole screen is), so Next is never
  * out of reach.
  */
@@ -211,8 +210,8 @@ function Visual({ visual }: { visual: TutorialVisual }) {
   switch (visual.kind) {
     case "trail":
       return <Trail items={visual.items} />;
-    case "fields":
-      return <CopyFields />;
+    case "address":
+      return <CopyAddress />;
     case "screenshot":
       return <Screenshot {...visual} />;
   }
@@ -245,43 +244,25 @@ function Trail({ items }: { items: readonly string[] }) {
   );
 }
 
-/** The two things Claude's form asks for, each with its own copy button. */
-function CopyFields() {
-  const nameId = useId();
+/** The one thing Claude's form asks for: this site's connector address, with its own copy button. */
+function CopyAddress() {
   const addressId = useId();
   const address = connectorAddress(window.location.origin);
   return (
-    <div className="space-y-4 rounded-lg border border-line bg-surface-sunken p-4">
-      <div>
-        <label htmlFor={nameId} className="mb-1 block text-[13px] font-medium">
-          Name
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            id={nameId}
-            readOnly
-            value={CONNECTOR_NAME}
-            className="min-w-48 flex-1"
-            onFocus={(event) => event.currentTarget.select()}
-          />
-          <CopyButton text={CONNECTOR_NAME} label="Copy name" what="Name" />
-        </div>
-      </div>
-      <div>
-        <label htmlFor={addressId} className="mb-1 block text-[13px] font-medium">
-          Address
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            id={addressId}
-            readOnly
-            value={address}
-            spellCheck={false}
-            className="min-w-48 flex-1 font-mono text-[13px]"
-            onFocus={(event) => event.currentTarget.select()}
-          />
-          <CopyButton text={address} label="Copy address" what="Address" />
-        </div>
+    <div className="rounded-lg border border-line bg-surface-sunken p-4">
+      <label htmlFor={addressId} className="mb-1 block text-[13px] font-medium">
+        Server URL
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          id={addressId}
+          readOnly
+          value={address}
+          spellCheck={false}
+          className="min-w-48 flex-1 font-mono text-[13px]"
+          onFocus={(event) => event.currentTarget.select()}
+        />
+        <CopyButton text={address} label="Copy address" what="Address" />
       </div>
     </div>
   );

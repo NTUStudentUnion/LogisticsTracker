@@ -36,9 +36,12 @@ the `401` challenge. Narrow phone width and the dark theme were looked at.
 **Not verified:** a real claude.ai connector (it adds connectors from Anthropic's servers, which cannot reach a
 development machine, so the address on the live site is the thing to try first after the first deploy); the
 OAuth flow from Claude Code, VS Code or Cursor; the refresh path against a real client (the SDK's token lasted
-an hour; the path is tested in `test_oauth_http.py`); Claude's own connector settings (the tutorial's step 1
-has no screenshot: Claude in Chrome refuses to open Claude's Settings pages, so it is in words, and the page
-picks up `src/assets/tutorial/claude-add-connector.png` if one is added). Also not verified: a live Claude
+an hour; the path is tested in `test_oauth_http.py`); Claude's own connector settings by Claude itself (Claude in Chrome refuses to open Claude's Settings pages; on
+15 Dec 2026 the owner added `https://logistics.ntusu.org/api/mcp` as an organisation connector in claude.ai and
+took the tutorial's four Claude screenshots: Claude read the name "NTUSU Logistics Tracker" from the
+protected-resource metadata and detected OAuth with dynamic client registration, and the connector was listed
+as "Not connected". The sign-in and consent that follow Connect were not seen, so the real connector is
+still unverified past that point). Also not verified: a live Claude
 Code, VS Code or Cursor session. `claude mcp add` was checked against
 `claude mcp add --help` (2.1.346) and Claude Code's documentation, VS Code's file against its documentation,
 and Cursor's file not at all (its documentation addresses redirected to another product's site, so the page

@@ -58,11 +58,13 @@ its key may use. Ask it to run `whoami` to see exactly what it may do.
 You need a Claude plan that can add custom connectors. If your Claude is run by an organisation, an owner
 of it may have to add the connector for you.
 
-1. In Claude, open **Settings**, then **Connectors**, and choose **Add custom connector**.
-2. Paste the tracker's connector address, which is the tracker's own address followed by `/api/mcp`. **My
-   profile** shows it with a **Copy address** button. Give the connector a name such as "Logistics
-   Tracker". Leave the advanced settings empty.
-3. Choose **Connect**. Claude opens the tracker, and asks you to sign in with Microsoft if you are not
+1. In Claude, open **Settings**, then **Plugins**, and choose **Add**, then **Add custom connector**. (An
+   organisation's owner adds it once; it is then in every member's list of plugins, and they start at step 3.)
+2. Paste the tracker's connector address into **Server URL**: the tracker's own address followed by
+   `/api/mcp`. **My profile** shows it with a **Copy address** button. Choose **Continue**. Claude fills in the
+   name ("NTUSU Logistics Tracker", from the tracker) and detects the sign-in (OAuth, with automatic client
+   registration) by itself; leave the other options as they are and choose **Add**.
+3. Choose **Connect** beside the connector. Claude opens the tracker, and asks you to sign in with Microsoft if you are not
    already. Then you decide what Claude may do:
    - **Read only** is chosen for you, whatever Claude asked for. Claude can look things up and cannot
      change anything.

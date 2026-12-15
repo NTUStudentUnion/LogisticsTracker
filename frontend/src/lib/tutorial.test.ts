@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { TUTORIAL_PATH } from "./assistantAccess";
 import {
@@ -34,12 +36,11 @@ describe("the tutorial's steps", () => {
     expect(new Set(TUTORIAL_STEPS.map((step) => step.short)).size).toBe(TUTORIAL_STEPS.length);
   });
 
-  it("shows the two things to copy in exactly one step, and never types the address into the words", () => {
-    const withFields = TUTORIAL_STEPS.filter((step) =>
-      step.visuals.some((visual) => visual.kind === "fields"),
+  it("shows the address to copy in exactly one step, and never types the address into the words", () => {
+    const withAddress = TUTORIAL_STEPS.filter((step) =>
+      step.visuals.some((visual) => visual.kind === "address"),
     );
-    expect(withFields).toHaveLength(1);
-    expect(CONNECTOR_NAME.trim()).not.toBe("");
+    expect(withAddress).toHaveLength(1);
     // The address is this site's own, and only the page knows it.
     for (const step of TUTORIAL_STEPS) {
       for (const paragraph of step.body) expect(paragraph).not.toMatch(/https?:\/\/\S*\/api\/mcp/);
@@ -80,6 +81,25 @@ describe("the tutorial's steps", () => {
 
   it("is where the server's discovery document says the documentation is", () => {
     expect(TUTORIAL_PATH).toBe("/settings/assistant-tutorial");
+  });
+});
+
+// Claude fills the connector's name in from the server's OAuth metadata, and step 3 says what it will be. The
+// backend is plain text in the repository, so it is read and compared (skipped where `backend/` is not
+// mounted, as in the frontend container).
+describe("the connector's name", () => {
+  let source: string | null = null;
+  try {
+    source = readFileSync(
+      fileURLToPath(new URL("../../../backend/apps/accounts/oauth.py", import.meta.url)),
+      "utf8",
+    );
+  } catch {
+    source = null;
+  }
+
+  it.skipIf(source === null)("is the server's resource_name", () => {
+    expect(source!.match(/"resource_name": "([^"]+)"/)?.[1]).toBe(CONNECTOR_NAME);
   });
 });
 
@@ -134,7 +154,7 @@ describe("screenshotUrl", () => {
   });
 
   it("is null while the file is not there, so the step shows without it", () => {
-    expect(screenshotUrl("claude-add-connector.png", images)).toBeNull();
+    expect(screenshotUrl("claude-connect.png", images)).toBeNull();
   });
 
   it("does not match the end of a longer name", () => {
@@ -142,8 +162,11 @@ describe("screenshotUrl", () => {
   });
 
   it("finds the screenshots that are really in the repository", () => {
-    // The two screenshots of this site's own screens are committed with the tutorial.
-    expect(screenshotUrl("consent-screen.png")).not.toBeNull();
-    expect(screenshotUrl("connected-assistants.png")).not.toBeNull();
+    // Every screenshot a step names is committed, so none is silently left out of the page.
+    const files = TUTORIAL_STEPS.flatMap((step) =>
+      step.visuals.flatMap((visual) => (visual.kind === "screenshot" ? [visual.file] : [])),
+    );
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) expect(screenshotUrl(file), file).not.toBeNull();
   });
 });
