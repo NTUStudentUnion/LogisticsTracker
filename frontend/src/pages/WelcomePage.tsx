@@ -4,6 +4,7 @@ import { useApiMutation } from "@/api/hooks";
 import type { Me } from "@/api/types";
 import { ME_KEY, useAuth } from "@/auth/AuthContext";
 import { BrandBanner } from "@/components/BrandBanner";
+import { TelegramInput } from "@/components/TelegramInput";
 import { Button, ErrorNote, Field, Input } from "@/components/ui";
 import { DISPLAY_NAME_MAX_LENGTH, displayNameProblem } from "@/lib/displayName";
 import {
@@ -100,17 +101,13 @@ export function WelcomePage({ user }: { user: Me }) {
             </Field>
             <Field
               label="Telegram username"
-              hint={`Optional. Starts with @, for example ${TELEGRAM_EXAMPLE}.`}
+              hint={`Optional. The @ is added for you, for example ${TELEGRAM_EXAMPLE}.`}
               error={shown("telegram")}
             >
-              <Input
+              <TelegramInput
                 value={telegram}
-                onChange={(event) => setTelegram(event.target.value)}
-                placeholder={TELEGRAM_EXAMPLE}
-                maxLength={TELEGRAM_MAX_LENGTH + 30} // room for a pasted t.me link, which is shortened on save
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
+                onValueChange={setTelegram}
+                maxLength={TELEGRAM_MAX_LENGTH + 30} // room for a pasted t.me link, which is cut down as it lands
               />
             </Field>
             <Field label="Email" hint="Your sign-in address.">

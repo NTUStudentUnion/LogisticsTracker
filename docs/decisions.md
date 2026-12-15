@@ -141,9 +141,11 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   is open to change. *Telegram:* `User.telegram`, kept in the form `@name` (5 to 32 characters, a letter
   first, letters, digits and underscores, no double or trailing underscore: Telegram's own rules, written once in
   `apps/accounts/contacts.py` and mirrored in `lib/profile.ts`, with a test that reads one from the other). The server
-  accepts only that form; the browser tidies what people type (it adds a missing `@` and takes the name out of a
-  `t.me` link) because a person who writes `example` means `@example`, but an API client that sends `example` has
-  made a mistake worth telling it about. It is **not unique**: it is only a way to reach someone, a handle may be shared (a committee's
+  accepts only that form, and the browser does the tidying. The Telegram box (`components/TelegramInput.tsx`) shows
+  the `@` as soon as it has focus, puts it in front of what is typed, refuses a second `@` whether typed or pasted,
+  and cuts a pasted `t.me` link down to the username; saving and the bulk list also run `normaliseTelegram`, because
+  a person who writes `example` means `@example`. An API client that sends `example` has made a mistake worth telling
+  it about, so the server does not guess. It is **not unique**: it is only a way to reach someone, a handle may be shared (a committee's
   account), and a unique column would refuse a legitimate entry for little in return.
   *The welcome step:* one page (`WelcomePage`, which replaced `ChooseNamePage`) for the name, the phone number and
   the Telegram username, shown while `display_name_confirmed` or `profile_completed` is false. **Phone and Telegram

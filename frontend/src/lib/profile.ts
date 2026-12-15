@@ -17,6 +17,9 @@ export const TELEGRAM_EXAMPLE = "@example";
 /** The same rule as `_TELEGRAM_HANDLE` in `backend/apps/accounts/contacts.py` (`\w` is ASCII-only here too). */
 const TELEGRAM_HANDLE = /^@[A-Za-z](?!\w*__)[A-Za-z0-9_]{3,30}[A-Za-z0-9]$/;
 
+/** The start of a link to a Telegram account (`https://t.me/example`), which people paste instead of the name. */
+const TELEGRAM_LINK = /^(?:https?:\/\/)?(?:www\.)?t\.me\//i;
+
 export const TELEGRAM_HELP =
   "Enter a Telegram username that starts with @, such as @example: 5 to 32 letters, digits or underscores, " +
   "beginning with a letter.";
@@ -33,14 +36,49 @@ export function needsProfileSetup(
 
 /**
  * A handle the way people actually write it, made into the form the server stores. Surrounding spaces and a
- * `t.me` link are dropped and a missing `@` is added, but only when what is left looks like a username, so a
- * typo is still reported and never "fixed" into something else. Blank stays blank.
+ * `t.me` link are dropped, a run of `@`s at the start becomes one, and a missing `@` is added, but only when
+ * what is left looks like a username, so a typo is still reported and never "fixed" into something else.
+ * Blank, and an `@` with nothing after it, stay blank.
  */
 export function normaliseTelegram(value: string): string {
-  let handle = value.trim().replace(/^(?:https?:\/\/)?(?:www\.)?t\.me\//i, "");
-  if (handle === "") return "";
+  let handle = value
+    .trim()
+    .replace(TELEGRAM_LINK, "")
+    .replace(/^@{2,}/, "@");
+  if (handle === "" || handle === "@") return "";
   if (!handle.startsWith("@") && TELEGRAM_HANDLE.test(`@${handle}`)) handle = `@${handle}`;
   return handle;
+}
+
+/**
+ * What the Telegram box holds after each keystroke or paste: the `@` is put in front for the person, and no
+ * other `@` can be typed or pasted (a second one is dropped, so `@@example` and `ex@mple` come out as
+ * `@example` and `@exmple`). A pasted `t.me` link is cut down to the username. Nothing else is changed: a
+ * typo is for `telegramProblem` to report, not for this to hide. `caret` is where the cursor was in `raw`;
+ * the result says where it belongs in `value`, so typing or pasting in the middle does not throw it to the
+ * end. A lone `@` is kept (it is what the box shows once focused), and the box clears it on leaving.
+ */
+export function shapeTelegramInput(
+  raw: string,
+  caret: number = raw.length,
+): { value: string; caret: number } {
+  const leading = /^[@\s]*/.exec(raw)![0].length;
+  const link = TELEGRAM_LINK.exec(raw.slice(leading));
+  if (link) {
+    raw = raw.slice(leading + link[0].length);
+    caret = raw.length;
+  }
+
+  let kept = "";
+  let keptBeforeCaret = 0;
+  for (let index = 0; index < raw.length; index++) {
+    const character = raw[index]!;
+    if (character === "@" || (kept === "" && /\s/.test(character))) continue;
+    kept += character;
+    if (index < caret) keptBeforeCaret++;
+  }
+  if (kept === "") return raw.includes("@") ? { value: "@", caret: 1 } : { value: "", caret: 0 };
+  return { value: `@${kept}`, caret: keptBeforeCaret + 1 };
 }
 
 /** What is wrong with a Telegram handle (already normalised), in plain words, or null. Blank is fine. */

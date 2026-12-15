@@ -6,6 +6,7 @@ import {
   needsProfileSetup,
   normaliseTelegram,
   phoneProblem,
+  shapeTelegramInput,
   telegramProblem,
 } from "./profile";
 
@@ -81,9 +82,18 @@ describe("normaliseTelegram", () => {
     expect(normaliseTelegram("@example")).toBe("@example");
   });
 
-  it("leaves blank blank", () => {
+  it("leaves blank blank, and so is an @ with nothing after it", () => {
     expect(normaliseTelegram("")).toBe("");
     expect(normaliseTelegram("   ")).toBe("");
+    expect(normaliseTelegram("@")).toBe("");
+    expect(normaliseTelegram(" @@ ")).toBe("");
+  });
+
+  it("makes a run of @s at the start one", () => {
+    expect(normaliseTelegram("@@example")).toBe("@example");
+    expect(normaliseTelegram("@@@example")).toBe("@example");
+    // ...but one inside the name is a mistake that stays reported.
+    expect(telegramProblem(normaliseTelegram("exa@mple"))).not.toBeNull();
   });
 
   it("does not turn a typo into something valid: it is still reported", () => {
@@ -126,5 +136,75 @@ describe("the limits", () => {
     }
     // Python writes `@[A-Za-z](?!\w*__)[A-Za-z0-9_]{3,30}[A-Za-z0-9]` inside `re.compile(r"...")`.
     expect(contacts).toContain(String.raw`r"@[A-Za-z](?!\w*__)[A-Za-z0-9_]{3,30}[A-Za-z0-9]"`);
+  });
+});
+
+describe("shapeTelegramInput", () => {
+  const typed = (raw: string, caret?: number) => shapeTelegramInput(raw, caret);
+
+  it("puts the @ in front of the first thing typed", () => {
+    expect(typed("e")).toEqual({ value: "@e", caret: 2 });
+    expect(typed("example")).toEqual({ value: "@example", caret: 8 });
+  });
+
+  it("leaves a handle that is already right alone, with the caret where it was", () => {
+    expect(typed("@example", 8)).toEqual({ value: "@example", caret: 8 });
+    expect(typed("@example", 4)).toEqual({ value: "@example", caret: 4 });
+    expect(typed("@exampl", 3)).toEqual({ value: "@exampl", caret: 3 });
+  });
+
+  it("does not let a second @ be typed, wherever it goes", () => {
+    // "@exa|mple" with an @ typed at the caret: raw is "@exa@mple" and the caret is after the new @.
+    expect(typed("@exa@mple", 5)).toEqual({ value: "@example", caret: 4 });
+    expect(typed("@@example", 2)).toEqual({ value: "@example", caret: 1 });
+    expect(typed("@example@", 9)).toEqual({ value: "@example", caret: 8 });
+  });
+
+  it("drops every @ of a paste", () => {
+    expect(typed("@@example")).toEqual({ value: "@example", caret: 8 });
+    expect(typed("@@@@")).toEqual({ value: "@", caret: 1 });
+    expect(typed("ex@mp@le")).toEqual({ value: "@exmple", caret: 7 });
+    expect(typed("@ex@mple", 5)).toEqual({ value: "@exmple", caret: 4 });
+  });
+
+  it("keeps the @ in front when something is typed before it", () => {
+    // "|@example" with an x typed first.
+    expect(typed("x@example", 1)).toEqual({ value: "@xexample", caret: 2 });
+  });
+
+  it("restores the @ when it is deleted from a name", () => {
+    expect(typed("example", 0)).toEqual({ value: "@example", caret: 1 });
+  });
+
+  it("keeps a lone @ (what the box shows when it has focus), and lets the box empty", () => {
+    expect(typed("@")).toEqual({ value: "@", caret: 1 });
+    expect(typed("")).toEqual({ value: "", caret: 0 });
+    expect(typed("   ")).toEqual({ value: "", caret: 0 });
+  });
+
+  it("starts at the name: spaces before it are dropped", () => {
+    expect(typed(" @ example")).toEqual({ value: "@example", caret: 8 });
+    expect(typed("@  ")).toEqual({ value: "@", caret: 1 });
+  });
+
+  it("cuts a pasted t.me link down to the username", () => {
+    expect(typed("https://t.me/example")).toEqual({ value: "@example", caret: 8 });
+    expect(typed("t.me/example")).toEqual({ value: "@example", caret: 8 });
+    // pasted into the box that already holds the @ it shows when focused
+    expect(typed("@https://t.me/example")).toEqual({ value: "@example", caret: 8 });
+    expect(typed("@http://www.t.me/example")).toEqual({ value: "@example", caret: 8 });
+  });
+
+  it("does not hide a typo: that is for telegramProblem to report", () => {
+    expect(typed("exa mple").value).toBe("@exa mple");
+    expect(telegramProblem(typed("exa mple").value)).not.toBeNull();
+    expect(typed("1example").value).toBe("@1example");
+    expect(telegramProblem(typed("example").value)).toBeNull();
+  });
+
+  it("gives what normaliseTelegram gives for any single-@ result", () => {
+    for (const text of ["example", "@example", "@@example", "https://t.me/example", "ex@ample"]) {
+      expect(normaliseTelegram(shapeTelegramInput(text).value)).toBe(shapeTelegramInput(text).value);
+    }
   });
 });

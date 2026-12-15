@@ -6,6 +6,7 @@ import { useApiMutation, useCommittees, useRoles } from "@/api/hooks";
 import { PAGE_SIZE, type User } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { CommitteeMultiPicker } from "@/components/pickers";
+import { TelegramInput } from "@/components/TelegramInput";
 import {
   Badge,
   Button,
@@ -150,17 +151,10 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
           </Field>
           <Field
             label="Telegram"
-            hint={`Starts with @, for example ${TELEGRAM_EXAMPLE}.`}
+            hint={`The @ is added for you, for example ${TELEGRAM_EXAMPLE}.`}
             error={fieldError("telegram")}
           >
-            <Input
-              value={fields.telegram}
-              onChange={(event) => set("telegram", event.target.value)}
-              placeholder={TELEGRAM_EXAMPLE}
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-            />
+            <TelegramInput value={fields.telegram} onValueChange={(value) => set("telegram", value)} />
           </Field>
         </div>
         <div>

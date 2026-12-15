@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ApiError, api, call } from "@/api/client";
 import { useApiMutation } from "@/api/hooks";
 import { ME_KEY, useAuth } from "@/auth/AuthContext";
+import { TelegramInput } from "@/components/TelegramInput";
 import { Badge, Button, Card, ErrorNote, Field, Input, PageHeader } from "@/components/ui";
 import { PHONE_MAX_LENGTH, TELEGRAM_EXAMPLE, normaliseTelegram } from "@/lib/profile";
 import { AppearanceCard } from "./AppearanceCard";
@@ -61,17 +62,10 @@ export function ProfilePage() {
               </Field>
               <Field
                 label="Telegram"
-                hint={`Your username, starting with @, for example ${TELEGRAM_EXAMPLE}.`}
+                hint={`Your username. The @ is added for you, for example ${TELEGRAM_EXAMPLE}.`}
                 error={fieldError("telegram")}
               >
-                <Input
-                  value={telegram}
-                  onChange={(event) => setTelegram(event.target.value)}
-                  placeholder={TELEGRAM_EXAMPLE}
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                />
+                <TelegramInput value={telegram} onValueChange={setTelegram} />
               </Field>
               <Field label="Email" hint="Sign-in address. Ask the Operations Support Committee to change it.">
                 <Input value={user.email} disabled />
