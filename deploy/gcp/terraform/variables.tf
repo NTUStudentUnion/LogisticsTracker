@@ -134,7 +134,7 @@ variable "min_instances" {
 }
 
 variable "max_instances" {
-  description = "The most instances Cloud Run will start, for each revision (the limit is per revision, and a release runs two at once: the one that serves and the new one, whose instances and connections overlap until Cloud Run retires the old ones). Every instance can hold gunicorn_workers x gunicorn_threads database connections, so this is limited by the Cloud SQL tier's max_connections: the plan fails if 2 x max_instances x (workers x threads) + 2 (the jobs) + 10 (headroom) exceeds it (README.md, \"Database connections\"). 3 is what the default tier (db-f1-micro, 25 connections) carries at the default 1 worker x 2 threads."
+  description = "The most instances Cloud Run will start, for each revision (the limit is per revision, and a release runs two at once: the one that serves and the new one, whose instances and connections overlap until Cloud Run retires the old ones). Every instance can hold gunicorn_workers x (gunicorn_threads, or database_pool_size when a pool is on and smaller) database connections, so this is limited by the Cloud SQL tier's max_connections: the plan fails if 2 x max_instances x workers x that + 2 (the jobs) + 10 (headroom) exceeds it (README.md, \"Database connections\"). 3 is what the default tier (db-f1-micro, 25 connections) carries at the default 1 worker x 2 threads."
   type        = number
   default     = 3
 
@@ -156,13 +156,24 @@ variable "gunicorn_workers" {
 }
 
 variable "gunicorn_threads" {
-  description = "Threads in each worker (GUNICORN_THREADS). Each thread holds one database connection and one request, so workers x threads is also the request concurrency Cloud Run is told to send an instance (2 by default; the image itself defaults to 2 x 4 = 8), which keeps Cloud Run from queueing work the instance cannot start."
+  description = "Threads in each worker (GUNICORN_THREADS). Each thread serves one request at a time, so workers x threads is also the request concurrency Cloud Run is told to send an instance (2 by default; the image itself defaults to 2 x 4 = 8), which keeps Cloud Run from queueing work the instance cannot start. Without a pool (database_pool_size 0) each thread also holds a database connection of its own, which is what limits it on a small database tier; with a pool, threads may outnumber connections."
   type        = number
   default     = 2
 
   validation {
     condition     = var.gunicorn_threads >= 1 && var.gunicorn_threads <= 16 && floor(var.gunicorn_threads) == var.gunicorn_threads
     error_message = "gunicorn_threads must be a whole number from 1 to 16."
+  }
+}
+
+variable "database_pool_size" {
+  description = "The most database connections each gunicorn worker may hold (DB_POOL_MAX_SIZE, the web service only), through one connection pool per worker process that its threads share: a request borrows a connection while it needs one and gives it back, so a small database tier can serve more threads than it has connections. 0 (the default) means no pool: every thread keeps a connection of its own, which is how the service has always run, and the environment is unchanged. Setting it equal to gunicorn_threads changes no connection count and no thread can ever wait for a connection; setting it lower is what allows more threads on the same tier, and a request that finds every connection busy waits up to 10 seconds, then gets a 503 with Retry-After. The budget counts min(this, gunicorn_threads) connections for each worker, never an average, because an idle instance may keep all of them (README.md, \"Database connections\"; deploy/gcp/README.md, \"Sizing\"). Nothing about the pool has been tried on Cloud Run or Cloud SQL."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.database_pool_size >= 0 && var.database_pool_size <= 64 && floor(var.database_pool_size) == var.database_pool_size
+    error_message = "database_pool_size must be a whole number from 0 (no pool) to 64."
   }
 }
 

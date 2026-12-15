@@ -94,6 +94,56 @@ database restart is replaced before use. With gunicorn's threads each thread hol
 holds at most `workers x threads` of them: the arithmetic against Cloud SQL's `max_connections` is in
 `deploy/gcp/gunicorn.conf.py`. `apps/core/tests/test_database_config.py` and `test_settings.py` cover the parsing.
 
+### The connection pool (`DB_POOL_MAX_SIZE`, off by default)
+
+Unset or `0` is no pool and exactly the behaviour above. A value from 1 to 64 gives each gunicorn **worker
+process** one `psycopg_pool.ConnectionPool` through Django's own support (`OPTIONS["pool"]`, Django 6.1.4,
+psycopg 3.3.10, psycopg-pool 3.3.4), shared by that process's threads, and sets `CONN_MAX_AGE` to 0 (Django refuses a
+pool next to a persistent connection, so a non-zero `DB_CONN_MAX_AGE` stops start-up rather than being ignored, as
+does a pool on anything but PostgreSQL). It is on only for the Cloud Run **web service** (Terraform's
+`database_pool_size`); development, the tests, `migrate` and `worker` never set it. `config/database.py` holds the
+numbers, each with its reason beside it: `min_size` 0 (nothing is opened at start-up or held in reserve),
+`timeout` 10 s, `max_lifetime` 30 min, `max_idle` 60 s, `reconnect_timeout` 10 s, and a `check` of our own.
+
+How a request meets it (all of this was run, with real connections and a real gunicorn, in `test_db_pool.py`):
+
+- **Borrowing and returning.** The first query, or the view's transaction (`ATOMIC_REQUESTS`: the first thing a
+  view does), borrows a connection; Django gives it back when it closes the wrapper, which with `CONN_MAX_AGE` 0 is
+  `close_old_connections` on `request_finished`, sent when the response is closed (after the last byte for an
+  ordinary response). A request that never queries (the SPA's files, `/api/live`) never borrows. The health
+  middleware, the MCP view (not atomic: the key lookup and the rate-limit charge borrow it, in autocommit), an error
+  that ends in a `500` and a DRF `404` all return it at `request_finished`. **A streamed response** would hold it
+  until the transfer ended, so `DatabasePoolMiddleware` (outermost, `apps/core/middleware.py`) closes the wrapper as
+  the response leaves the chain, before the body is sent (`apps/core/dbpool.py`); the photo file endpoint is the one
+  streamed response. Nothing in the code runs a thread of its own that touches the database: the `on_commit` hooks
+  (the `last_used_at` write, the worker trigger) run in the request's thread on its connection.
+- **When the pool is exhausted** a request waits `timeout` (10 s), then psycopg_pool raises `PoolTimeout`, which
+  Django re-raises as `OperationalError` (the original is `__cause__`). `DatabasePoolMiddleware.process_exception`
+  turns that into `503 {"detail", "code": "service_busy"}` with `Retry-After: 5`; the MCP view answers 503 in
+  JSON-RPC's shape; `/api/health` says `{"status": "unavailable"}`. The same happens when the database is down
+  (the connection attempts are made in background threads and only fail the waiting request by timing out).
+- **A connection the server closed** (a restart, `pg_terminate_backend`) is found by the check when it is
+  borrowed and replaced in the same request, with no error. psycopg_pool's own check finds dead connections one
+  at a time and pauses 0, 1, 2, 4... seconds after each failure: with four dead ones the first request took 6.5 s,
+  and with eight it failed with `PoolTimeout` after 10 s although live replacements were on the way (measured).
+  `check_connection` (ours) tests the whole pool at once when one fails, and the same request took 0.01 s.
+- **Cloud Run's CPU throttling.** The pool's maintenance threads (adding connections, shrinking when idle) run only
+  while the instance has CPU, which is during a request, so nothing may depend on them *between* requests:
+  closing idle connections (`max_idle`) is best-effort, which is why the Terraform budget counts the pool's maximum;
+  a connection that died while the instance slept is found by the check when the next request borrows it, and the
+  replacements are made by threads that have CPU because a request is in flight. `reconnect_timeout` is 10 s
+  because the library's five minutes keep a failed reconnection attempt pending with pauses that grow to a minute,
+  during which no request starts another: after a 40 s outage the first request that succeeded came 22 s after
+  the database was back, against immediately with 10 s (measured by switching `ALLOW_CONNECTIONS` off and on).
+- **The fork.** `preload_app` is false (a test holds it), so the application is imported in each worker after the
+  fork; Django builds the pool lazily, in the first thread that needs a connection, in that worker. A pool is never
+  inherited. The pool starts 1 scheduler and 3 worker threads in each process.
+- **Logging.** The `psycopg.pool` logger is set to WARNING in `LOGGING`: at INFO it writes two lines for every request.
+
+Tests: `test_db_pool.py` (unit tests of the refusal, then gunicorn in a subprocess against the test database, one
+worker of eight threads with a pool of two, `pool_settings.py` and `pool_urls.py` beside it), `TestPool` in
+`test_database_config.py`, and the pool cases in `test_settings.py` and `test_gunicorn_conf.py`.
+
 ## Testing
 
 - The SPA served by Django (`apps/core/tests/test_spa.py`): builds a small dist directory in `tmp_path` (with a
@@ -109,6 +159,17 @@ holds at most `workers x threads` of them: the arithmetic against Cloud SQL's `m
   mutation (treating `RemoveField` as harmless, treating every `AddField` as safe, accepting a marker with no
   reason: each fails the suite) and against a real migration file: a throwaway `RemoveField` migration made the
   test fail with a readable report, and the same file with a marker passed.
+- The connection pool (`apps/core/tests/test_db_pool.py`, with `pool_settings.py` and `pool_urls.py`): starts the
+  production server, `gunicorn -k gthread` with one worker, eight threads and a pool of two, in a subprocess on the
+  test database (about 15 seconds), and sends it real requests. It proves, with the pool on: more threads than
+  connections are all served and the server (`pg_stat_activity`, by `application_name`) never holds more than the
+  pool; each kind of request (REST, refused, failing with a `500`, the health probe, an assistant call, nobody signed
+  in) gives its connection back (three times the pool's size in a row are all answered); four photo downloads that
+  stop reading do not hold two connections; terminated connections are replaced without an error and without a
+  delay; an exhausted pool answers `503` within the wait in each of the three shapes, `/api/live` still answers, and
+  everything recovers. The pool cannot be switched on inside the test process (the test client never sends
+  Django's request signals, which are what give a connection back), hence the subprocess. Checked by mutation
+  (psycopg_pool's own check instead of ours, no early release for a stream, no `503` mapping: each fails it).
 - The deployment's contract (`apps/core/tests/test_deploy_contract.py`, no database; skipped in the dev `api`
   container, which mounts only `backend/`, and run in CI and with the repository mounted as in "Serving the SPA from Django", above): reads the
   Terraform, the workflows, `release.sh`, the Cloud Run Dockerfile and the settings as text and requires that (1)

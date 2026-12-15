@@ -73,7 +73,18 @@ locals {
   # stopped getting requests still holds everything it opened. Counting one revision would let both fill
   # up at once under steady load, and the new instances would fail with "too many connections".
   overlapping_revisions = 2
-  web_connections       = local.overlapping_revisions * var.max_instances * local.request_concurrency
+
+  # What one gunicorn worker can hold. Without a pool (database_pool_size 0) Django gives every thread
+  # a connection of its own, so a worker holds one per thread. With a pool each worker process has one
+  # pool, shared by its threads, of at most database_pool_size connections: a request borrows a
+  # connection while it needs one and gives it back, so a worker holds at most the pool's size, and
+  # never more than its threads (a thread borrows one at a time, so a pool larger than the threads is
+  # never full). It is the pool's MAXIMUM that is counted, not what it holds on average: the pool
+  # shrinks in a background thread, Cloud Run gives an instance CPU only while it serves a request
+  # (cpu_always_allocated is false), and an old revision's instance that has stopped getting requests
+  # may keep every connection it opened until it is stopped (backend/config/database.py).
+  connections_per_worker = var.database_pool_size > 0 ? min(var.database_pool_size, var.gunicorn_threads) : var.gunicorn_threads
+  web_connections        = local.overlapping_revisions * var.max_instances * var.gunicorn_workers * local.connections_per_worker
   # ... plus the migrate job and one worker pass, plus headroom (PostgreSQL keeps 3 for superusers,
   # Cloud SQL's own tools hold a few, and passes of the worker may overlap).
   jobs_connections     = 2

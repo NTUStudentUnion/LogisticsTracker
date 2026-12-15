@@ -61,11 +61,20 @@ locals {
     } : name => value if value != ""
   }
 
-  # Only the web service runs gunicorn; the jobs ignore these.
-  web_env = merge(local.plain_env, {
-    WEB_CONCURRENCY  = tostring(var.gunicorn_workers)
-    GUNICORN_THREADS = tostring(var.gunicorn_threads)
-  })
+  # Only the web service runs gunicorn; the jobs ignore these. And only the web service may have a
+  # database connection pool (DB_POOL_MAX_SIZE, left out while database_pool_size is 0, so the
+  # environment is then exactly what it was before the setting existed): a job is one short process
+  # with one connection, and a pool would only add threads to it.
+  web_env = merge(
+    local.plain_env,
+    {
+      WEB_CONCURRENCY  = tostring(var.gunicorn_workers)
+      GUNICORN_THREADS = tostring(var.gunicorn_threads)
+    },
+    var.database_pool_size > 0 ? {
+      DB_POOL_MAX_SIZE = tostring(var.database_pool_size)
+    } : {},
+  )
 }
 
 # IAM changes reach Cloud Run's checks after a short, undocumented delay. A revision created in that
@@ -219,7 +228,7 @@ resource "google_cloud_run_v2_service" "app" {
 
     precondition {
       condition     = local.database_max_connections == null || local.connections_needed <= local.database_max_connections
-      error_message = "${local.overlapping_revisions} revisions (a release runs the old one and the new one together) x max_instances ${var.max_instances} x ${local.request_concurrency} (gunicorn workers x threads) + ${local.jobs_connections} (jobs) + ${local.headroom_connections} (headroom) = ${local.connections_needed} database connections, but the tier ${var.database_tier} allows ${local.database_max_connections == null ? 0 : local.database_max_connections}. Lower max_instances, workers or threads, or use a bigger database_tier."
+      error_message = "${local.overlapping_revisions} revisions (a release runs the old one and the new one together) x max_instances ${var.max_instances} x ${var.gunicorn_workers} gunicorn workers x ${local.connections_per_worker} connections per worker (${var.database_pool_size > 0 ? "the smaller of database_pool_size ${var.database_pool_size} and gunicorn_threads ${var.gunicorn_threads}" : "one per thread, gunicorn_threads ${var.gunicorn_threads}, because database_pool_size is 0"}) + ${local.jobs_connections} (jobs) + ${local.headroom_connections} (headroom) = ${local.connections_needed} database connections, but the tier ${var.database_tier} allows ${local.database_max_connections == null ? 0 : local.database_max_connections}. Lower max_instances, workers, threads or database_pool_size, or use a bigger database_tier."
     }
 
     precondition {

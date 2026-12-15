@@ -21,6 +21,21 @@ Docker and Compose. Cloud Run's startup probe asks `/api/health` (the database m
 revision takes traffic) and its liveness probe `/api/live` (no database, so an outage does not restart every
 instance); both are answered whatever `Host` the probe sends (see Gotchas, below).
 
+**The database connection budget, and the optional pool.** The plan refuses a service where `2 (revisions) x
+max_instances x workers x C + 2 (jobs) + 10 (headroom)` exceeds the tier's `max_connections`, where `C` is
+`gunicorn_threads` (no pool, the default) or `min(database_pool_size, gunicorn_threads)`. `database_pool_size`
+(default 0) becomes `DB_POOL_MAX_SIZE` in `web_env` **only** (never `plain_env`: the jobs share that, and a job is
+one short process), and only when above 0, so a plan with the default has the environment it always had.
+Its maximum, not its average, is what is counted: the pool shrinks and reconnects in background threads, which Cloud
+Run does not run between requests (`cpu_always_allocated` false), so an idle instance may keep everything it
+opened. `gunicorn.conf.py` logs the same `workers x min(pool, threads)` at start-up, and refuses a bad value of its
+own (`preload_app` stays false, so each worker builds its own pool after the fork). What the application does
+with the pool (503 on exhaustion, a check on every borrow, early release for a streamed photo) is in
+`backend/apps/core/AGENTS.md`, "The connection pool"; the sizing arithmetic for the smallest tier is in
+`README.md`, section 7. The tests are `terraform test` (exact limit with a pool, a pool larger than the threads
+counts as the threads, off by default, web service only), and `test_deploy_contract.py`, which reads `web_env`
+as written in `cloud_run.tf` (it follows the `merge(local.plain_env, ...)` shape: change one, change the other).
+
 The dated record of what was verified by hand for the image and the pipeline, and what none of that can show, is in [`docs/verification.md`](../../docs/verification.md).
 
 **Migrations run while the previous revision is still serving.** The pipeline executes the `migrate` job
@@ -321,6 +336,10 @@ rule in `backend/AGENTS.md` (a new `NOT NULL` column needs a `db_default`).
 
 ## Gotchas
 
+- **A pool's connections are counted in full, and only the web service may have one.** Turning on
+  `database_pool_size` does not lower the budget unless it is below `gunicorn_threads`; a value above the threads is
+  counted as the threads. Never put `DB_POOL_MAX_SIZE` in `plain_env` (the migrate and worker jobs would get a pool of
+  threads for nothing), and never size by what the pool "usually" holds: a stopped revision's instance keeps what it had.
 - **Do not probe a path that ends in `z` through Cloud Run.** The documentation reserves "some paths ending
   with `z`" and tells you to avoid all of them; forum reports show its front end answering `/healthz` itself with
   a 404 that never reaches the container. Use `/api/health` (same view) for anything that goes through it.
@@ -372,8 +391,8 @@ rule in `backend/AGENTS.md` (a new `NOT NULL` column needs a `db_default`).
 - **`terraform test` mocks Google, so it proves the module and not the deployment.** The files in
   `deploy/gcp/terraform/tests/` run `terraform plan` against `mock_provider`s: they check the derived settings and
   that each precondition and validation refuses what it should (the connection budget is tested at its exact
-  limit: 100 of 100 connections passes and 102 is refused, and a budget that fits one revision but not two is
-  refused), and nothing about what Google accepts. A shared-core database
+  limit: 100 of 100 connections passes and 102 is refused, with and without a pool, and a budget that fits
+  one revision but not two is refused), and nothing about what Google accepts. A shared-core database
   tier makes every plan fail in a test unless it expects the warning (`check.database_tier_is_not_shared_core`),
   because a failed `check` block counts as a failure there; the tests use a dedicated-core tier, and write the
   service's size out (2 workers x 4 threads x 2 instances, which that tier carries), except

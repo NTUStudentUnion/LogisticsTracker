@@ -39,6 +39,7 @@ from django.views.decorators.debug import sensitive_variables
 
 from apps.accounts import oauth, services, tokens
 from apps.accounts.models import AccessToken
+from apps.core import dbpool
 
 from . import origin, protocol, ratelimit
 from .server import McpServer
@@ -200,7 +201,17 @@ def _serve(request: HttpRequest) -> HttpResponse:
 def mcp_endpoint(request: HttpRequest) -> HttpResponse:
     try:
         return _serve(request)
-    except Exception:
+    except Exception as exc:
+        if dbpool.is_pool_timeout(exc):
+            # No database connection was free in time (only with a pool, DB_POOL_MAX_SIZE): the
+            # assistant should wait and ask again, which is not an internal error.
+            logger.warning("MCP request refused: no database connection was free in time")
+            return _refuse(
+                503,
+                dbpool.BUSY_CODE,
+                dbpool.BUSY_MESSAGE,
+                Retry_After=str(dbpool.RETRY_AFTER_SECONDS),
+            )
         # Nothing may escape as Django's HTML error page, which can carry a traceback in DEBUG. The
         # request must not commit half of whatever it was doing: an exception that left the
         # transaction in `_serve` has already rolled it back.

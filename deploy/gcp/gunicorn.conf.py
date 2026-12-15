@@ -17,34 +17,39 @@ guessed at. The numbers are chosen from three limits; work through them again if
    That fits 2 GiB with room to spare (the recommended size) and just fits 1 GiB (the least). Three
    workers would not fit 1 GiB, which is why the default is two, not the three of the Compose image.
 
-2. Database connections. Django keeps one connection per thread, so an instance can hold
-   `workers x threads` of them (8 here), and the Cloud Run service can run `max_instances` instances
-   of each revision. A release runs two revisions at once (the pipeline stages the new one beside the one
-   that serves; the old one's instances linger, still holding their connections, because Django closes a
-   connection only when a request starts or ends on its thread), so both count:
+2. Database connections. Without a pool Django keeps one connection per thread, so an instance can
+   hold `workers x threads` of them (8 here), and the Cloud Run service can run `max_instances`
+   instances of each revision. With `DB_POOL_MAX_SIZE` set (Terraform's `database_pool_size`) each
+   worker process has one pool, shared by its threads, of at most that many connections, and an
+   instance holds `workers x min(pool, threads)`. A release runs two revisions at once (the pipeline
+   stages the new one beside the one that serves; the old one's instances linger, still holding their
+   connections, because Django gives a connection back only when a request starts or ends on its
+   thread, and a pool cannot be relied on to shrink while an instance has no CPU), so both count:
 
-       connections = 2 revisions x max_instances x workers x threads    (the web service)
+       connections = 2 revisions x max_instances x workers x connections per worker  (the web service)
                      + 2                                                 (the migrate and worker jobs)
                      + 10                                                (headroom: PostgreSQL keeps 3
                                                                           for superusers and Cloud SQL's
                                                                           own tools hold a few; not
                                                                           documented exactly)
 
-   It must stay below Cloud SQL's `max_connections` for the tier: 25 on a shared-core db-f1-micro,
-   50 on a db-g1-small, 100 for a 3.75 GB machine (Cloud SQL flags documentation, default by memory).
+   where the connections per worker are `threads`, or `min(pool, threads)` with a pool. It must stay
+   below Cloud SQL's `max_connections` for the tier: 25 on a shared-core db-f1-micro, 50 on a
+   db-g1-small, 100 for a 3.75 GB machine (Cloud SQL flags documentation, default by memory).
    At 8 a piece, `max_instances` can be at most 2 on a db-g1-small and 5 on a 3.75 GB machine, and none
    fits a db-f1-micro. Terraform's defaults are `WEB_CONCURRENCY=1` and `GUNICORN_THREADS=2` for exactly
    that reason (its default tier is a db-f1-micro: 3 instances); these defaults are the image's own, for
    anything run without Terraform. Terraform checks the budget at plan time
-   (`deploy/gcp/terraform/locals.tf`).
+   (`deploy/gcp/terraform/locals.tf`). The pool is why a small tier can run more threads than it has
+   connections: `deploy/gcp/README.md`, "Sizing", works the smallest tier through.
 
 3. Cloud Run's request concurrency (the most requests it sends one instance at once) should equal
    `workers x threads`, 8, so it never queues work the instance cannot start, and scales out instead.
 
 Why `gthread`: the app is mostly waiting for the database and for Cloud Storage, so threads give 8
 requests in flight for the memory of 2 processes, and a thread waiting costs a few kilobytes, not a
-process. Why not more threads: each is a database connection (limit 2) and, past the single CPU Cloud Run
-gives by default, only adds queueing.
+process. Why not more threads: without a pool each is a database connection (limit 2) and, past the
+single CPU Cloud Run gives by default, more only adds queueing.
 """
 
 import os
@@ -69,6 +74,12 @@ bind = f"0.0.0.0:{_number('PORT', DEFAULT_PORT, maximum=65535)}"  # noqa: S104 (
 workers = _number("WEB_CONCURRENCY", 2, maximum=16)
 threads = _number("GUNICORN_THREADS", 4, maximum=64)
 worker_class = "gthread"
+# The application is imported in each worker after the fork, never in the master. A database
+# connection pool (`DB_POOL_MAX_SIZE`) is created the first time a thread needs a connection, so it
+# belongs to one process; with `preload_app` the import would not open a connection either, but a
+# pool, its threads and its sockets must never be inherited across a fork, so this is stated and a
+# test holds it.
+preload_app = False
 
 # --- Time -----------------------------------------------------------------------------------------
 # A worker that has not reported in for this long is killed and replaced. The slowest legitimate
@@ -110,14 +121,25 @@ errorlog = "-"
 access_log_format = '%(h)s %(l)s %(u)s %(t)s "%(m)s %(U)s %(H)s" %(s)s %(b)s "%(f)s" "%(a)s"'
 
 
+# --- The database pool ------------------------------------------------------------------------------
+# The most connections each worker's pool may hold, or 0 for none (the default). The application reads
+# the same variable (backend/config/database.py); it is read here only to say, in the log, what the
+# instance can hold, and to stop at once on a value the application would refuse.
+pool_size = _number("DB_POOL_MAX_SIZE", 0, minimum=0, maximum=64)
+
+
 def on_starting(server):
     """One line in the log saying what this instance was configured with."""
+    if pool_size:
+        held = workers * min(pool_size, threads)
+        connections = f"up to {held} database connections, a pool of {pool_size} in each worker"
+    else:
+        connections = f"up to {workers * threads} database connections"
     server.log.info(
-        "Cloud Run settings: %d workers x %d threads (up to %d database connections), "
-        "graceful stop %d s, request timeout %d s",
+        "Cloud Run settings: %d workers x %d threads (%s), graceful stop %d s, request timeout %d s",
         workers,
         threads,
-        workers * threads,
+        connections,
         graceful_timeout,
         timeout,
     )

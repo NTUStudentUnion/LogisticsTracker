@@ -11,7 +11,7 @@ from pathlib import Path
 import environ
 from django.core.exceptions import ImproperlyConfigured
 
-from config.database import conn_max_age, database_config
+from config.database import POSTGRES_ENGINE, conn_max_age, database_config, pool_options
 from config.media import media_storage
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -75,6 +75,10 @@ AUTH_USER_MODEL = "accounts.User"
 AUTHENTICATION_BACKENDS = ["apps.accounts.backends.RoleBackend"]
 
 MIDDLEWARE = [
+    # Outermost, so that it runs last on the way out: when a response is a stream it hands the
+    # request's database connection back to the pool before the body is sent, and it answers a
+    # request that could not get a connection with 503 (apps/core/dbpool.py). Inert without a pool.
+    "apps.core.middleware.DatabasePoolMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     # Answers /healthz, /api/health and /api/live whatever Host a probe sends
@@ -130,6 +134,15 @@ DATABASES = {"default": database_config(os.environ)}
 # own connection, so an API instance holds at most workers x threads (deploy/gcp/gunicorn.conf.py).
 DATABASES["default"]["CONN_MAX_AGE"] = conn_max_age(os.environ)
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+# Optionally (DB_POOL_MAX_SIZE, off by default) one pool of connections per gunicorn worker process,
+# shared by its threads, instead of a connection per thread: see config/database.py. With a pool
+# CONN_MAX_AGE is 0 (conn_max_age said so) and CONN_HEALTH_CHECKS makes the pool check a connection
+# when it is borrowed.
+_pool = pool_options(os.environ)
+if _pool is not None:
+    if DATABASES["default"]["ENGINE"] != POSTGRES_ENGINE:
+        raise ImproperlyConfigured("DB_POOL_MAX_SIZE needs PostgreSQL: the pool is psycopg's.")
+    DATABASES["default"].setdefault("OPTIONS", {})["pool"] = _pool
 # Every request is one transaction: audit rows and queued emails commit (or roll back) together
 # with the change they describe.
 DATABASES["default"]["ATOMIC_REQUESTS"] = True
@@ -376,6 +389,9 @@ LOGGING = {
     "root": {"handlers": ["console"], "level": "INFO"},
     "loggers": {
         "django.request": {"level": "WARNING"},
+        # The pool's INFO lines ("connection requested", "connection given") would be two log lines
+        # for every request; its warnings (a failed reconnect, a discarded connection) stay.
+        "psycopg.pool": {"level": "WARNING"},
         "django.server": {"handlers": ["django.server"], "level": "INFO", "propagate": False},
         "apps": {"level": "DEBUG" if DEBUG else "INFO"},
     },

@@ -525,6 +525,7 @@ Terraform input (or the fixed setting in `terraform/settings.tf`) and apply (sec
 |---|---|
 | Fewer cold starts | `min_instances = 1` (costs one idle instance; section 10) |
 | More capacity | `max_instances`, within the database tier's connection limit (the plan refuses a number the tier cannot carry) |
+| More requests at once on the same small database | `gunicorn_threads` above the connections you can afford, with `database_pool_size` at those connections (section 7, "The connection pool") |
 | A bigger database | `database_tier` (for example `db-custom-1-3840`); Cloud SQL restarts for a few minutes |
 | Switch AI assistant access off | `mcp_enabled = false`, then apply and deploy |
 | Sender mailbox (the display name is `email_from_name` in `settings.tf`) | `email_from_address` |
@@ -561,7 +562,10 @@ apply and the deploy straight after one another, at a quiet hour, and expect a m
 Raising `max_instances`, `gunicorn_workers` or `gunicorn_threads` raises the number of database connections the
 service may hold, and the plan refuses a combination the tier cannot carry:
 
-    2 (revisions) x max_instances x (workers x threads) + 2 (the jobs) + 10 (headroom)  must not exceed  max_connections
+    2 (revisions) x max_instances x workers x C + 2 (the jobs) + 10 (headroom)  must not exceed  max_connections
+
+where `C`, the connections one worker holds, is `gunicorn_threads` (the default: a connection for every thread) or,
+with the pool described below, `min(database_pool_size, gunicorn_threads)`.
 
 **The "2 revisions" is the rollout.** Cloud Run's `max_instances` is a limit *per revision*, and every release runs
 two revisions at once: the pipeline stages the new one beside the one that serves, moves traffic, and the old
@@ -571,11 +575,11 @@ on its thread, so an instance that no longer gets requests still holds everythin
 revisions can therefore be full at the same moment, and counting one would let the new instances fail with `too
 many connections` (a `500`) during the deploy window. The plan counts both.
 
-The defaults (1 worker x 2 threads, at most 3 instances) are what the default `db-f1-micro`'s 25 connections carry:
-2 x 3 x 2 + 12 = 24. At 2 workers x 4 threads (the image's own default) that tier carries no instance at all, `db-g1-small`
-carries 2 and a 3.75 GB tier 5; `terraform/README.md`, "Database connections", has the table. Three instances of 2
-concurrent requests each is enough for a handful of people using it together; raise the database tier first if you
-need more, then `gunicorn_workers`, `gunicorn_threads` and `max_instances` with it. Memory is
+The defaults (1 worker x 2 threads, at most 3 instances, no pool) are what the default `db-f1-micro`'s 25 connections
+carry: 2 x 3 x 2 + 12 = 24. At 2 workers x 4 threads (the image's own default) that tier carries no instance at all,
+`db-g1-small` carries 2 and a 3.75 GB tier 5; `terraform/README.md`, "Database connections", has the table. Three
+instances of 2 concurrent requests each is enough for a handful of people using it together; raise the database tier
+first if you need more, then `gunicorn_workers`, `gunicorn_threads` and `max_instances` with it. Memory is
 the same kind of limit: each worker may decode one photo at a time, up to about 425 MB at the 40-megapixel limit,
 so `memory` (default `2Gi`, at least `1Gi`) and `gunicorn_workers` move together and the plan checks that too. A big
 upload on a small instance is the usual cause of a `503` from an instance that ran out of memory.
@@ -595,6 +599,46 @@ smaller, lower `MAX_PIXELS` (memory scales with it: 20 megapixels roughly halves
 refused with a message asking the person to shrink it). Cloud SQL's
 maintenance window (Sundays 19:00 UTC by default) restarts the database for about a minute; requests during it
 fail and then recover.
+
+### The connection pool (optional)
+
+On the smallest tier the connections, not the CPU, are what limit the service, and most of what a thread does
+needs none: the single-page app's files, the probes and (after its first lookup) a photo stream are served by
+Django too, and without a pool each thread still keeps a connection of its own. **`database_pool_size`** (default `0`,
+no pool) gives each gunicorn worker one pool, shared by its threads: a request borrows a connection when its view
+first needs one and gives it back when the request ends, so a worker can run more threads than it has connections.
+Nothing else changes: Cloud Run is still told to send an instance one request for each thread, the migrate and worker
+jobs are untouched, and with the setting at `0` the environment is exactly what it was.
+
+How to choose, on the smallest tier (`db-f1-micro`, 25 connections), worked through once:
+
+1. The budget is the same 24 of 25 as before: `2 revisions x max_instances 3 x 1 worker x C + 2 + 10`, so `C` can be
+   at most 2 (2 x 3 x 2 + 12 = 24; `C` = 3 would be 30).
+2. Without a pool `C` is the number of threads, so 2 threads: 2 requests at once in an instance, 6 across three.
+3. With `gunicorn_threads = 8` and `database_pool_size = 2`, `C = min(2, 8) = 2`: the same 24 connections, the same
+   3 instances, and 8 requests at once in an instance (24 across three). (Without the pool 8 threads would need
+   2 x 3 x 8 + 12 = 60, and the plan refuses it.)
+4. What the 8 threads can do with 2 connections depends on the requests. A request that uses the database holds a
+   connection for all of it (every request is one transaction), so no more than 2 requests *that query* can run at the
+   same moment in an instance; the other threads serve what needs none, or wait. A request that finds both busy waits
+   up to **10 seconds** and is then answered `503` (`{"detail", "code": "service_busy"}`, `Retry-After: 5`; the
+   assistant endpoint answers the same in JSON-RPC's shape, the health probe says `unavailable`). A photo upload
+   decodes and stores the picture inside the request's transaction, so it holds its connection for as long as that
+   takes, and on a pool of 2 two people uploading at once make a third person's page wait.
+5. So size the pool for the requests that query at once, not for the threads, and use the threads for the rest. A
+   pool equal to `gunicorn_threads` is the cautious first step: no connection count changes and no thread can wait for one.
+
+The pool's size counts in full: the plan uses `min(database_pool_size, gunicorn_threads)` per worker, never an average.
+The pool opens a connection when it is first asked for one and keeps none in reserve, but it can only be relied on to
+*grow*: closing an unused connection is a background task, and Cloud Run gives an instance CPU only while it serves a
+request (`cpu_always_allocated` is false), so an idle instance may keep every connection it opened, which is why an old
+revision still counts in full. What it does not wait for is a dead connection: each connection is tested when it is
+borrowed, so a connection the database or the connector closed while the instance slept is replaced, in the same
+request, without an error (measured with `pg_terminate_backend` against PostgreSQL; the Cloud SQL connector was not
+available, section "What has not been verified"). What to look at: `service_busy` and `503`s in the service's log
+mean the pool is too small for what runs at once (raise `database_pool_size`, and the tier if the budget does not
+allow it); `psycopg.pool` warnings (`discarding broken connection`, `error connecting`) mean the database was
+closing connections or not answering.
 
 ## 8. If nobody can sign in
 
@@ -866,6 +910,7 @@ All of these are what the code and Google's documentation predict; none was obse
 | A photo upload fails with `403` or `Permission denied`. | The web service's account (`NAME-run`) cannot reach the bucket, or `MEDIA_BACKEND` is not `gcs`. | Terraform sets both; look for drift, `terraform plan`. |
 | Big uploads get a `503`. | The instance ran out of memory. | Raise `memory` (section 7), apply, deploy. |
 | `FATAL: remaining connection slots are reserved ...` in the logs. | More connections than the database tier allows. | Lower `max_instances` or raise `database_tier`; the plan normally refuses this. |
+| `503` with `"code": "service_busy"` (and `Retry-After`), or `psycopg.pool` warnings in the logs. | `database_pool_size` is on and every connection was busy for 10 seconds, or the database did not answer. | Section 7, "The connection pool": raise `database_pool_size` (and the tier if the budget does not allow it), or find what holds connections for long. |
 | An assistant gets `401` from `/api/mcp`. | The key is missing, mistyped, revoked, expired, or its owner is deactivated; the application deliberately does not say which. | The person checks **My profile**, or makes a new key. |
 | An assistant gets `404` from `/api/mcp`. | The address is wrong (it must end `/api/mcp`), or `mcp_enabled` is `false`. | Section 15. |
 | An assistant gets `403` from `/api/mcp`. | The request carried an `Origin` that is neither `PUBLIC_BASE_URL` nor in `CSRF_TRUSTED_ORIGINS`. Desktop assistants send none; a browser-based one on another site is refused on purpose. | Use a desktop or server-side client. |
@@ -1079,6 +1124,12 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   Application Default Credentials on Cloud Run work as the library expects, that the web service's account's object
   rights are enough for upload, read and delete (and the jobs' account's for `prune_item_images`), and that the bucket's retention and versioning behave as described
   in section 9 are untested. The first photo upload after the first deploy is the test.
+- **The connection pool on Cloud Run** (`database_pool_size`, section 7). It was run with real PostgreSQL connections
+  under gunicorn (more threads than connections, an exhausted pool, connections terminated by the server) and the
+  Cloud Run image built and passed `smoke.sh` with it on. Never observed: how Cloud Run's CPU throttling treats the
+  pool's background threads, whether the Cloud SQL connector drops idle connections silently (a dead connection that
+  fails fast is replaced; one that hangs would hold a request for as long as the operating system lets it), and
+  what size suits real traffic. Turn it on at `database_pool_size` equal to `gunicorn_threads`, watch the logs, then lower it.
 - **The Cloud SQL connection end to end.** The unix-socket form was checked against a local PostgreSQL socket, never
   against the Cloud SQL connector that Cloud Run mounts at `/cloudsql/...`: that the socket path is the one
   `DB_HOST` names, that `connector_enforcement` stays `NOT_REQUIRED` and the connection works, that TLS

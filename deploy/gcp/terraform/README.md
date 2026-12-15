@@ -182,6 +182,7 @@ line naming one in an existing `terraform.tfvars` is ignored with a warning (`Va
 | `max_instances` | `number` | `3` | The most instances Cloud Run will start for each revision (a release runs two revisions at once, and the database budget counts both). |
 | `gunicorn_workers` | `number` | `1` | Worker processes in each instance (WEB_CONCURRENCY). |
 | `gunicorn_threads` | `number` | `2` | Threads in each worker (GUNICORN_THREADS). |
+| `database_pool_size` | `number` | `0` | The most database connections each gunicorn worker may hold (DB_POOL_MAX_SIZE, web service only), through a pool its threads share, so that a small tier can serve more threads than it has connections. 0 means no pool: a connection for each thread, as before. |
 | `memory` | `string` | `"2Gi"` | Memory for each web instance, for example "2Gi" or "1536Mi". 2Gi is recommended and 1Gi (what two workers' worst-case photo decoding just fits) is the least: the plan fails below what gunicorn_workers need. |
 
 ### Public address
@@ -324,26 +325,43 @@ bigger tier is a one-line change (`database_tier`) that raises the room for inst
 
 ### Database connections
 
-Every request thread holds a database connection, and PostgreSQL's `max_connections` depends on the tier's
-memory: 25 for `db-f1-micro`, 50 for `db-g1-small`, 100 from 3.75 GB, 200 from 6 GB, 400 from 7.5 GB, then more. The
-service can hold at most `max_instances x workers x threads` connections **for each revision that is running**,
-the jobs 2 and PostgreSQL and Cloud SQL's own tools some, so the plan refuses a service where
+Unless there is a pool (`database_pool_size`, below), every request thread holds a database connection, and
+PostgreSQL's `max_connections` depends on the tier's memory: 25 for `db-f1-micro`, 50 for `db-g1-small`, 100 from
+3.75 GB, 200 from 6 GB, 400 from 7.5 GB, then more. The service can hold at most `max_instances x workers x
+threads` connections **for each revision that is running**, the jobs 2 and PostgreSQL and Cloud SQL's own tools
+some, so the plan refuses a service where
 
-    2 (revisions) x max_instances x (gunicorn_workers x gunicorn_threads) + 2 (jobs) + 10 (headroom) > max_connections
+    2 (revisions) x max_instances x gunicorn_workers x C + 2 (jobs) + 10 (headroom) > max_connections
+
+with `C`, the connections one worker can hold, equal to `gunicorn_threads` (no pool, the default) or to
+`min(database_pool_size, gunicorn_threads)` (a pool).
+
+**The pool.** With `database_pool_size` above 0 the web service is given `DB_POOL_MAX_SIZE`, and each gunicorn
+worker process has one pool of at most that many connections, shared by its threads: a request borrows a connection
+when it first needs one and gives it back when it ends, so a thread that serves a page of the single-page app, a
+probe or (once its view is done) a photo uses none. The budget counts the pool's **maximum**, never what it holds
+on average, because the pool can only be relied on to grow: its background threads run when Cloud Run gives the
+instance CPU, which is while it serves a request, so an idle instance may keep every connection it opened. A pool
+equal to the threads changes no connection count (and no thread can wait for a connection); a smaller one is what
+lets a small tier run more threads. A request that finds every connection busy waits up to 10 seconds and is then
+answered `503` with `Retry-After`. The web service only: the `migrate` and `worker` jobs are one short process each
+and never get the variable. `deploy/gcp/README.md`, "Sizing", works the smallest tier through, and nothing about the
+pool has been tried on Cloud Run or Cloud SQL.
 
 Cloud Run's `max_instance_count` applies **per revision**, and a release always runs two: the pipeline stages the
 new revision beside the one that serves, moves traffic, and the old revision's instances stay up until Cloud Run
 retires them, which can take many minutes (a rollback does the same the other way round). They keep their
-connections for that time, because Django closes a connection only when a request starts or ends on its thread, so
-an instance that no longer gets requests still holds everything it opened. Under steady load both revisions can
+connections for that time, because Django closes a connection only when a request starts or ends on its thread (and
+a pool, above, can only be relied on to give connections back while the instance has CPU), so an instance that no
+longer gets requests still holds everything it opened. Under steady load both revisions can
 be full at once; counting only one would let the new instances fail with `too many connections` during the deploy
 window, while the plan passed.
 
-| Tier | max_connections | Most instances at 1 worker x 2 threads (the default) | at 2 x 4 (the image's own) |
-|---|---|---|---|
-| `db-f1-micro` | 25 | 3 | none |
-| `db-g1-small` | 50 | 9 | 2 |
-| `db-custom-1-3840` | 100 | 22 | 5 |
+| Tier | max_connections | Most instances at 1 worker x 2 threads (the default) | at 2 x 4 (the image's own) | at 1 x 8 with a pool of 2 |
+|---|---|---|---|---|
+| `db-f1-micro` | 25 | 3 | none | 3 |
+| `db-g1-small` | 50 | 9 | 2 | 9 |
+| `db-custom-1-3840` | 100 | 22 | 5 | 22 |
 
 (Each Cloud Run instance may also hold at most 100 connections to one Cloud SQL instance.) If
 `database_flags` (a local in `settings.tf`, empty) sets `max_connections`, that value is used instead of the tier's

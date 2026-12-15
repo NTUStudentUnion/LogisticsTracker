@@ -191,6 +191,78 @@ def test_a_bad_connection_age_stops_start_up():
     assert "DB_CONN_MAX_AGE" in result.stderr
 
 
+POSTGRES_URL = "postgres://u:p@db.internal:5432/tracker"
+
+
+def test_there_is_no_pool_unless_one_is_asked_for():
+    result = read_settings("s.DATABASES['default']", DATABASE_URL=POSTGRES_URL)
+    assert result.returncode == 0, result.stderr
+    database = json.loads(result.stdout)
+    assert "pool" not in database.get("OPTIONS", {})
+    assert database["CONN_MAX_AGE"] == 60
+    for blank in ("", "0"):
+        result = read_settings(
+            "s.DATABASES['default']", DATABASE_URL=POSTGRES_URL, DB_POOL_MAX_SIZE=blank
+        )
+        assert "pool" not in json.loads(result.stdout).get("OPTIONS", {})
+
+
+def test_a_pool_is_set_by_one_variable_and_ends_persistent_connections():
+    result = read_settings(
+        "[{k: v for k, v in s.DATABASES['default']['OPTIONS']['pool'].items() if k != 'check'},"
+        " s.DATABASES['default']['OPTIONS']['pool']['check'].__name__,"
+        " s.DATABASES['default']['CONN_MAX_AGE'],"
+        " s.DATABASES['default']['CONN_HEALTH_CHECKS'],"
+        " s.DATABASES['default']['ATOMIC_REQUESTS']]",
+        DATABASE_URL=POSTGRES_URL,
+        DB_POOL_MAX_SIZE="3",
+    )
+    assert result.returncode == 0, result.stderr
+    pool, check, max_age, health_checks, atomic = json.loads(result.stdout)
+    assert (pool["min_size"], pool["max_size"], pool["timeout"]) == (0, 3, 10.0)
+    assert check == "check_connection"
+    assert (max_age, health_checks, atomic) == (0, True, True)
+
+
+def test_the_cloud_sql_socket_takes_a_pool_and_keeps_its_connect_timeout():
+    result = read_settings(
+        "sorted(s.DATABASES['default']['OPTIONS'])",
+        DATABASE_URL="",
+        DB_HOST="/cloudsql/p:r:i",
+        DB_NAME="tracker",
+        DB_USER="app",
+        DB_POOL_MAX_SIZE="2",
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == ["connect_timeout", "pool"]
+
+
+def test_a_pool_beside_a_persistent_connection_stops_start_up():
+    result = read_settings(
+        "1", DATABASE_URL=POSTGRES_URL, DB_POOL_MAX_SIZE="3", DB_CONN_MAX_AGE="60"
+    )
+    assert result.returncode != 0
+    assert "DB_CONN_MAX_AGE must be 0 or unset" in result.stderr
+
+
+def test_a_bad_pool_size_stops_start_up():
+    result = read_settings("1", DATABASE_URL=POSTGRES_URL, DB_POOL_MAX_SIZE="many")
+    assert result.returncode != 0
+    assert "DB_POOL_MAX_SIZE" in result.stderr
+
+
+def test_a_pool_needs_postgresql():
+    result = read_settings("1", DB_POOL_MAX_SIZE="3")  # the helper's default database is SQLite
+    assert result.returncode != 0
+    assert "needs PostgreSQL" in result.stderr
+
+
+def test_the_pool_middleware_is_the_outermost_and_the_pool_is_quiet_in_the_log():
+    result = read_settings("[s.MIDDLEWARE[0], s.LOGGING['loggers']['psycopg.pool']['level']]")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == ["apps.core.middleware.DatabasePoolMiddleware", "WARNING"]
+
+
 def test_the_worker_trigger_is_off_unless_a_job_is_named():
     result = read_settings("s.WORKER_TRIGGER_JOB")
     assert result.returncode == 0, result.stderr

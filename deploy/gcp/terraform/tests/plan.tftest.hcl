@@ -692,6 +692,123 @@ run "the_limit_itself_is_allowed" {
   }
 }
 
+# --- The database connection pool (database_pool_size) ---------------------------------------------------
+# With a pool the budget counts min(pool, threads) connections for each worker instead of one per thread.
+# Off (0, the default), nothing about the numbers above or the environment changes: the defaults_plan run
+# asserts it and every run above still holds.
+
+run "no_pool_is_the_default_and_the_environment_has_no_trace_of_one" {
+  command = plan
+
+  assert {
+    condition     = var.database_pool_size == 0 && local.connections_per_worker == 4 && !contains(keys(local.web_env), "DB_POOL_MAX_SIZE") && !contains(keys(local.plain_env), "DB_POOL_MAX_SIZE")
+    error_message = "With database_pool_size 0 a worker holds one connection per thread (4), and no DB_POOL_MAX_SIZE is set anywhere."
+  }
+}
+
+# 2 workers x 16 threads (32 requests at once, which memory carries: 2 x 425 + 32 x 10 = 1170 MB) on a
+# tier of 100 connections, with a pool of 11 for each worker: 2 revisions x 2 instances x 2 workers x 11
+# + 2 + 10 = 100, exactly the limit. Without the pool the same service would need 2 x 2 x 2 x 16 + 12 = 140.
+run "a_pool_is_counted_by_its_size_and_the_limit_itself_is_allowed" {
+  command = plan
+
+  variables {
+    gunicorn_workers   = 2
+    gunicorn_threads   = 16
+    max_instances      = 2
+    database_pool_size = 11
+  }
+
+  assert {
+    condition     = local.request_concurrency == 32 && local.connections_per_worker == 11 && local.connections_needed == 100 && local.database_max_connections == 100
+    error_message = "2 revisions x 2 instances x 2 workers x a pool of 11 + 2 + 10 = 100 connections of the 100 a 3.75 GB tier allows, for 32 concurrent requests an instance."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.app.template[0].max_instance_request_concurrency == 32
+    error_message = "Cloud Run still sends an instance one request for each thread: the pool does not change the concurrency."
+  }
+
+  assert {
+    condition     = local.web_env.DB_POOL_MAX_SIZE == "11" && local.web_env.GUNICORN_THREADS == "16"
+    error_message = "The web service is given the pool's size next to its threads."
+  }
+
+  assert {
+    condition = (
+      !contains(keys(local.plain_env), "DB_POOL_MAX_SIZE")
+      && !contains([for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.name], "DB_POOL_MAX_SIZE")
+      && !contains([for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.name], "DB_POOL_MAX_SIZE")
+      && contains([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name], "DB_POOL_MAX_SIZE")
+    )
+    error_message = "Only the web service gets a pool: a job is one short process with one connection."
+  }
+}
+
+run "refuses_a_pool_one_connection_too_large" {
+  command = plan
+
+  variables {
+    gunicorn_workers   = 2
+    gunicorn_threads   = 16
+    max_instances      = 2
+    database_pool_size = 12 # 2 x 2 x 2 x 12 + 12 = 108, and the tier allows 100
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+# The same service with no pool is what the pool was for: 2 x 2 x 2 x 16 + 12 = 140 connections.
+run "the_same_threads_without_a_pool_are_refused" {
+  command = plan
+
+  variables {
+    gunicorn_workers = 2
+    gunicorn_threads = 16
+    max_instances    = 2
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app]
+}
+
+# A thread borrows one connection at a time, so a pool larger than the threads is never full: it counts
+# as the threads, and a setting that was meant as "plenty" is not charged for.
+run "a_pool_larger_than_the_threads_counts_the_threads" {
+  command = plan
+
+  variables {
+    database_pool_size = 20 # gunicorn_threads is 4
+  }
+
+  assert {
+    condition     = local.connections_per_worker == 4 && local.connections_needed == 44
+    error_message = "A pool of 20 over 4 threads holds at most 4 connections a worker: 2 x 2 x 2 x 4 + 12 = 44."
+  }
+}
+
+run "a_pool_equal_to_the_threads_changes_no_connection_count" {
+  command = plan
+
+  variables {
+    database_pool_size = 4
+  }
+
+  assert {
+    condition     = local.connections_per_worker == 4 && local.connections_needed == 44
+    error_message = "A pool as large as the threads costs what the threads cost (44), so turning it on is budget-neutral."
+  }
+}
+
+run "refuses_a_pool_size_that_is_not_a_whole_number_in_range" {
+  command = plan
+
+  variables {
+    database_pool_size = 65
+  }
+
+  expect_failures = [var.database_pool_size]
+}
+
 run "refuses_memory_that_cannot_hold_the_workers" {
   command = plan
 

@@ -55,6 +55,11 @@ run "the_defaults_plan_on_the_smallest_database" {
     condition     = google_cloud_run_v2_service.app.template[0].scaling[0].max_instance_count == 3
     error_message = "The default is 3 instances for each revision."
   }
+
+  assert {
+    condition     = var.database_pool_size == 0 && local.connections_per_worker == 2 && !contains(keys(local.web_env), "DB_POOL_MAX_SIZE")
+    error_message = "The default is no pool: a connection for each thread, and no DB_POOL_MAX_SIZE in the environment."
+  }
 }
 
 # The settings that are fixed in settings.tf reach the resources as written there, so a change to one of
@@ -150,6 +155,40 @@ run "the_fixed_settings_reach_the_resources" {
     condition     = local.labels == { app = "logistics-tracker", managed-by = "terraform" }
     error_message = "Every resource is labelled app and managed-by, and nothing else."
   }
+}
+
+# What the pool is for, on the smallest tier: the same 3 instances and the same 24 of 25 connections, with
+# four times the threads (8 an instance instead of 2): 2 revisions x 3 instances x (1 worker x a pool of 2)
+# + 2 + 10 = 24. Without the pool 8 threads would need 2 x 3 x 8 + 12 = 60.
+run "a_pool_lets_the_smallest_tier_run_four_times_the_threads" {
+  command = plan
+
+  variables {
+    gunicorn_threads   = 8
+    database_pool_size = 2
+  }
+
+  expect_failures = [check.database_tier_is_not_shared_core]
+
+  assert {
+    condition     = local.database_max_connections == 25 && local.request_concurrency == 8 && local.connections_needed == 24
+    error_message = "1 worker x 8 threads, with a pool of 2: 2 revisions x 3 instances x 2 + 2 + 10 = 24 connections of the 25 a db-f1-micro allows."
+  }
+
+  assert {
+    condition     = local.web_env.DB_POOL_MAX_SIZE == "2" && google_cloud_run_v2_service.app.template[0].max_instance_request_concurrency == 8
+    error_message = "The service is given the pool, and Cloud Run sends an instance 8 requests at once."
+  }
+}
+
+run "eight_threads_without_a_pool_do_not_fit_the_smallest_tier" {
+  command = plan
+
+  variables {
+    gunicorn_threads = 8
+  }
+
+  expect_failures = [google_cloud_run_v2_service.app, check.database_tier_is_not_shared_core]
 }
 
 # One more instance than the default would need 2 x 4 x 2 + 12 = 28 of the 25 connections.

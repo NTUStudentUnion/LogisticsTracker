@@ -79,7 +79,7 @@ def terraform_environment() -> set[str]:
     plain = re.search(
         r"plain_env = \{\s*for name, value in \{(.*?)\n    \} : name => value", cloud_run, re.S
     )
-    web = re.search(r"web_env = merge\(local\.plain_env, \{(.*?)\}\)", cloud_run, re.S)
+    web = re.search(r"web_env = merge\(\s*local\.plain_env,(.*?)\n  \)", cloud_run, re.S)
     secrets = re.search(r"secrets = \{(.*?)\n  \}", read(TERRAFORM / "secrets.tf"), re.S)
     assert plain and web and secrets, "cloud_run.tf or secrets.tf changed shape: update this test"
     names: set[str] = set()

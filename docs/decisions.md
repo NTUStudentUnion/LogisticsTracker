@@ -504,7 +504,7 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
 - **Where the memory goes sets the defaults, not a guess.** Measured: three simultaneous worst-case uploads
   peaked at about 840 MB in a 1 GiB container, matching the 850 MB the arithmetic gives (2 workers, one decode
   each at a time, 350 MB per decode, 75 MB base). 1 GiB is the floor and 2 GiB the recommendation.
-- **Database connections are budgeted, not left to chance.** An instance holds at most `workers x threads`
+- **Database connections are budgeted, not left to chance** (a pool changes `threads` to `min(pool, threads)`, below). An instance holds at most `workers x threads`
   (8 at the image's 2 x 4, 2 at Terraform's default 1 x 2), and Cloud SQL's smaller tiers allow 25 (db-f1-micro),
   50 (db-g1-small) and 100 (3.75 GB and up), so `2 (revisions) x max_instances x workers x threads + 2 (jobs) + 10
   (headroom)` must stay under the tier's limit: at 2 x 4, at most 2 instances on g1-small, 5 on a 3.75 GB machine
@@ -523,6 +523,30 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   lasts minutes. The tests refuse a budget that only fits one revision and pass the exact limit. (The default
   tier later became db-f1-micro, 25 connections, and the defaults moved with it to 1 worker x 2 threads and 3
   instances: 2 x 3 x 2 + 12 = 24.)
+- **An optional database connection pool, off by default (15 Dec 2026).** On a 25-connection tier the budget is
+  `2 x max_instances x workers x threads + 12`, so the connections, not the CPU, set how many requests an instance may
+  take at once (1 worker x 2 threads x 3 instances = 24 of 25). Most of what a thread does uses no connection, so
+  Django's own `OPTIONS["pool"]` (psycopg_pool) is available as `DB_POOL_MAX_SIZE`, one pool in each gunicorn worker,
+  and Terraform's `database_pool_size` (default **0**, so a default plan, its environment and its budget are
+  identical to before) sets it on the web service only. The budget then counts `min(pool, threads)` per worker:
+  its **maximum**, not an average, because the pool's maintenance runs in background threads and Cloud Run does not
+  give an instance CPU between requests (not verified on Cloud Run: it is the documented model, and the budget
+  does not depend on it being otherwise). Choices: `min_size` 0, `max_idle` 60 s (best effort), `max_lifetime` 30 min,
+  `timeout` 10 s then a 503 with `Retry-After` in the API's (or JSON-RPC's) error shape, `CONN_MAX_AGE` 0 (Django
+  insists; start-up refuses a non-zero `DB_CONN_MAX_AGE`), a streamed photo gives its connection back before the
+  body is sent, and two settings that differ from the library's: our own `check` (psycopg_pool's finds dead
+  connections one at a time and backs off 0, 1, 2, 4 s between them: after the server killed 4 connections the
+  first request took 6.5 s, and with 8 it failed after 10 s although live replacements were coming; ours tests the
+  whole pool at once: 0.01 s) and `reconnect_timeout` 10 s (the library's 300 s kept a failed reconnect pending
+  after a 40 s outage: the first success came 22 s after the database was back, against immediately). Rejected:
+  `DB_CONN_MAX_AGE=0` alone (a connection set up per request), PgBouncer or the Cloud SQL managed pool (a new
+  moving part and a new bill for a tier this small), and counting the pool at its average (not safe for an old
+  revision's idle instances). **Not verified:** anything on Cloud Run or Cloud SQL (CPU throttling of the pool's
+  threads, the connector dropping idle connections, whether a check on a dead unix-socket connection can hang
+  rather than fail fast, which the non-pool health check shares); the pool was run with real PostgreSQL
+  connections under real gunicorn (`apps/core/tests/test_db_pool.py`) and the production image started with it on and
+  passed `smoke.sh`. Recommended first step: `database_pool_size` equal to `gunicorn_threads` (no budget change),
+  then lower it and raise the threads.
 - **`/api/health` beside `/healthz`**, not instead of it, because of Cloud Run's reserved `z` paths (`deploy/gcp/AGENTS.md`,
   Gotchas). It is the same view, so there is nothing to keep in step.
 - **The probe paths are exempt from the `Host` check, in code, rather than the probe being given a `Host`.** The

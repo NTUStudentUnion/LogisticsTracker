@@ -20,6 +20,7 @@ ENVIRONMENT = (
     "GUNICORN_TIMEOUT",
     "GUNICORN_GRACEFUL_TIMEOUT",
     "GUNICORN_KEEPALIVE",
+    "DB_POOL_MAX_SIZE",
 )
 # Every setting the file sets. Gunicorn ignores a name it does not know (a typo would do nothing),
 # so each is checked against gunicorn's own list.
@@ -28,6 +29,7 @@ SETTINGS = (
     "workers",
     "threads",
     "worker_class",
+    "preload_app",
     "timeout",
     "graceful_timeout",
     "keepalive",
@@ -157,3 +159,49 @@ def test_start_up_says_what_the_instance_was_given(load):
         "Cloud Run settings: 2 workers x 4 threads (up to 8 database connections), "
         "graceful stop 8 s, request timeout 120 s"
     ]
+
+
+def test_the_application_is_loaded_after_the_fork(load):
+    # A database pool, with its threads and sockets, must be made by the process that uses it.
+    assert load()["preload_app"] is False
+
+
+def test_start_up_says_what_a_pool_makes_of_the_connections(load):
+    conf = load(WEB_CONCURRENCY="2", GUNICORN_THREADS="8", DB_POOL_MAX_SIZE="3")
+    lines = []
+
+    class Server:
+        class log:
+            @staticmethod
+            def info(message, *args):
+                lines.append(message % args)
+
+    conf["on_starting"](Server)
+    assert lines == [
+        "Cloud Run settings: 2 workers x 8 threads (up to 6 database connections, a pool of 3 "
+        "in each worker), graceful stop 8 s, request timeout 120 s"
+    ]
+
+
+def test_a_pool_larger_than_the_threads_holds_no_more_than_the_threads(load):
+    conf = load(WEB_CONCURRENCY="1", GUNICORN_THREADS="2", DB_POOL_MAX_SIZE="5")
+    lines = []
+
+    class Server:
+        class log:
+            @staticmethod
+            def info(message, *args):
+                lines.append(message % args)
+
+    conf["on_starting"](Server)
+    assert "up to 2 database connections" in lines[0]
+
+
+@pytest.mark.parametrize("raw", ["-1", "lots", "65", "1.5"])
+def test_a_bad_pool_size_stops_start_up_here_too(load, raw):
+    with pytest.raises(RuntimeError, match="DB_POOL_MAX_SIZE"):
+        load(DB_POOL_MAX_SIZE=raw)
+
+
+def test_no_pool_is_the_default(load):
+    assert load()["pool_size"] == 0

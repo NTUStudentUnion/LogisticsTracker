@@ -4,6 +4,7 @@ import re
 
 from django.http import JsonResponse
 
+from apps.core import dbpool
 from apps.core.limits import MAX_REQUEST_BODY
 from apps.core.views import health, live
 
@@ -88,3 +89,30 @@ class RequestBodyLimitMiddleware:
                     status=413,
                 )
         return self.get_response(request)
+
+
+class DatabasePoolMiddleware:
+    """What the connection pool needs from the request cycle (`apps/core/dbpool.py`).
+
+    The outermost middleware, so its code after `get_response` runs when every other middleware has
+    finished with the database. It does two things, and nothing at all when there is no pool:
+
+    * a streamed response (the photo file) gives the request's connection back to the pool before
+      the body is sent, instead of holding it until the last byte has gone;
+    * a view that could not get a connection within the pool's wait answers `503` in the API's own
+      error shape (`process_exception` sees what a view raised, including the error from entering
+      its transaction, which is where `ATOMIC_REQUESTS` first asks for a connection).
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        dbpool.release_before_streaming(response)
+        return response
+
+    def process_exception(self, request, exception):
+        if dbpool.is_pool_timeout(exception):
+            return dbpool.busy_response()
+        return None
