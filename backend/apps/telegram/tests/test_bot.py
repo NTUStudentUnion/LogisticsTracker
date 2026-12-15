@@ -221,7 +221,7 @@ class TestStaffActions:
         assert texts(done)[0].startswith("✅")
         assert loan.reference in texts(done)[1]
         entry = AuditEntry.objects.filter(action="loan.approved").latest("id")
-        assert entry.actor == staff and entry.via == f"Telegram ({STAFF})"
+        assert entry.actor == staff and entry.via == f"Telegram: {STAFF}"
         assert EmailMessage.objects.filter(
             event="loan.approved"
         ).exists()  # the same emails as the site
@@ -440,7 +440,7 @@ class TestRequests:
         assert loan.status == "requested" and loan.committee.name == "WIC"
         assert loan.lines.get().qty == 2 and loan.requested_by == member
         assert loan.reference in texts(done)[1]
-        assert AuditEntry.objects.get(action="loan.requested").via == f"Telegram ({MEMBER})"
+        assert AuditEntry.objects.get(action="loan.requested").via == f"Telegram: {MEMBER}"
         assert EmailMessage.objects.filter(
             event="loan.requested"
         ).exists()  # OSC is told, as on the site

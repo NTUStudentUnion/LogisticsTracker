@@ -68,7 +68,7 @@ class TestWhatItReports:
         loan = make_loan(member, [(make_item("Stool", owned=5), 1)])
         assert principal.call(account, "approve_loan", id=loan.pk).ok
         entry = AuditEntry.objects.filter(action="loan.approved").latest("id")
-        assert entry.via == "Telegram (4242)" and entry.actor == staff
+        assert entry.via == "Telegram: 4242" and entry.actor == staff
 
     def test_an_access_key_is_labelled_as_before(self, staff):
         from apps.accounts import services

@@ -1,13 +1,14 @@
 """The bot acts through the MCP tools, as the person, with their linked account's access.
 
-The tools (`apps/mcp/tools`) are the one place that says what looking things up and carrying out the
-loan and storage workflow means: who may use which, what they are shown, what is validated, what is
-audited, what is emailed. An access key is what they normally run under. `TelegramPrincipal` is what
-a linked Telegram account runs under: it answers the few questions a key answers (whose is it, may
-it change things, what may it do right now) from the person's *current* role and the access they
-chose, and it names itself in the audit log (`Telegram (<id>)`). Nothing here widens anything: a
-read account holds only the read-only permissions, as a read-only key does, and a tool a person may
-not use is refused by the same rule that hides it from an assistant.
+The tools (`apps/mcp/tools`) are the one place that says what looking things up and carrying out
+the loan and storage workflow means: who may use which, what they are shown, what is validated,
+what is audited, what is emailed. An access key is what they normally run under.
+`TelegramPrincipal` is what a linked Telegram account runs under: it answers the few questions a
+key answers (whose is it, may it change things, what may it do right now) from the person's
+*current* role and the access they chose, and it names itself in the audit log (`Telegram: <id>`,
+which the site's audit page shows as "via Telegram"). Nothing here widens anything: a read account
+holds only the read-only permissions, as a read-only key does, and a tool a person may not use is
+refused by the same rule that hides it from an assistant.
 """
 
 import logging
@@ -44,7 +45,7 @@ class TelegramPrincipal:
 
     @property
     def via_label(self) -> str:
-        return f"Telegram ({self.account.telegram_id})"
+        return f"Telegram: {self.account.telegram_id}"
 
     @property
     def allows_write(self) -> bool:

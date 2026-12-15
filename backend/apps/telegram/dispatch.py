@@ -8,7 +8,7 @@ The order is the security story.
    nothing else.
 2. **What they may do** is never decided here: every lookup and change goes through the MCP tools
    (`principal.call`), which apply the person's *current* role, their committees and the access they
-   chose (read only until they switch on Read and act), validate, audit (as `Telegram (<id>)`) and
+   chose (read only until they switch on Read and act), validate, audit (as `Telegram: <id>`) and
    queue the same emails as the site. A button's data is only a request: it is checked again, as the
    person, when it is pressed, and a change needs a confirmation that is bound to this chat.
 3. **What was said** is never run: text is matched against a fixed list of commands, and anything
