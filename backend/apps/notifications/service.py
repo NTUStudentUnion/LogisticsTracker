@@ -56,12 +56,21 @@ def is_enabled(user: User, category: Category) -> bool:
     return pref.enabled if pref else category.default_enabled
 
 
+def unavailable_categories(user: User, keys) -> list[str]:
+    """The keys among `keys` that are not categories `user` may choose, sorted."""
+    allowed = {c.key for c in categories_for(user)}
+    return sorted(set(keys) - allowed)
+
+
+def unavailable_categories_message(unknown: list[str]) -> str:
+    return f"Unknown or unavailable categories: {', '.join(unknown)}"
+
+
 @transaction.atomic
 def set_preferences(user: User, choices: dict[str, bool]) -> dict[str, bool]:
-    allowed = {c.key for c in categories_for(user)}
-    unknown = set(choices) - allowed
+    unknown = unavailable_categories(user, choices)
     if unknown:
-        raise ValueError(f"Unknown or unavailable categories: {', '.join(sorted(unknown))}")
+        raise ValueError(unavailable_categories_message(unknown))
     for key, enabled in choices.items():
         NotificationPreference.objects.update_or_create(
             user=user, category=key, defaults={"enabled": bool(enabled)}
