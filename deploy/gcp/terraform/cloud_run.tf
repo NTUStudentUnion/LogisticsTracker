@@ -35,10 +35,10 @@ locals {
       # Email always goes through SMTP (Amazon SES). The password is a secret, below. SMTP_USE_TLS stays at
       # the application's default, true: STARTTLS, which is what Amazon SES's port 587 speaks.
       EMAIL_TRANSPORT    = "smtp"
-      EMAIL_FROM_NAME    = var.email_from_name
+      EMAIL_FROM_NAME    = local.email_from_name
       EMAIL_FROM_ADDRESS = var.email_from_address
       SMTP_HOST          = var.smtp_host
-      SMTP_PORT          = tostring(var.smtp_port)
+      SMTP_PORT          = tostring(local.smtp_port)
       SMTP_USER          = var.smtp_username
 
       # The worker job's full name, so that the web service can start it when mail is queued (blank, and so
@@ -56,8 +56,8 @@ locals {
       # The database is named by parts, never a URL: Cloud Run cannot splice a secret into another
       # variable, and DB_PASSWORD must stay a secret. DB_HOST is the unix socket's directory.
       DB_HOST = local.database_socket_dir
-      DB_NAME = var.database_name
-      DB_USER = var.database_user
+      DB_NAME = local.database_name
+      DB_USER = local.database_user
     } : name => value if value != ""
   }
 
@@ -100,8 +100,8 @@ resource "google_cloud_run_v2_service" "app" {
 
   template {
     service_account                  = google_service_account.runtime.email
-    execution_environment            = var.execution_environment
-    timeout                          = "${var.request_timeout_seconds}s"
+    execution_environment            = local.execution_environment
+    timeout                          = "${local.request_timeout_seconds}s"
     max_instance_request_concurrency = local.request_concurrency
 
     scaling {
@@ -121,7 +121,7 @@ resource "google_cloud_run_v2_service" "app" {
 
     containers {
       name  = "app"
-      image = var.placeholder_image
+      image = local.placeholder_image
 
       ports {
         container_port = 8080
@@ -129,11 +129,11 @@ resource "google_cloud_run_v2_service" "app" {
 
       resources {
         limits = {
-          cpu    = var.cpu
+          cpu    = local.cpu
           memory = var.memory
         }
-        cpu_idle          = !var.cpu_always_allocated
-        startup_cpu_boost = var.startup_cpu_boost
+        cpu_idle          = !local.cpu_always_allocated
+        startup_cpu_boost = local.startup_cpu_boost
       }
 
       volume_mounts {
@@ -173,7 +173,7 @@ resource "google_cloud_run_v2_service" "app" {
         timeout_seconds       = 4
         failure_threshold     = 24
         http_get {
-          path = var.health_check_path
+          path = local.health_check_path
         }
       }
 
@@ -189,7 +189,7 @@ resource "google_cloud_run_v2_service" "app" {
         timeout_seconds   = 10
         failure_threshold = 4
         http_get {
-          path = var.liveness_check_path
+          path = local.liveness_check_path
         }
       }
     }
@@ -214,7 +214,7 @@ resource "google_cloud_run_v2_service" "app" {
     # whose size contradicts the rest of the module breaks only under load, so say so at plan time.
     precondition {
       condition     = local.database_max_connections != null
-      error_message = "The database tier ${var.database_tier} is not one this module knows the max_connections of. Set database_flags = { max_connections = \"N\" } so the connection budget can be checked."
+      error_message = "The database tier ${var.database_tier} is not one this module knows the max_connections of. Add its memory to the table in database.tf, or set database_flags = { max_connections = \"N\" } in settings.tf, so the connection budget can be checked."
     }
 
     precondition {
@@ -225,14 +225,6 @@ resource "google_cloud_run_v2_service" "app" {
     precondition {
       condition     = local.memory_mb >= local.memory_needed_mb
       error_message = "${var.gunicorn_workers} gunicorn workers decoding a worst-case photo at once, with ${local.request_concurrency} uploads in memory, need about ${local.memory_needed_mb} MB, and memory is ${var.memory} (${local.memory_mb} MB). Raise memory or lower gunicorn_workers."
-    }
-
-    # A tag's address is only the predictable one while the whole first label stays within 63
-    # characters; past that Cloud Run gives it a different, unpredictable one, and the smoke test
-    # (and ALLOWED_HOSTS) would not find it.
-    precondition {
-      condition     = length("${var.candidate_tag}---${local.service_name}-${local.project_number}") <= 63
-      error_message = "The candidate tag's address would have a first label of ${length("${var.candidate_tag}---${local.service_name}-${local.project_number}")} characters; Cloud Run's predictable form allows 63. Use a shorter name or candidate_tag."
     }
   }
 
@@ -289,7 +281,7 @@ resource "google_cloud_run_v2_job" "migrate" {
     template {
       service_account = google_service_account.jobs.email
       max_retries     = 0
-      timeout         = "${var.migrate_job_timeout_seconds}s"
+      timeout         = "${local.migrate_job_timeout_seconds}s"
 
       volumes {
         name = "cloudsql"
@@ -300,7 +292,7 @@ resource "google_cloud_run_v2_job" "migrate" {
 
       containers {
         name  = "migrate"
-        image = var.placeholder_image
+        image = local.placeholder_image
 
         # A shell, for the &&: the second command (default roles and lists, the first administrator)
         # must not run if the migrations failed.
@@ -309,8 +301,8 @@ resource "google_cloud_run_v2_job" "migrate" {
 
         resources {
           limits = {
-            cpu    = var.jobs_cpu
-            memory = var.jobs_memory
+            cpu    = local.jobs_cpu
+            memory = local.jobs_memory
           }
         }
 
@@ -371,7 +363,7 @@ resource "google_cloud_run_v2_job" "worker" {
     template {
       service_account = google_service_account.jobs.email
       max_retries     = 0
-      timeout         = "${var.worker_job_timeout_seconds}s"
+      timeout         = "${local.worker_job_timeout_seconds}s"
 
       volumes {
         name = "cloudsql"
@@ -382,7 +374,7 @@ resource "google_cloud_run_v2_job" "worker" {
 
       containers {
         name  = "worker"
-        image = var.placeholder_image
+        image = local.placeholder_image
 
         # One pass: the due scheduled jobs, then the due emails. Exits 1 when a job or the delivery
         # step failed, so a red execution means something is wrong (backend/apps/notifications/AGENTS.md, "The worker command").
@@ -391,8 +383,8 @@ resource "google_cloud_run_v2_job" "worker" {
 
         resources {
           limits = {
-            cpu    = var.jobs_cpu
-            memory = var.jobs_memory
+            cpu    = local.jobs_cpu
+            memory = local.jobs_memory
           }
         }
 

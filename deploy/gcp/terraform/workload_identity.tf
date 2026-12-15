@@ -13,7 +13,7 @@
 #
 #   repository       equals OWNER/NAME           always
 #   repository_id    equals the numeric ID       when github_repository_id is set
-#   ref              equals refs/heads/BRANCH    when github_branch is set
+#   ref              equals refs/heads/main      always (github_branch in settings.tf)
 #   environment      equals ENVIRONMENT          when github_environment is set
 #
 # (`environment` is in the token only for a job that declares one; for any other job the comparison is
@@ -23,7 +23,7 @@ locals {
   github_conditions = compact([
     "assertion.repository == \"${var.github_repository}\"",
     var.github_repository_id == null ? "" : "assertion.repository_id == \"${var.github_repository_id}\"",
-    var.github_branch == null ? "" : "assertion.ref == \"refs/heads/${var.github_branch}\"",
+    "assertion.ref == \"refs/heads/${local.github_branch}\"",
     var.github_environment == null ? "" : "assertion.environment == \"${var.github_environment}\"",
   ])
   github_attribute_condition = join(" && ", local.github_conditions)
@@ -64,7 +64,7 @@ check "workload_identity_pins_the_repository_id" {
 }
 
 resource "google_iam_workload_identity_pool" "github" {
-  workload_identity_pool_id = var.workload_identity_pool_id
+  workload_identity_pool_id = var.workload_identity_pool_id # still a variable: pool IDs are unique in a project
   display_name              = "GitHub Actions"
   description               = "Identities of GitHub Actions workflow runs, exchanged for short-lived Google credentials."
 
@@ -73,7 +73,7 @@ resource "google_iam_workload_identity_pool" "github" {
 
 resource "google_iam_workload_identity_pool_provider" "github" {
   workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
-  workload_identity_pool_provider_id = var.workload_identity_provider_id
+  workload_identity_pool_provider_id = local.workload_identity_provider_id
   display_name                       = "GitHub Actions"
   description                        = "Accepts OIDC tokens from ${var.github_repository} that satisfy the attribute condition."
 

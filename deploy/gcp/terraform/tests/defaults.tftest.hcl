@@ -32,7 +32,7 @@ run "the_defaults_plan_on_the_smallest_database" {
   expect_failures = [check.database_tier_is_not_shared_core]
 
   assert {
-    condition     = var.database_tier == "db-f1-micro" && var.database_version == "POSTGRES_18"
+    condition     = var.database_tier == "db-f1-micro" && local.database_version == "POSTGRES_18"
     error_message = "The default database is a db-f1-micro running PostgreSQL 18."
   }
 
@@ -54,6 +54,101 @@ run "the_defaults_plan_on_the_smallest_database" {
   assert {
     condition     = google_cloud_run_v2_service.app.template[0].scaling[0].max_instance_count == 3
     error_message = "The default is 3 instances for each revision."
+  }
+}
+
+# The settings that are fixed in settings.tf reach the resources as written there, so a change to one of
+# them is a change a reviewer sees here too (edit the local, edit this).
+run "the_fixed_settings_reach_the_resources" {
+  command = plan
+
+  expect_failures = [check.database_tier_is_not_shared_core]
+
+  assert {
+    condition = (
+      [for p in google_artifact_registry_repository.images.cleanup_policies : p.most_recent_versions[0].keep_count if p.id == "keep-recent"][0] == 5
+      && [for p in google_artifact_registry_repository.images.cleanup_policies : p.condition[0].older_than if p.id == "delete-untagged"][0] == "604800s"
+      && [for p in google_artifact_registry_repository.images.cleanup_policies : p.condition[0].older_than if p.id == "delete-old"][0] == "7776000s"
+      && !google_artifact_registry_repository.images.cleanup_policy_dry_run
+    )
+    error_message = "Artifact Registry keeps the newest 5 versions, deletes untagged ones after 7 days and anything after 90, and does not only log."
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.main.settings[0].availability_type == "ZONAL"
+      && google_sql_database_instance.main.settings[0].disk_size == 10
+      && google_sql_database_instance.main.settings[0].disk_autoresize_limit == 50
+      && google_sql_database_instance.main.settings[0].ip_configuration[0].ssl_mode == "ENCRYPTED_ONLY"
+      && google_sql_database_instance.main.settings[0].connector_enforcement == "NOT_REQUIRED"
+    )
+    error_message = "A zonal instance, a 10 GB disk that may grow to 50 GB, TLS only."
+  }
+
+  assert {
+    condition = (
+      google_sql_database_instance.main.settings[0].backup_configuration[0].start_time == "18:00"
+      && google_sql_database_instance.main.settings[0].backup_configuration[0].backup_retention_settings[0].retained_backups == 14
+      && google_sql_database_instance.main.settings[0].backup_configuration[0].transaction_log_retention_days == 7
+      && google_sql_database_instance.main.settings[0].final_backup_config[0].retention_days == 30
+      && google_sql_database_instance.main.settings[0].maintenance_window[0].day == 7
+      && google_sql_database_instance.main.settings[0].maintenance_window[0].hour == 19
+      && google_sql_database_instance.main.settings[0].maintenance_window[0].update_track == "stable"
+    )
+    error_message = "Daily backups from 18:00 UTC (14 kept), 7 days of point-in-time recovery, a final backup kept 30 days, maintenance on Sunday at 19:00 UTC on the stable track."
+  }
+
+  assert {
+    condition     = google_sql_database.app.name == "logistics" && google_sql_user.app.name == "logistics_app" && local.web_env.DB_NAME == "logistics" && local.web_env.DB_USER == "logistics_app"
+    error_message = "The application's database and user are logistics and logistics_app, in Cloud SQL and in the environment alike."
+  }
+
+  assert {
+    condition     = google_storage_bucket.photos.location == "asia-southeast1" && [for r in google_storage_bucket.photos.lifecycle_rule : [for c in r.condition : c.days_since_noncurrent_time][0]][0] == 30
+    error_message = "The photo bucket is in the service's region and erases noncurrent versions after 30 days."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.app.template[0].timeout == "300s"
+      && google_cloud_run_v2_service.app.template[0].execution_environment == "EXECUTION_ENVIRONMENT_GEN2"
+      && google_cloud_run_v2_service.app.template[0].containers[0].resources[0].limits["cpu"] == "1"
+      && google_cloud_run_v2_service.app.template[0].containers[0].resources[0].cpu_idle
+      && google_cloud_run_v2_service.app.template[0].containers[0].resources[0].startup_cpu_boost
+    )
+    error_message = "The service: 300 s requests, second generation, one vCPU billed per request, with the start-up boost."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.migrate.template[0].template[0].timeout == "900s"
+      && google_cloud_run_v2_job.worker.template[0].template[0].timeout == "300s"
+      && google_cloud_run_v2_job.worker.template[0].template[0].containers[0].resources[0].limits["memory"] == "512Mi"
+      && google_cloud_run_v2_job.worker.template[0].template[0].containers[0].resources[0].limits["cpu"] == "1"
+      && google_cloud_scheduler_job.worker.region == "asia-southeast1"
+    )
+    error_message = "The jobs: 15 and 5 minutes, one vCPU and 512 MiB; the scheduler job in the service's region."
+  }
+
+  assert {
+    condition     = local.web_env.SMTP_PORT == "587" && local.web_env.EMAIL_FROM_NAME == "NTUSU Logistics Tracker"
+    error_message = "Mail goes out on port 587, from the product's name."
+  }
+
+  assert {
+    condition = (
+      google_iam_workload_identity_pool.github.workload_identity_pool_id == "github"
+      && google_iam_workload_identity_pool_provider.github.workload_identity_pool_provider_id == "github-actions"
+      && strcontains(local.github_attribute_condition, "refs/heads/main")
+      && local.github_repository_variables["GCP_CANDIDATE_TAG"] == "candidate"
+      && contains(local.allowed_hosts, "candidate---logistics-tracker-123456789012.asia-southeast1.run.app")
+    )
+    error_message = "Only the main branch deploys, through the pool github and the provider github-actions; the smoke test's candidate address is allowed."
+  }
+
+  assert {
+    condition     = local.labels == { app = "logistics-tracker", managed-by = "terraform" }
+    error_message = "Every resource is labelled app and managed-by, and nothing else."
   }
 }
 

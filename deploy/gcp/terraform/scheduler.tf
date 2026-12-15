@@ -9,10 +9,6 @@
 # service agent that Cloud Scheduler itself runs as is created by Google when the API is enabled; it
 # needs no role here, because it is the service account in `oauth_token` that makes the call.
 
-locals {
-  scheduler_region = coalesce(var.scheduler_region, var.region)
-}
-
 # The scheduler account may start this job: roles/run.invoker holds run.jobs.run (and run.routes.invoke,
 # which is useless for a job) and nothing that reads or changes anything. Granted on the job, not the
 # project, so it cannot start the migrate job, which would run migrations at a time nobody chose.

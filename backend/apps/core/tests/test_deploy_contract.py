@@ -48,10 +48,11 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def terraform_variable_default(name: str) -> str:
-    text = read(TERRAFORM / "variables.tf")
-    match = re.search(rf'variable "{name}" \{{.*?\n  default\s*=\s*"([^"]*)"', text, re.S)
-    assert match, f"variables.tf has no string variable {name} with a default"
+def terraform_setting(name: str) -> str:
+    """The value of a fixed setting: `local.<name>` in settings.tf, a string or a number."""
+    text = read(TERRAFORM / "settings.tf")
+    match = re.search(rf'^  {name}\s*=\s*"?([^"\n#]+?)"?\s*(?:#.*)?$', text, re.M)
+    assert match, f"settings.tf has no local {name} with a plain value"
     return match.group(1)
 
 
@@ -137,7 +138,7 @@ def test_the_variables_mean_what_the_deploy_workflow_and_release_script_use_them
         "GCP_SERVICE": "google_cloud_run_v2_service.app.name",
         "GCP_MIGRATE_JOB": "google_cloud_run_v2_job.migrate.name",
         "GCP_WORKER_JOB": "google_cloud_run_v2_job.worker.name",
-        "GCP_CANDIDATE_TAG": "var.candidate_tag",
+        "GCP_CANDIDATE_TAG": "local.candidate_tag",
     }
     actual = {name: value.strip() for name, value in repository_variables().items()}
     assert actual == expected
@@ -278,13 +279,22 @@ def test_the_probe_paths_are_ones_the_application_answers_for_any_host():
     # a Host that is not in ALLOWED_HOSTS with 400 on every path but these
     # (apps/core/middleware.py), so a probe on any other path could fail a healthy instance.
     for variable in ("health_check_path", "liveness_check_path"):
-        assert terraform_variable_default(variable) in HEALTH_PATHS, variable
+        assert terraform_setting(variable) in HEALTH_PATHS, variable
 
 
 def test_the_liveness_probe_does_not_ask_the_database():
     # A database outage must not make Cloud Run restart every healthy instance.
-    assert terraform_variable_default("liveness_check_path") == "/api/live"
-    assert terraform_variable_default("health_check_path") == "/api/health"
+    assert terraform_setting("liveness_check_path") == "/api/live"
+    assert terraform_setting("health_check_path") == "/api/health"
+
+
+def test_cloud_run_does_not_end_a_request_before_gunicorn_would():
+    # request_timeout_seconds was a variable with a floor of 120; it is fixed now (settings.tf), so
+    # what it must not be shorter than is checked here, against gunicorn.conf.py's default.
+    conf = read(ROOT / "deploy" / "gcp" / "gunicorn.conf.py")
+    gunicorn = re.search(r'^timeout = _number\("GUNICORN_TIMEOUT", (\d+)', conf, re.M)
+    assert gunicorn, "gunicorn.conf.py no longer sets its timeout this way: update this test"
+    assert int(terraform_setting("request_timeout_seconds")) >= int(gunicorn.group(1))
 
 
 # --- Terraform ----------------------------------------------------------------------------------

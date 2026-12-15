@@ -14,7 +14,7 @@
 #
 #   GCP_PROJECT_ID, GCP_REGION, GCP_SERVICE, GCP_MIGRATE_JOB, GCP_WORKER_JOB      required
 #   GCP_CANDIDATE_TAG     the traffic tag for the candidate (default "candidate"). Its address is in the
-#                         application's ALLOWED_HOSTS (Terraform's candidate_tag), so it must match.
+#                         application's ALLOWED_HOSTS (Terraform's candidate_tag local), so it must match.
 #   SMOKE_WAIT_SECONDS    how long each smoke test waits for the health check (default 120)
 #   RELEASE_SMOKE         the smoke test to run (default: smoke.sh beside this file); for tests
 #   GITHUB_STEP_SUMMARY, GITHUB_OUTPUT, GITHUB_ACTIONS     used when set (a GitHub Actions step)

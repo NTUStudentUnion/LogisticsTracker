@@ -17,7 +17,7 @@ locals {
     GCP_SERVICE                    = google_cloud_run_v2_service.app.name
     GCP_MIGRATE_JOB                = google_cloud_run_v2_job.migrate.name
     GCP_WORKER_JOB                 = google_cloud_run_v2_job.worker.name
-    GCP_CANDIDATE_TAG              = var.candidate_tag
+    GCP_CANDIDATE_TAG              = local.candidate_tag
   }
 }
 

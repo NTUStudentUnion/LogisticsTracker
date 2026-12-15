@@ -18,7 +18,7 @@ apply will find anything that is wrong; "What has not been verified" lists what 
 | File | Resources |
 |---|---|
 | `apis.tf` | The Google Cloud APIs the rest needs (`google_project_service`). Left on when the module is destroyed. |
-| `artifact_registry.tf` | The Docker repository for the application image, with cleanup policies (keep the newest 20 versions, delete untagged ones after 7 days and anything after 90). |
+| `artifact_registry.tf` | The Docker repository for the application image, with cleanup policies (keep the newest 5 versions, delete untagged ones after 7 days and anything after 90). |
 | `database.tf` | The Cloud SQL for PostgreSQL 18 instance, its database and user, and the plan-time checks on its settings. |
 | `storage.tf` | The private photo bucket and the web service's and the jobs' role on it. |
 | `secrets.tf` | The four secrets (`SECRET_KEY`, the database password, the Microsoft client secret, the SMTP password), which workload is given which, and who may read them. |
@@ -28,6 +28,7 @@ apply will find anything that is wrong; "What has not been verified" lists what 
 | `scheduler.tf` | The Cloud Scheduler job that starts the worker job (every minute by default; every 15 minutes with `worker_on_demand`), and, with `worker_on_demand`, the web service's account's right to start it too. |
 | `domain.tf` | An optional custom-domain mapping (off by default). |
 | `monitoring.tf` | Optional, on once `alert_email` is set: an email channel, an uptime check on `/api/health`, and alerts for the site not answering, a failed worker run and an email that failed for good. |
+| `settings.tf` | The settings that are fixed (formerly inputs nobody set), as locals with a comment each (see "Fixed settings" under Inputs). |
 | `locals.tf` | The addresses, `ALLOWED_HOSTS` and the sizing arithmetic that the checks use. |
 | `outputs.tf` | The values to paste into GitHub, the Microsoft redirect URI and the rest (below). |
 | `tests/` | `terraform test` files that plan the module against mock providers. |
@@ -130,44 +131,38 @@ real value exists**: the secret would have no version and new instances would no
 ## Inputs
 
 Only `project_id`, `github_repository` and `smtp_host` are required. `variables.tf` is the authority: each variable has a
-full description and a validation that says what is accepted, and this table is only the first sentence of each.
+full description and a validation that says what is accepted, and this table is only the first sentence of each. A
+test (`backend/apps/core/tests/test_terraform_inputs_documented.py`) fails when a variable is missing from these tables
+or from `terraform.tfvars.example`, or when either names one that does not exist.
 
-### Basics and the image repository
+### Fixed settings
+
+The rest of what used to be inputs is **fixed** in [`settings.tf`](settings.tf), as locals with a comment each: the
+Artifact Registry cleanup (the newest 5 image versions are kept, untagged ones go after 7 days, anything after 90),
+the Cloud SQL edition, availability, disk, backups (daily from 18:00 UTC, 14 kept, 7 days of point-in-time
+recovery, a final backup kept 30 days), maintenance window, TLS and connector settings, the database and user names,
+the photo bucket's location and noncurrent-version retention, the web service's CPU, request timeout (300 s),
+execution environment, probe paths and candidate tag, the jobs' size and timeouts, the Scheduler's region, the
+deploying branch (`main`), the Workload Identity provider's ID, the SMTP port, the sender's display name and the labels.
+They were variables that nobody set, and a value nobody sets is a way for the documents and the tests to disagree with
+the deployment. **To change one, edit the value in `settings.tf` and apply** (read the plan first: changing one that
+Cloud SQL or Cloud Run cannot change in place shows as a replacement). Nothing in a variable file can set them, and a
+line naming one in an existing `terraform.tfvars` is ignored with a warning (`Value for undeclared variable`): delete it.
+
+### Basics
 
 | Variable | Type | Default | What it is |
 |---|---|---|---|
 | `project_id` | `string` | **required** | The Google Cloud project ID (not the number or the display name) that holds everything. |
 | `region` | `string` | `"asia-southeast1"` | The region for Cloud Run, Cloud SQL, Cloud Storage, Artifact Registry and Secret Manager (for example "asia-southeast1"). |
 | `name` | `string` | `"logistics-tracker"` | The base name of everything created: the Cloud Run service is called exactly this, the jobs "NAME-migrate" and "NAME-worker", the Cloud SQL instance "NAME-db" (unless `database_instance_name` is set), the service accounts "NAME-run", "NAME-deploy" and "NAME-sched". At most 20 characters, so that every service account ID fits Google's 30. |
-| `labels` | `map(string)` | `{}` | Extra labels added to every resource that takes labels, on top of app=NAME and managed-by=terraform. |
-| `artifact_keep_count` | `number` | `20` | How many of the newest image versions Artifact Registry always keeps, whatever their age. |
-| `artifact_untagged_retention_days` | `number` | `7` | Untagged image versions (what is left when a tag moves, and the intermediate manifests of a build) older than this many days are deleted, unless they are among the artifact_keep_count newest. |
-| `artifact_max_age_days` | `number` | `90` | Image versions older than this many days are deleted, unless they are among the artifact_keep_count newest. |
-| `artifact_cleanup_dry_run` | `bool` | `false` | When true, Artifact Registry only logs what the cleanup policies would delete and deletes nothing. |
 
 ### Cloud SQL
 
 | Variable | Type | Default | What it is |
 |---|---|---|---|
-| `database_version` | `string` | `"POSTGRES_18"` | The PostgreSQL major version, as Cloud SQL names it. |
-| `database_edition` | `string` | `"ENTERPRISE"` | ENTERPRISE or ENTERPRISE_PLUS. PostgreSQL 16 and later default to ENTERPRISE_PLUS, which allows only the db-perf-optimized-N-* tiers and costs several times more, so this module says ENTERPRISE explicitly (the shared-core and db-custom-* tiers need it). |
-| `database_tier` | `string` | `"db-f1-micro"` | The Cloud SQL machine type. The default is the cheapest, shared-core, with 25 connections: the three settings below are sized for it. |
-| `database_availability_type` | `string` | `"ZONAL"` | ZONAL (one zone, restarts on maintenance) or REGIONAL (a standby in another zone, automatic failover, about twice the price). |
-| `database_disk_size_gb` | `number` | `10` | The starting size of the SSD in GB (10 is the least). |
-| `database_disk_autoresize_limit_gb` | `number` | `50` | The size past which the disk stops growing, in GB. 0 means no limit. |
-| `database_backup_start_time` | `string` | `"18:00"` | When the daily automated backup window opens, as HH:MM in UTC. The default, 18:00, is 02:00 in Singapore. |
-| `database_retained_backups` | `number` | `14` | How many automated daily backups to keep (the oldest is deleted when a new one is taken). |
-| `database_pitr_retention_days` | `number` | `7` | How many days of write-ahead log to keep for point-in-time recovery. |
-| `database_final_backup_retention_days` | `number` | `30` | When the instance is deleted, take one last backup and keep it this many days (1 to 365), and keep the automated backups that exist. |
-| `database_maintenance_day` | `number` | `7` | The day of the week Cloud SQL may apply updates and restart the instance (about a minute), 1 = Monday to 7 = Sunday. |
-| `database_maintenance_hour` | `number` | `19` | The hour (0 to 23, UTC) the one-hour maintenance window opens. |
-| `database_maintenance_track` | `string` | `"stable"` | How early maintenance reaches this instance: "canary" (first), "stable" (two weeks later) or "week5". |
-| `database_flags` | `map(string)` | `{}` | Extra PostgreSQL flags (name = value, both strings). |
-| `database_ssl_mode` | `string` | `"ENCRYPTED_ONLY"` | Which connections the instance accepts. |
-| `database_connector_enforcement` | `string` | `"NOT_REQUIRED"` | REQUIRED makes the instance refuse any connection that does not come through a Cloud SQL connector or the Auth Proxy. |
+| `database_tier` | `string` | `"db-f1-micro"` | The Cloud SQL machine type. The default is the cheapest, shared-core, with 25 connections: `max_instances`, `gunicorn_workers` and `gunicorn_threads` are sized for it. |
 | `database_instance_name` | `string` | `null` (`"NAME-db"`) | The name of the Cloud SQL instance, when it should not be `NAME-db`. It is part of the connection name, so changing it later replaces the instance; and Cloud SQL does not free a deleted instance's name for about a week. |
-| `database_name` | `string` | `"logistics"` | The name of the PostgreSQL database the application uses. |
-| `database_user` | `string` | `"logistics_app"` | The PostgreSQL user the application connects as. |
 | `deletion_protection` | `bool` | `true` | Refuse to delete the Cloud SQL instance and the Cloud Run service and jobs: Terraform will not destroy them, and Cloud SQL itself refuses a deletion from the console, gcloud or the API. To tear down, set this to false and apply, then destroy (README.md, "Teardown"). |
 
 ### Photo bucket and secrets
@@ -175,8 +170,6 @@ full description and a validation that says what is accepted, and this table is 
 | Variable | Type | Default | What it is |
 |---|---|---|---|
 | `photo_bucket_name` | `string` | `null` | The name of the photo bucket. |
-| `photo_bucket_location` | `string` | `null` | Where the photo bucket lives: a region, or a multi-region such as "ASIA". Null means var.region, next to the service. |
-| `photo_noncurrent_retention_days` | `number` | `30` | The bucket keeps every version of a photo file. |
 | `smtp_secret_placeholder` | `bool` | `true` | The same for the SMTP password secret (`NAME-smtp-password`): a placeholder first version so Cloud Run can start; add the real value, then set this to false (refused without `smtp_username`). |
 | `microsoft_secret_placeholder` | `bool` | `true` | Put a placeholder in the first version of the Microsoft client secret, so that Cloud Run can start before you have added the real value (a revision cannot reference a secret that has no versions). |
 
@@ -184,21 +177,12 @@ full description and a validation that says what is accepted, and this table is 
 
 | Variable | Type | Default | What it is |
 |---|---|---|---|
-| `placeholder_image` | `string` | `"us-docker.pkg.dev/cloudrun/container/hello"` | The image the service and both jobs are created with. |
 | `allow_public_access` | `bool` | `true` | Let anyone on the internet reach the service (roles/run.invoker for allUsers). |
 | `min_instances` | `number` | `0` | Instances kept running when there is no traffic. |
 | `max_instances` | `number` | `3` | The most instances Cloud Run will start for each revision (a release runs two revisions at once, and the database budget counts both). |
 | `gunicorn_workers` | `number` | `1` | Worker processes in each instance (WEB_CONCURRENCY). |
 | `gunicorn_threads` | `number` | `2` | Threads in each worker (GUNICORN_THREADS). |
-| `cpu` | `string` | `"1"` | vCPUs for each web instance: 1, 2, 4, 6 or 8. |
 | `memory` | `string` | `"2Gi"` | Memory for each web instance, for example "2Gi" or "1536Mi". 2Gi is recommended and 1Gi (what two workers' worst-case photo decoding just fits) is the least: the plan fails below what gunicorn_workers need. |
-| `cpu_always_allocated` | `bool` | `false` | Instance-based billing: give each instance CPU for as long as it runs, not only while it handles a request. |
-| `startup_cpu_boost` | `bool` | `true` | Give a starting instance extra CPU until it is ready, which shortens a cold start. |
-| `request_timeout_seconds` | `number` | `300` | How long Cloud Run lets one request run, from 120 to 3600 seconds (never less than gunicorn's own 120-second timeout, so that gunicorn, not Cloud Run, ends a stuck request). |
-| `execution_environment` | `string` | `"EXECUTION_ENVIRONMENT_GEN2"` | EXECUTION_ENVIRONMENT_GEN2 (a full Linux kernel, like the Docker images this was tested in; a slower cold start for some services) or EXECUTION_ENVIRONMENT_GEN1 (a gVisor sandbox, faster to start, with emulated system calls). |
-| `health_check_path` | `string` | `"/api/health"` | The path of the startup probe. It asks the database too, so a revision that cannot reach it never takes traffic. |
-| `liveness_check_path` | `string` | `"/api/live"` | The path of the liveness probe, which restarts an instance that stops answering. It does not ask the database (an outage must not restart every healthy instance) and the application answers it whatever `Host` is sent. Keep it one of the application's three probe paths: on any other path an unlisted `Host` is a `400`. |
-| `candidate_tag` | `string` | `"candidate"` | The Cloud Run traffic tag the pipeline gives the new revision for its smoke test, which reaches it at https://TAG---NAME-PROJECTNUMBER.REGION.run.app. |
 
 ### Public address
 
@@ -207,7 +191,6 @@ full description and a validation that says what is accepted, and this table is 
 | `public_base_url` | `string` | `null` | The address people type, with https:// and no path or trailing slash (PUBLIC_BASE_URL). |
 | `custom_domain` | `string` | `null` | A domain name to serve the site on, for example "logistics.example.edu.sg", as the public address (unless public_base_url is set). |
 | `create_domain_mapping` | `bool` | `false` | Create a Cloud Run domain mapping for custom_domain. |
-| `extra_allowed_hosts` | `list(string)` | `[]` | Host names to add to ALLOWED_HOSTS besides the public address, the run.app address and the candidate tag's address, which are always there. |
 
 ### Application settings (plain environment variables)
 
@@ -215,9 +198,7 @@ full description and a validation that says what is accepted, and this table is 
 |---|---|---|---|
 | `microsoft_tenant_id` | `string` | `""` | The Entra directory (tenant) ID (MS_TENANT_ID). Your own directory, never `common`, `organizations` or `consumers`: a plan refuses those, because the application would not start with them. Blank is allowed until the app registration exists. |
 | `microsoft_client_id` | `string` | `""` | The Entra app registration's application (client) ID (MS_CLIENT_ID). |
-| `email_from_name` | `string` | `"NTUSU Logistics Tracker"` | The display name on the application's emails (EMAIL_FROM_NAME). |
 | `smtp_host` | `string` | **required** | The SMTP server (SMTP_HOST). All email goes through SMTP (`EMAIL_TRANSPORT=smtp` is fixed in `cloud_run.tf`; the Microsoft Graph transport and its `email_transport` input were removed on 15 Dec 2026). For Amazon SES: `email-smtp.REGION.amazonaws.com`, in the region where the sender is verified. |
-| `smtp_port` | `number` | `587` | The SMTP port (SMTP_PORT), STARTTLS. |
 | `smtp_username` | `string` | `""` | The SMTP user name (SMTP_USER), not a secret. For Amazon SES: the access key ID of the IAM user made for sending. The password is the secret `NAME-smtp-password`. Email does **not** stay off while this is blank or the secret holds its placeholder: the server refuses each message, and after six attempts it is marked failed for good (only a manual retry sends it). Fill both before anyone can use the application. `smtp_secret_placeholder = false` is refused without it. |
 | `email_from_address` | `string` | `""` | The sender address (EMAIL_FROM_ADDRESS): an address the SMTP service may send as (Amazon SES: one on a verified domain or a verified address). |
 | `initial_admin_email` | `string` | `""` | The email address invited as the first administrator when the migrate job finds no administrator (INITIAL_ADMIN_EMAIL). |
@@ -231,14 +212,9 @@ full description and a validation that says what is accepted, and this table is 
 
 | Variable | Type | Default | What it is |
 |---|---|---|---|
-| `jobs_cpu` | `string` | `"1"` | vCPUs for the migrate and worker jobs. |
-| `jobs_memory` | `string` | `"512Mi"` | Memory for the migrate and worker jobs. |
-| `migrate_job_timeout_seconds` | `number` | `900` | How long the migrate job may run before Cloud Run stops it (60 to 86400). |
-| `worker_job_timeout_seconds` | `number` | `300` | How long one worker pass may run before Cloud Run stops it (60 to 86400). |
 | `worker_schedule` | `string` | `"* * * * *"` | How often Cloud Scheduler starts a worker pass, in cron format. |
 | `worker_schedule_enabled` | `bool` | `true` | Whether Cloud Scheduler is running the worker job. |
 | `worker_on_demand` | `bool` | `false` | Start the worker job as soon as the application queues an email (WORKER_TRIGGER_JOB), so mail leaves in seconds; grants the web service's account `roles/run.invoker` on the worker job only. The scheduled pass stays as the safety net (retries, the hourly reminders, the weekly digest), so `worker_schedule` can then be slow, for example `*/15 * * * *`. |
-| `scheduler_region` | `string` | `null` | The region of the Cloud Scheduler job, if Cloud Scheduler is not available in var.region. |
 
 ### GitHub Actions
 
@@ -246,10 +222,8 @@ full description and a validation that says what is accepted, and this table is 
 |---|---|---|---|
 | `github_repository` | `string` | **required** | The GitHub repository whose Actions workflows may deploy, as OWNER/NAME, spelt exactly as GitHub spells it (case matters: it is compared with the repository claim in the workflow's token). |
 | `github_repository_id` | `string` | `null` | The repository's numeric ID (`gh api repos/OWNER/NAME --jq .id`). Strongly recommended, not required: a plan warns while it is null (a name can be reused, an ID cannot). |
-| `github_branch` | `string` | `"main"` | Only workflow runs on this branch may deploy (the token's ref must be refs/heads/BRANCH). |
 | `github_environment` | `string` | `"production"` | Only jobs that declare this GitHub environment (`environment: production` in the workflow) may deploy. |
-| `workload_identity_pool_id` | `string` | `"github"` | The ID of the Workload Identity pool: 4 to 32 lower-case letters, digits and hyphens, starting and ending with a letter or digit, and **not starting with `gcp-`** (Google reserves that prefix; a plan refuses it). |
-| `workload_identity_provider_id` | `string` | `"github-actions"` | The ID of the provider inside the pool (the GitHub Actions identity provider). Same rules as the pool's. |
+| `workload_identity_pool_id` | `string` | `"github"` | The ID of the Workload Identity pool: 4 to 32 lower-case letters, digits and hyphens, starting and ending with a letter or digit, and **not starting with `gcp-`** (Google reserves that prefix; a plan refuses it). Pool IDs are unique across a project, so a second deployment in the same project needs its own; that is why this one is a variable and the provider's ID (`github-actions`) is not. |
 
 ## Outputs
 
@@ -270,7 +244,7 @@ full description and a validation that says what is accepted, and this table is 
 `GCP_ARTIFACT_REPOSITORY` is the repository's **ID** (`logistics-tracker`), not a path: the pipeline builds the
 image path from `GCP_REGION`, `GCP_PROJECT_ID` and it, as `REGION-docker.pkg.dev/PROJECT_ID/REPOSITORY/IMAGE`.
 `GCP_CANDIDATE_TAG` is the Cloud Run traffic tag the pipeline must give the new revision for its smoke test
-(default `candidate`): the tag's address is in `ALLOWED_HOSTS`, and Django answers any other host name with `400`.
+(`candidate`, fixed in `settings.tf`): the tag's address is in `ALLOWED_HOSTS`, and Django answers any other host name with `400`.
 
 ## Who may do what
 
@@ -309,8 +283,8 @@ Google when the API is enabled and needs no role: the call is made as the schedu
 Google checks the attribute condition on GitHub's signed token before any account is involved:
 
 - the repository is exactly `github_repository` (case counts);
-- the run is on the branch `github_branch` (default `main`): the token's `ref` is `refs/heads/main`, so a pull
-  request, another branch and a tag are all refused;
+- the run is on the `main` branch (`github_branch` in `settings.tf`): the token's `ref` is `refs/heads/main`, so a
+  pull request, another branch and a tag are all refused;
 - the job declares the environment `github_environment` (default `production`): the deploy job must say
   `environment: production`, and (as with any workflow using OIDC) `permissions: id-token: write`;
 - and, if you set `github_repository_id`, the repository's numeric ID matches, which stops a different
@@ -322,8 +296,8 @@ Google checks the attribute condition on GitHub's signed token before any accoun
   plan until it is set. The condition does not pin the workflow file either: any workflow that reaches `main`
   can use the environment, which is what branch protection and the environment's required reviewers guard.
 
-All parts that are set must hold; setting either of `github_branch` and `github_environment` to `null` drops that
-one rule (not both). The environment rule is what lets GitHub's own protections (required reviewers, a
+All parts that are set must hold. The branch rule cannot be dropped; setting `github_environment` to `null` drops the
+environment rule. The environment rule is what lets GitHub's own protections (required reviewers, a
 deployment-branch rule) be enforced by Google as well: a workflow cannot reach Google while skipping them.
 `terraform output workload_identity_attribute_condition` prints the exact condition. Each claim the condition
 reads is also mapped to a provider attribute (`attribute.repository`, `attribute.ref`, and `attribute.environment`
@@ -371,17 +345,18 @@ window, while the plan passed.
 | `db-g1-small` | 50 | 9 | 2 |
 | `db-custom-1-3840` | 100 | 22 | 5 |
 
-(Each Cloud Run instance may also hold at most 100 connections to one Cloud SQL instance.) If you set
-`max_connections` in `database_flags`, that value is used instead of the tier's default. A tier whose memory the module
-cannot work out from its name (it knows the two shared-core tiers, `db-custom-*` and `db-perf-optimized-*`) needs
+(Each Cloud Run instance may also hold at most 100 connections to one Cloud SQL instance.) If
+`database_flags` (a local in `settings.tf`, empty) sets `max_connections`, that value is used instead of the tier's
+default. A tier whose memory the module cannot work out from its name (it knows the two shared-core tiers and
+`db-custom-*`; the `db-perf-optimized-*` tiers need the ENTERPRISE_PLUS edition, which this module does not run) needs
 the flag set, and the plan says so.
 
 ### Connector enforcement
 
-`database_connector_enforcement = "REQUIRED"` makes the instance refuse every connection that does not come
+`database_connector_enforcement = "REQUIRED"` (a local in `settings.tf`, `NOT_REQUIRED` as shipped) makes the instance refuse every connection that does not come
 through a Cloud SQL connector. It is a second lock on a door that is already closed (there are no authorised
 networks), and it is **not the default** because Google does not document that Cloud Run's built-in connection
-works with it. After the first successful deploy, try it: set it to `REQUIRED`, apply, and check that
+works with it. After the first successful deploy, try it: set the local to `REQUIRED`, apply, and check that
 `/api/health` still answers 200. If the service stops reaching the database, set it back.
 
 ### Cost
@@ -400,7 +375,7 @@ prevention enforced, no CORS, no object ACLs), and the only account that can rea
 account. Browsers never see the bucket: the application serves each photo after checking the person's permission.
 
 **Versioning is on**, so a file that the application deletes or overwrites is kept as a noncurrent version for
-`photo_noncurrent_retention_days` (30) and then erased by a lifecycle rule. Cloud Storage's own soft delete (7
+`photo_noncurrent_retention_days` (30, in `settings.tf`) and then erased by a lifecycle rule. Cloud Storage's own soft delete (7
 days by default) comes on top. To bring a deleted photo back inside that window, an operator lists the noncurrent
 versions (`gcloud storage ls --all-versions gs://BUCKET/items/ITEM_ID/`) and copies the one wanted back to its
 live name (`gcloud storage cp gs://BUCKET/PATH#GENERATION gs://BUCKET/PATH`). The database row of a photo the
@@ -497,7 +472,7 @@ objects. To remove everything:
    --all-versions gs://BUCKET/**`.
 3. `terraform destroy`.
 
-Cloud SQL keeps a final backup for `database_final_backup_retention_days` (30) and the automated backups that
+Cloud SQL keeps a final backup for `database_final_backup_retention_days` (30, in `settings.tf`) and the automated backups that
 existed, so a deleted database can be restored into a new instance in that time. The APIs stay enabled, and the
 state bucket is not part of the module: delete it by hand if the project is going too.
 
@@ -517,10 +492,11 @@ tf test
 `terraform test` plans the module against **mock providers** (no credentials, nothing created) in `tests/`. It
 checks that the defaults plan, that the addresses, `ALLOWED_HOSTS`, environment variables and the attribute
 condition come out as documented, and that each safety check refuses what it is for: too many instances for the
-database, too little memory for the workers, an edition that does not suit the tier, high availability on a
-shared-core tier, a candidate-tag address too long for a DNS label, a malformed repository name, a provider with
-neither branch nor environment, a pool or provider ID that Google would refuse (`gcp-` prefix, wrong length, a
-hyphen at either end), and so on, and that the two warnings (a shared-core database, no repository ID) fire.
+database, too little memory for the workers, a tier that needs the ENTERPRISE_PLUS edition or whose connection limit
+the module cannot tell, a malformed repository name, a pool ID that Google would refuse (`gcp-` prefix, wrong
+length, a hyphen at either end), a multi-tenant Microsoft tenant, and so on, that the two warnings (a shared-core
+database, no repository ID) fire, that each workload is given only its own secrets, and that the fixed settings of
+`settings.tf` reach the resources (`defaults.tftest.hcl`: a change to one is a change to that test).
 After changing a provider version, run `tf providers lock` for the
 five platforms (`linux_amd64`, `linux_arm64`, `darwin_amd64`, `darwin_arm64`, `windows_amd64`) and commit
 `.terraform.lock.hcl`.

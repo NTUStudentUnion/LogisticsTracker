@@ -1,7 +1,9 @@
 # Copy to terraform.tfvars (which git ignores) and fill in. Only project_id, github_repository and smtp_host
-# have no default. Everything else is shown with the value it already has, so you can see what you could
-# change; README.md has the full list. Never put a secret in this file: the two the application is given from
-# outside, the Microsoft client secret and the SMTP password, go into Secret Manager by hand.
+# have no default. Every other input is listed here, commented out, with the value it already has, so you can
+# see what you could change (a test keeps this list equal to variables.tf and to README.md's tables). What is
+# not listed here is not an input: it is fixed in settings.tf (README.md, "Fixed settings"). Never put a secret
+# in this file: the two the application is given from outside, the Microsoft client secret and the SMTP
+# password, go into Secret Manager by hand.
 
 # --- Required ---------------------------------------------------------------------------------------
 
@@ -19,6 +21,7 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # region = "asia-southeast1"
 # name   = "logistics-tracker"   # the service name, and the prefix of the rest
 # database_instance_name = null  # the Cloud SQL instance; null means "NAME-db". Do not change it once it exists
+# photo_bucket_name      = null  # null means "PROJECT_ID-NAME-photos"
 
 # --- The public address -------------------------------------------------------------------------------
 
@@ -33,6 +36,7 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # microsoft_tenant_id = "00000000-0000-0000-0000-000000000000"   # your own directory, never common/organizations/consumers
 # microsoft_client_id = "00000000-0000-0000-0000-000000000000"
 # initial_admin_email = "first.admin@example.edu.sg"
+# microsoft_secret_placeholder = false   # only once the real client secret is in Secret Manager
 
 # Email always goes through SMTP, for example Amazon SES's SMTP interface (smtp_host is above). The user name is
 # not secret; the password goes in the secret NAME-smtp-password, never here. Set the user name AND put the
@@ -41,6 +45,11 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # email_from_address      = "logistics@example.edu.sg"   # an address the SMTP service may send as
 # smtp_username           = "AKIAEXAMPLEEXAMPLE"
 # smtp_secret_placeholder = false   # only once the real password is in the secret
+
+# --- The AI assistant endpoint -----------------------------------------------------------------------------
+
+# mcp_enabled               = true   # false answers 404 to everyone at /api/mcp (keys stay valid)
+# mcp_rate_limit_per_minute = 120    # per person, counted in the database; 0 turns the limit off
 
 # --- Monitoring (off until an address is given) -------------------------------------------------------------
 
@@ -57,6 +66,7 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # gunicorn_threads = 2            # 2 revisions x 3 instances x 2 + 12 = 24. A bigger tier allows more (README.md)
 # min_instances = 0               # 1 removes the cold start for the price of an idle instance
 # memory        = "2Gi"
+# allow_public_access = true    # false makes the service private, and the Deploy workflow as shipped cannot release to it
 
 # --- Email speed -----------------------------------------------------------------------------------------
 
@@ -64,13 +74,14 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # scheduled pass becomes a safety net that can be slow (retries, hourly reminders, the weekly digest).
 # worker_on_demand = false
 # worker_schedule  = "* * * * *"   # "*/15 * * * *" with worker_on_demand
+# worker_schedule_enabled = true   # false silences the worker's failed runs until the first deploy has replaced the placeholder image
 
 # --- GitHub Actions ------------------------------------------------------------------------------------
 
-# github_branch        = "main"
 # github_environment   = "production"   # the deploy job must say `environment: production`. null drops the rule: on
 #                                       # GitHub's Free plan a private repository has no required reviewers, so the
 #                                       # environment protects nothing there
+# workload_identity_pool_id = "github"  # a second deployment in the same project needs its own: pool IDs are unique
 # (github_repository_id is above, with the required settings)
 
 # --- Safety ----------------------------------------------------------------------------------------------

@@ -190,7 +190,7 @@ variables: the workflow's `if:` conditions read them before any environment is c
 | `GCP_SERVICE` | The Cloud Run service's name. | What the release script updates. |
 | `GCP_MIGRATE_JOB` | The migrate job's name. | Run before every release. |
 | `GCP_WORKER_JOB` | The worker job's name. | Pointed at the new image last. |
-| `GCP_CANDIDATE_TAG` | The traffic tag the new revision gets for its smoke test (default `candidate`). | Must equal Terraform's `candidate_tag`: the tag's address is in `ALLOWED_HOSTS`, and Django answers any other host name with `400`. |
+| `GCP_CANDIDATE_TAG` | The traffic tag the new revision gets for its smoke test (default `candidate`). | Must equal Terraform's `candidate_tag` (a local in `settings.tf`): the tag's address is in `ALLOWED_HOSTS`, and Django answers any other host name with `400`. |
 
 Then, optionally, protect the deploy. The workflow's deploy job declares the environment `production`, and the
 Workload Identity provider only accepts a token from a job that does. GitHub creates the environment on the first
@@ -350,7 +350,9 @@ revision therefore keeps serving unless the new one passed its tests at both add
 deploys the newest commit. *Re-run* on an old run deploys **that run's commit**, because the image is built from
 it: use it only for the latest run, and to go back use section 3.
 
-**Changing a Terraform setting.** Edit `terraform.tfvars`, `terraform plan`, `terraform apply`, then run the Deploy
+**Changing a Terraform setting.** Edit `terraform.tfvars` (or, for a setting that is not an input, the value in
+`terraform/settings.tf`: the backup window, the cleanup policy, the timeouts and the like, which `terraform/README.md`
+calls "Fixed settings"), `terraform plan`, `terraform apply`, then run the Deploy
 workflow, so that a revision carrying the new setting takes traffic (a deploy makes its new revision from the
 service's current settings, which include Terraform's change; see "What has not been verified"). A change to the
 database, the bucket or the accounts needs no deploy. Never change a service's memory or environment with `gcloud`:
@@ -510,14 +512,14 @@ PGPASSWORD=$(gcloud secrets versions access latest --secret "$NAME-database-pass
 ```
 
 (`sslmode=disable` is about the short hop to the proxy on your own machine; the proxy encrypts the rest. The
-names `logistics` and `logistics_app` are the module's `database_name` and `database_user`. Do not use `gcloud sql
+names `logistics` and `logistics_app` are the module's `database_name` and `database_user` (locals in `settings.tf`). Do not use `gcloud sql
 connect`: it is meant for authorised networks, which this instance deliberately has none of.)
 
 ## 6. Settings and secrets
 
 Every setting the application reads on Cloud Run is an environment variable that Terraform sets, listed in
 `terraform/cloud_run.tf` (`local.plain_env`) and described in `../../.env.example`. To change one, change the
-Terraform input and apply (section 2). The inputs that most often change:
+Terraform input (or the fixed setting in `terraform/settings.tf`) and apply (section 2). The inputs that most often change:
 
 | To do this | Set (in `terraform.tfvars`) |
 |---|---|
@@ -525,7 +527,7 @@ Terraform input and apply (section 2). The inputs that most often change:
 | More capacity | `max_instances`, within the database tier's connection limit (the plan refuses a number the tier cannot carry) |
 | A bigger database | `database_tier` (for example `db-custom-1-3840`); Cloud SQL restarts for a few minutes |
 | Switch AI assistant access off | `mcp_enabled = false`, then apply and deploy |
-| Sender name and mailbox | `email_from_name`, `email_from_address` |
+| Sender mailbox (the display name is `email_from_name` in `settings.tf`) | `email_from_address` |
 | The first administrator | `initial_admin_email` (only matters while no active administrator exists) |
 
 **Rotating a secret** is in `terraform/README.md`, "Rotating a secret". The short version: the Microsoft client
@@ -675,8 +677,8 @@ string).
 
 | What | Protected by | Kept for |
 |---|---|---|
-| The database | Cloud SQL automated backups, daily in a window that opens at 18:00 UTC (`database_backup_start_time`; 02:00 in Singapore), and point-in-time recovery from the write-ahead log. | 14 backups (`database_retained_backups`); 7 days of log (`database_pitr_retention_days`). When the instance is deleted, a final backup is kept 30 days and the existing automated ones are kept too. |
-| Equipment photos | Object versioning on the photo bucket: a deleted or overwritten photo is kept as a noncurrent version. Cloud Storage's own soft delete (7 days by default) is on top. | Noncurrent versions for 30 days (`photo_noncurrent_retention_days`). |
+| The database | Cloud SQL automated backups, daily in a window that opens at 18:00 UTC (`database_backup_start_time` in `settings.tf`; 02:00 in Singapore), and point-in-time recovery from the write-ahead log. | 14 backups (`database_retained_backups`, `settings.tf`); 7 days of log (`database_pitr_retention_days`). When the instance is deleted, a final backup is kept 30 days and the existing automated ones are kept too. |
+| Equipment photos | Object versioning on the photo bucket: a deleted or overwritten photo is kept as a noncurrent version. Cloud Storage's own soft delete (7 days by default) is on top. | Noncurrent versions for 30 days (`photo_noncurrent_retention_days`, `settings.tf`). |
 | Terraform's state | The state bucket's versioning. | Until you delete it. |
 | The generated secrets | They are in Terraform's state, and Secret Manager keeps versions. | |
 
@@ -770,7 +772,7 @@ current ones, none is written here):
 
 - **The Cloud SQL instance** runs all the time and is nearly all of the bill. It is the cheapest tier by default:
   `db-f1-micro`, shared-core, 25 connections, no service level agreement, enough for a handful of people at once. For a site people depend on, use
-  `db-custom-1-3840` or larger (`database_tier`), and think about `database_availability_type = "REGIONAL"`
+  `db-custom-1-3840` or larger (`database_tier`), and think about `database_availability_type = "REGIONAL"` (a local in `settings.tf`, `ZONAL` as shipped)
   (a standby in another zone, about twice the price). Its disk, its backups and its point-in-time logs are charged too.
 - **Cloud Run instances kept warm** (`min_instances` above 0), and CPU or memory used while requests are served.
 - **The photo bucket's storage**, including the noncurrent versions it keeps for 30 days.
@@ -849,9 +851,9 @@ All of these are what the code and Google's documentation predict; none was obse
 |---|---|---|
 | The Deploy run says "Deployment is not set up". | `GCP_PROJECT_ID` is not a repository variable. | Section 1.3. |
 | "These repository variables are not set: ..." | One of the eight required ones is missing (`GCP_CANDIDATE_TAG` is optional). | `terraform output -raw github_repository_variables`. |
-| The *Authenticate to Google Cloud* step is refused. | The token does not meet the provider's attribute condition: another repository, a branch other than `main`, or a job without `environment: production`. | `terraform output workload_identity_attribute_condition`; check `github_repository`, `github_branch`, `github_environment`. |
+| The *Authenticate to Google Cloud* step is refused. | The token does not meet the provider's attribute condition: another repository, a branch other than `main`, or a job without `environment: production`. | `terraform output workload_identity_attribute_condition`; check `github_repository`, `github_environment` (the branch is fixed at `main` in `settings.tf`). |
 | The release stops at the migrate job. | A migration failed. | Read `gcloud run jobs logs read "$NAME-migrate" --region "$REGION"`. The previous revision still serves. Fix forward, push again. |
-| The candidate's smoke test fails with `400`. | The candidate's host name is not in `ALLOWED_HOSTS`: `GCP_CANDIDATE_TAG` differs from Terraform's `candidate_tag`, the service `name` is too long for the address, or `gcloud` reports a different form of the tag address. | Compare `terraform output allowed_hosts` with the address in the log. |
+| The candidate's smoke test fails with `400`. | The candidate's host name is not in `ALLOWED_HOSTS`: `GCP_CANDIDATE_TAG` differs from Terraform's `candidate_tag` (`settings.tf`), the service `name` is too long for the address, or `gcloud` reports a different form of the tag address. | Compare `terraform output allowed_hosts` with the address in the log. |
 | The release stops at the migrate job with `permission denied for schema public`. | PostgreSQL 15 and later let only the database's owner create tables in the `public` schema. Cloud SQL makes every built-in user a member of `cloudsqlsuperuser`, which should cover the application's user; that has not been seen on a real instance. | Google's documented fix is `GRANT ALL ON SCHEMA public TO cloudsqlsuperuser;`. Run it as the `postgres` user: give that user a password (`gcloud sql users set-password postgres --instance "$DB_INSTANCE" --prompt-for-password`), connect as in section 5 with `user=postgres`, and then run the Deploy workflow again. |
 | The candidate's smoke test fails with `503`, `504` or times out. | The new revision cannot start: it cannot reach the database, `DB_PASSWORD` does not match, or a secret has no usable version or the account the workload runs as cannot read it (`NAME-run` for the service, `NAME-jobs` for the jobs). | `gcloud run services logs read "$NAME" --region "$REGION" --limit 100`; section 6 on secrets. |
 | The service shows Google's "hello" page. | No real deploy has finished yet. | Run the Deploy workflow. |
@@ -1058,7 +1060,7 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   it is has not been seen. If `status.url` is not in `ALLOWED_HOSTS`, Django
   answers every smoke check but the health check with `400`, the live check fails, and **every release is rolled
   back** at step 6 (the run is red and traffic returns to the previous revision, so nothing is harmed, but nothing
-  ever deploys). The failure says which host was used; the fix is to put that host in `extra_allowed_hosts`, apply,
+  ever deploys). The failure says which host was used; the fix is to put that host in the `extra_allowed_hosts` local in `settings.tf`, apply,
   and run the Deploy workflow again. The same goes for a browser: open `public_base_url`, not `service_url`.
 - **The web service starting the worker job** (`worker_on_demand`). The application POSTs to the same `jobs:run` endpoint
   with its own Application Default Credentials (`apps/notifications/trigger.py`). That the web service's account's

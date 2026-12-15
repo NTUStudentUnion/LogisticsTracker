@@ -15,7 +15,7 @@ locals {
 
 resource "google_storage_bucket" "photos" {
   name          = local.photo_bucket_name
-  location      = coalesce(var.photo_bucket_location, var.region)
+  location      = local.photo_bucket_location
   storage_class = "STANDARD"
   labels        = local.labels
 
@@ -39,7 +39,7 @@ resource "google_storage_bucket" "photos" {
     }
     condition {
       with_state                 = "ARCHIVED" # noncurrent versions only: the photos in use are never touched
-      days_since_noncurrent_time = var.photo_noncurrent_retention_days
+      days_since_noncurrent_time = local.photo_noncurrent_retention_days
     }
   }
 

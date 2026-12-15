@@ -85,7 +85,7 @@ jobs:
       GCP_MIGRATE_JOB: ${{ vars.GCP_MIGRATE_JOB }}
       GCP_WORKER_JOB: ${{ vars.GCP_WORKER_JOB }}
       # Optional: the traffic tag of the candidate revision. Terraform puts its address in ALLOWED_HOSTS, so it
-      # must be the value of its candidate_tag. Blank means "candidate", Terraform's default.
+      # must be the value of its candidate_tag local (settings.tf). Blank means "candidate", which is what it is.
       GCP_CANDIDATE_TAG: ${{ vars.GCP_CANDIDATE_TAG }}
       # The image: REGION-docker.pkg.dev/PROJECT/REPOSITORY/app:FULL_COMMIT_SHA.
       IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${{ vars.GCP_ARTIFACT_REPOSITORY }}/app:${{ github.sha }}

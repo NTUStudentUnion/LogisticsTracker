@@ -692,20 +692,6 @@ run "the_limit_itself_is_allowed" {
   }
 }
 
-run "an_explicit_max_connections_flag_is_what_is_checked" {
-  command = plan
-
-  variables {
-    max_instances  = 20 # 2 x 20 x 8 + 12 = 332
-    database_flags = { max_connections = "400" }
-  }
-
-  assert {
-    condition     = local.database_max_connections == 400 && local.connections_needed == 332
-    error_message = "A max_connections flag overrides the tier's default in the budget."
-  }
-}
-
 run "refuses_memory_that_cannot_hold_the_workers" {
   command = plan
 
@@ -716,25 +702,27 @@ run "refuses_memory_that_cannot_hold_the_workers" {
   expect_failures = [google_cloud_run_v2_service.app]
 }
 
-run "refuses_enterprise_plus_on_a_custom_tier" {
+# The edition is fixed at ENTERPRISE (settings.tf), which cannot run a tier made for ENTERPRISE_PLUS. (The
+# service is not planned after that: it connects to the instance.)
+run "refuses_a_tier_that_needs_enterprise_plus" {
   command = plan
 
   variables {
-    database_edition = "ENTERPRISE_PLUS"
+    database_tier = "db-perf-optimized-N-8"
   }
 
   expect_failures = [google_sql_database_instance.main]
 }
 
-run "refuses_high_availability_on_a_shared_core_tier" {
+# A tier the module has no memory figure for cannot have its connection budget checked.
+run "refuses_a_tier_whose_max_connections_it_cannot_tell" {
   command = plan
 
   variables {
-    database_tier              = "db-g1-small"
-    database_availability_type = "REGIONAL"
+    database_tier = "db-n1-standard-1"
   }
 
-  expect_failures = [google_sql_database_instance.main, check.database_tier_is_not_shared_core]
+  expect_failures = [google_cloud_run_v2_service.app]
 }
 
 run "refuses_a_repository_that_is_not_owner_slash_name" {
@@ -747,16 +735,6 @@ run "refuses_a_repository_that_is_not_owner_slash_name" {
   expect_failures = [var.github_repository]
 }
 
-run "refuses_a_provider_with_no_branch_and_no_environment" {
-  command = plan
-
-  variables {
-    github_branch      = null
-    github_environment = null
-  }
-
-  expect_failures = [var.github_environment]
-}
 
 run "refuses_a_domain_mapping_without_a_domain" {
   command = plan
@@ -847,12 +825,3 @@ run "a_blank_tenant_is_allowed_before_the_app_registration_exists" {
   }
 }
 
-run "refuses_a_shorter_request_timeout_than_gunicorns" {
-  command = plan
-
-  variables {
-    request_timeout_seconds = 60
-  }
-
-  expect_failures = [var.request_timeout_seconds]
-}

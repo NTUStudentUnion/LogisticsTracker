@@ -592,7 +592,8 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   memory default stays 2Gi although one worker needs far less (445 MB at the worst case, so 1Gi would do): that
   is a cost choice for the owner, not a limit. Whether Cloud SQL's shared-core tiers take PostgreSQL 18, and
   whether point-in-time recovery and the final backup work on them, is not verified against Google.
-- **PostgreSQL 18 everywhere** (the owner asked for it): `database_version` `POSTGRES_18` (Cloud SQL made 18
+- **PostgreSQL 18 everywhere** (the owner asked for it): `database_version` `POSTGRES_18` (since 15 Dec 2026 a fixed
+  local in `settings.tf`, no longer a variable; Cloud SQL made 18
   generally available in December 2025), `postgres:18-alpine` in the Compose file (so development and CI
   run what Cloud SQL runs; `compose.prod.yaml`, which `test_tool_pins.py` once required to agree, was removed on 15 Dec 2026). The 18
   image changed where it keeps its data, see the gotcha in the root `AGENTS.md`, Gotchas that apply everywhere; an existing Compose stack needs a dump
@@ -646,7 +647,7 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   Dec 2026, for "Amazon SES instead of the Microsoft mail API"). The `smtp` transport already existed, so there is
   **no new code**: Terraform's `email_transport` (default `graph`, so nothing changes for anyone else; both the
   input and Graph itself were removed later the same day, see the next bullet) selects it
-  and adds `smtp_host`, `smtp_port`, `smtp_username` and a fourth secret, `NAME-smtp-password`, filled by hand
+  and adds `smtp_host`, `smtp_port` (now fixed in `settings.tf`), `smtp_username` and a fourth secret, `NAME-smtp-password`, filled by hand
   like the Microsoft one (the SES SMTP password is *derived* from an IAM user's secret access key and is
   Region-specific, so it is not the IAM secret itself, and the real value never enters Terraform's state). The
   reasons for SMTP over SES's own API: no new library or request signing to write, test and keep current, the same
@@ -686,6 +687,24 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   bucket role (the jobs' for one-off commands such as `prune_item_images`, which run as the worker job). The
   `migrate` job shares the worker's account and so could read the SMTP password through the API although it is
   not given it; a third account was judged not worth it, as the job is not reachable from outside.
+- **Forty-three settings became fixed locals, in `settings.tf`, instead of inputs** (the owner's decision, 15 Dec 2026).
+  `variables.tf` had 79 inputs, and most nobody would ever set: the cleanup policy numbers, every Cloud SQL
+  backup and maintenance setting, the probe paths, the job timeouts, the branch that may deploy. Each was a
+  value the guides had to document, the tests had to override to prove its validation, and a variable file could
+  contradict (the probe paths that the application answers, the request timeout that must not undercut
+  gunicorn's, a disk limit below the disk). Now they are locals with a comment each, the validations that could
+  no longer fail are gone (the edition against the availability type, the disk limit against the disk, the tag
+  length against the service name, "a branch or an environment", the ID rules of a provider ID that is a
+  constant), and the combinations that stay real are kept: the edition against the tier (ENTERPRISE cannot run a
+  `db-perf-optimized-*` tier, and the module does not know the connection limit of a tier it does not list), and
+  the ones the contract test now holds to the code (the probe paths, request timeout against gunicorn's). To
+  change one is to edit the local and apply. The same change set `artifact_keep_count` to 5 (it was 20): each
+  deploy pushes one image, and five is as many deploys as anyone would roll back to. Two of the forty-four were
+  not made fixed as asked: `workload_identity_pool_id` stays an input, because pool IDs are unique across a
+  project and the module creates the pool, so a second deployment in the same project needs a pool of its own (the
+  provider's ID, inside the pool, did become fixed). `allow_public_access` was always to stay. What was left
+  without a test: the `max_connections` flag branch of `database_flags` (a local cannot be overridden in a
+  `terraform test`), kept because the "tier I do not know" refusal points at it.
 - **The worker is started on demand, and the schedule becomes a safety net** (the owner asked for mail that is
   faster and cheaper than a pass every minute). Options weighed: merge the worker into the web service (always-on
   CPU, about $63 to $70 a month for the service alone); send inside the web request (1 to 3 seconds, but a slow

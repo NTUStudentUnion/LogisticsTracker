@@ -18,14 +18,13 @@ locals {
   database_is_shared_core = contains(["db-f1-micro", "db-g1-small"], var.database_tier)
 
   # The tier's memory in MB, which is what PostgreSQL's default max_connections is chosen from.
-  # (Google documents 0.614 GB for db-f1-micro and 1.7 GB for db-g1-small; a db-custom-V-M tier has M MB
-  # and a db-perf-optimized-N-V tier has 8 GB a vCPU.) Null for a tier this does not know: the
-  # connection check then asks for max_connections to be set in database_flags.
+  # (Google documents 0.614 GB for db-f1-micro and 1.7 GB for db-g1-small; a db-custom-V-M tier has M MB.)
+  # Null for a tier this does not know: the connection check then asks for max_connections to be set in
+  # the database_flags local (settings.tf).
   database_tier_memory_mb = (
     var.database_tier == "db-f1-micro" ? 614 :
     var.database_tier == "db-g1-small" ? 1700 :
     can(regex("^db-custom-[0-9]+-[0-9]+$", var.database_tier)) ? tonumber(regex("^db-custom-[0-9]+-([0-9]+)$", var.database_tier)[0]) :
-    can(regex("^db-perf-optimized-N-[0-9]+$", var.database_tier)) ? tonumber(regex("^db-perf-optimized-N-([0-9]+)$", var.database_tier)[0]) * 8 * 1024 :
     null
   )
 
@@ -45,11 +44,11 @@ locals {
     1000
   )
 
-  # The number the connection budget in cloud_run.tf is checked against: a max_connections flag the
-  # operator set, else the tier's default.
+  # The number the connection budget in cloud_run.tf is checked against: a max_connections flag set in
+  # settings.tf, else the tier's default.
   database_max_connections = (
-    contains(keys(var.database_flags), "max_connections")
-    ? tonumber(var.database_flags["max_connections"])
+    contains(keys(local.database_flags), "max_connections")
+    ? tonumber(local.database_flags["max_connections"])
     : local.database_default_max_connections
   )
 }
@@ -64,7 +63,7 @@ check "database_tier_is_not_shared_core" {
 resource "google_sql_database_instance" "main" {
   name             = local.database_instance_name
   region           = var.region
-  database_version = var.database_version
+  database_version = local.database_version
 
   # Two locks, as both are cheap: Terraform refuses to destroy the instance, and Cloud SQL refuses
   # to delete it from anywhere (settings.deletion_protection_enabled).
@@ -72,8 +71,8 @@ resource "google_sql_database_instance" "main" {
 
   settings {
     tier              = var.database_tier
-    edition           = var.database_edition
-    availability_type = var.database_availability_type
+    edition           = local.database_edition
+    availability_type = local.database_availability_type
     user_labels       = local.labels
 
     deletion_protection_enabled = var.deletion_protection
@@ -81,46 +80,46 @@ resource "google_sql_database_instance" "main" {
     # Keep the automated backups, and take a final one, when the instance is deleted.
     retain_backups_on_delete = true
     dynamic "final_backup_config" {
-      for_each = var.database_final_backup_retention_days > 0 ? [1] : []
+      for_each = local.database_final_backup_retention_days > 0 ? [1] : []
       content {
         enabled        = true
-        retention_days = var.database_final_backup_retention_days
+        retention_days = local.database_final_backup_retention_days
       }
     }
 
     disk_type             = "PD_SSD"
-    disk_size             = var.database_disk_size_gb
+    disk_size             = local.database_disk_size_gb
     disk_autoresize       = true
-    disk_autoresize_limit = var.database_disk_autoresize_limit_gb
+    disk_autoresize_limit = local.database_disk_autoresize_limit_gb
 
     ip_configuration {
       ipv4_enabled = true
-      ssl_mode     = var.database_ssl_mode
+      ssl_mode     = local.database_ssl_mode
       # No authorized_networks block, on purpose: an empty list means no address on the internet may
       # connect directly. Do not add one; see the comment at the top of this file.
     }
-    connector_enforcement = var.database_connector_enforcement
+    connector_enforcement = local.database_connector_enforcement
 
     backup_configuration {
       enabled                        = true
-      start_time                     = var.database_backup_start_time
+      start_time                     = local.database_backup_start_time
       point_in_time_recovery_enabled = true
-      transaction_log_retention_days = var.database_pitr_retention_days
+      transaction_log_retention_days = local.database_pitr_retention_days
 
       backup_retention_settings {
-        retained_backups = var.database_retained_backups
+        retained_backups = local.database_retained_backups
         retention_unit   = "COUNT"
       }
     }
 
     maintenance_window {
-      day          = var.database_maintenance_day
-      hour         = var.database_maintenance_hour
-      update_track = var.database_maintenance_track
+      day          = local.database_maintenance_day
+      hour         = local.database_maintenance_hour
+      update_track = local.database_maintenance_track
     }
 
     dynamic "database_flags" {
-      for_each = var.database_flags
+      for_each = local.database_flags
       content {
         name  = database_flags.key
         value = database_flags.value
@@ -133,14 +132,11 @@ resource "google_sql_database_instance" "main" {
     # try to shrink it back, which the API refuses and the provider answers by replacing the instance.
     ignore_changes = [settings[0].disk_size]
 
+    # The edition is fixed (settings.tf) at ENTERPRISE, which takes the shared-core and db-custom-* tiers but
+    # not the db-perf-optimized-N-* ones that ENTERPRISE_PLUS needs.
     precondition {
-      condition     = var.database_edition == "ENTERPRISE_PLUS" ? startswith(var.database_tier, "db-perf-optimized-") : !startswith(var.database_tier, "db-perf-optimized-")
-      error_message = "database_edition ${var.database_edition} does not take the tier ${var.database_tier}: ENTERPRISE_PLUS takes only db-perf-optimized-N-* tiers, and ENTERPRISE takes the shared-core and db-custom-* ones."
-    }
-
-    precondition {
-      condition     = !(var.database_availability_type == "REGIONAL" && local.database_is_shared_core)
-      error_message = "database_availability_type REGIONAL (high availability) is not available on the shared-core tier ${var.database_tier}: use a dedicated-core tier such as db-custom-1-3840."
+      condition     = !startswith(var.database_tier, "db-perf-optimized-")
+      error_message = "database_tier ${var.database_tier} needs the ENTERPRISE_PLUS edition, and this module runs ENTERPRISE (database_edition in settings.tf), which takes the shared-core and db-custom-* tiers, such as db-custom-1-3840."
     }
 
     # Cloud Run's socket path, /cloudsql/PROJECT:REGION:NAME/.s.PGSQL.5432, must fit the 108 bytes a
@@ -155,7 +151,7 @@ resource "google_sql_database_instance" "main" {
 }
 
 resource "google_sql_database" "app" {
-  name     = var.database_name
+  name     = local.database_name
   instance = google_sql_database_instance.main.name
 
   # Dropping a PostgreSQL database through the API fails while anything is connected to it, and
@@ -164,7 +160,7 @@ resource "google_sql_database" "app" {
 }
 
 resource "google_sql_user" "app" {
-  name     = var.database_user
+  name     = local.database_user
   instance = google_sql_database_instance.main.name
   password = random_password.database.result
 

@@ -11,14 +11,15 @@ resource "google_artifact_registry_repository" "images" {
   #   - the newest `artifact_keep_count` versions are never deleted, whatever their age;
   #   - an untagged version older than `artifact_untagged_retention_days` is deleted;
   #   - any version older than `artifact_max_age_days` is deleted.
+  # (The three numbers are locals in settings.tf.)
   # Without this the repository (billed by size) grows by one image per deploy for ever.
-  cleanup_policy_dry_run = var.artifact_cleanup_dry_run
+  cleanup_policy_dry_run = local.artifact_cleanup_dry_run
 
   cleanup_policies {
     id     = "keep-recent"
     action = "KEEP"
     most_recent_versions {
-      keep_count = var.artifact_keep_count
+      keep_count = local.artifact_keep_count
     }
   }
 
@@ -27,7 +28,7 @@ resource "google_artifact_registry_repository" "images" {
     action = "DELETE"
     condition {
       tag_state  = "UNTAGGED"
-      older_than = "${var.artifact_untagged_retention_days * 86400}s"
+      older_than = "${local.artifact_untagged_retention_days * 86400}s"
     }
   }
 
@@ -36,7 +37,7 @@ resource "google_artifact_registry_repository" "images" {
     action = "DELETE"
     condition {
       tag_state  = "ANY"
-      older_than = "${var.artifact_max_age_days * 86400}s"
+      older_than = "${local.artifact_max_age_days * 86400}s"
     }
   }
 

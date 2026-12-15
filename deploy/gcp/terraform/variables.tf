@@ -1,7 +1,8 @@
 # Input variables. Every one has a description; the ones without a default are required.
 # Copy terraform.tfvars.example to terraform.tfvars (git-ignored) and fill them in.
 #
-# Variables are grouped by concern, in the order of the files that use them.
+# Variables are grouped by concern, in the order of the files that use them. What is NOT a variable (the
+# backup windows, the probe paths, the cleanup policies and so on) is fixed in settings.tf.
 
 # --- Project and naming -------------------------------------------------------------------------
 
@@ -16,7 +17,7 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "The region for Cloud Run, Cloud SQL, Cloud Storage, Artifact Registry and Secret Manager (for example \"asia-southeast1\"). Choose one close to the people who use the site, and one where Cloud Scheduler exists (set scheduler_region if it does not)."
+  description = "The region for Cloud Run, Cloud SQL, Cloud Storage, Artifact Registry and Secret Manager (for example \"asia-southeast1\"). Choose one close to the people who use the site, and one where Cloud Scheduler exists (the Scheduler job lives in the same region)."
   type        = string
   default     = "asia-southeast1"
 
@@ -37,76 +38,7 @@ variable "name" {
   }
 }
 
-variable "labels" {
-  description = "Extra labels added to every resource that takes labels, on top of app=NAME and managed-by=terraform."
-  type        = map(string)
-  default     = {}
-}
-
-# --- Artifact Registry --------------------------------------------------------------------------
-
-variable "artifact_keep_count" {
-  description = "How many of the newest image versions Artifact Registry always keeps, whatever their age. Each deploy pushes one image, so this is the number of recent deploys you can roll back to. The image a revision runs is always among the newest unless more than this many builds were pushed and never deployed since."
-  type        = number
-  default     = 20
-
-  validation {
-    condition     = var.artifact_keep_count >= 5 && var.artifact_keep_count <= 1000 && floor(var.artifact_keep_count) == var.artifact_keep_count
-    error_message = "artifact_keep_count must be a whole number from 5 to 1000: fewer than 5 leaves nothing to roll back to."
-  }
-}
-
-variable "artifact_untagged_retention_days" {
-  description = "Untagged image versions (what is left when a tag moves, and the intermediate manifests of a build) older than this many days are deleted, unless they are among the artifact_keep_count newest."
-  type        = number
-  default     = 7
-
-  validation {
-    condition     = var.artifact_untagged_retention_days >= 1 && floor(var.artifact_untagged_retention_days) == var.artifact_untagged_retention_days
-    error_message = "artifact_untagged_retention_days must be a whole number of days, at least 1."
-  }
-}
-
-variable "artifact_max_age_days" {
-  description = "Image versions older than this many days are deleted, unless they are among the artifact_keep_count newest. Keep this well above how far back you would ever roll back: a revision whose image has been deleted may be unable to start a new instance."
-  type        = number
-  default     = 90
-
-  validation {
-    condition     = var.artifact_max_age_days >= 14 && floor(var.artifact_max_age_days) == var.artifact_max_age_days
-    error_message = "artifact_max_age_days must be a whole number of days, at least 14."
-  }
-}
-
-variable "artifact_cleanup_dry_run" {
-  description = "When true, Artifact Registry only logs what the cleanup policies would delete and deletes nothing. The provider's own default is true; this module sets false so the policies act."
-  type        = bool
-  default     = false
-}
-
 # --- Cloud SQL for PostgreSQL -------------------------------------------------------------------
-
-variable "database_version" {
-  description = "The PostgreSQL major version, as Cloud SQL names it. 18 is what the Compose stacks and CI run, so what is tested is what is deployed. Cloud SQL supports it until its community end of life, with extended support after that."
-  type        = string
-  default     = "POSTGRES_18"
-
-  validation {
-    condition     = can(regex("^POSTGRES_(1[4-9]|[2-9][0-9])$", var.database_version))
-    error_message = "database_version must look like \"POSTGRES_18\" (14 or newer: Django 6 does not support older)."
-  }
-}
-
-variable "database_edition" {
-  description = "ENTERPRISE or ENTERPRISE_PLUS. PostgreSQL 16 and later default to ENTERPRISE_PLUS, which allows only the db-perf-optimized-N-* tiers and costs several times more, so this module says ENTERPRISE explicitly (the shared-core and db-custom-* tiers need it)."
-  type        = string
-  default     = "ENTERPRISE"
-
-  validation {
-    condition     = contains(["ENTERPRISE", "ENTERPRISE_PLUS"], var.database_edition)
-    error_message = "database_edition must be ENTERPRISE or ENTERPRISE_PLUS."
-  }
-}
 
 variable "database_tier" {
   description = <<-EOT
@@ -133,144 +65,6 @@ variable "database_tier" {
   }
 }
 
-variable "database_availability_type" {
-  description = "ZONAL (one zone, restarts on maintenance) or REGIONAL (a standby in another zone, automatic failover, about twice the price). REGIONAL needs a dedicated-core tier, not a shared-core one."
-  type        = string
-  default     = "ZONAL"
-
-  validation {
-    condition     = contains(["ZONAL", "REGIONAL"], var.database_availability_type)
-    error_message = "database_availability_type must be ZONAL or REGIONAL."
-  }
-}
-
-variable "database_disk_size_gb" {
-  description = "The starting size of the SSD in GB (10 is the least). The application keeps photos in Cloud Storage, so the database stays small; the disk grows by itself up to database_disk_autoresize_limit_gb and never shrinks."
-  type        = number
-  default     = 10
-
-  validation {
-    condition     = var.database_disk_size_gb >= 10 && floor(var.database_disk_size_gb) == var.database_disk_size_gb
-    error_message = "database_disk_size_gb must be a whole number of GB, at least 10."
-  }
-}
-
-variable "database_disk_autoresize_limit_gb" {
-  description = "The size past which the disk stops growing, in GB. 0 means no limit. A full disk takes the instance offline, so a limit protects the bill and costs availability: set it well above what the data needs."
-  type        = number
-  default     = 50
-
-  validation {
-    condition     = var.database_disk_autoresize_limit_gb == 0 || (var.database_disk_autoresize_limit_gb >= var.database_disk_size_gb && floor(var.database_disk_autoresize_limit_gb) == var.database_disk_autoresize_limit_gb)
-    error_message = "database_disk_autoresize_limit_gb must be 0 (no limit) or a whole number of GB no smaller than database_disk_size_gb."
-  }
-}
-
-variable "database_backup_start_time" {
-  description = "When the daily automated backup window opens, as HH:MM in UTC. The default, 18:00, is 02:00 in Singapore."
-  type        = string
-  default     = "18:00"
-
-  validation {
-    condition     = can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", var.database_backup_start_time))
-    error_message = "database_backup_start_time must be HH:MM, 24-hour, in UTC."
-  }
-}
-
-variable "database_retained_backups" {
-  description = "How many automated daily backups to keep (the oldest is deleted when a new one is taken)."
-  type        = number
-  default     = 14
-
-  validation {
-    condition     = var.database_retained_backups >= 1 && var.database_retained_backups <= 365 && floor(var.database_retained_backups) == var.database_retained_backups
-    error_message = "database_retained_backups must be a whole number from 1 to 365."
-  }
-}
-
-variable "database_pitr_retention_days" {
-  description = "How many days of write-ahead log to keep for point-in-time recovery. You can restore to any moment inside this window. 1 to 7 on the Enterprise edition."
-  type        = number
-  default     = 7
-
-  validation {
-    condition     = var.database_pitr_retention_days >= 1 && var.database_pitr_retention_days <= 35 && floor(var.database_pitr_retention_days) == var.database_pitr_retention_days
-    error_message = "database_pitr_retention_days must be a whole number from 1 to 7 (Enterprise) or 35 (Enterprise Plus)."
-  }
-}
-
-variable "database_final_backup_retention_days" {
-  description = "When the instance is deleted, take one last backup and keep it this many days (1 to 365), and keep the automated backups that exist. 0 turns the final backup off. This is the safety net behind teardown; deletion protection is the first one."
-  type        = number
-  default     = 30
-
-  validation {
-    condition     = var.database_final_backup_retention_days >= 0 && var.database_final_backup_retention_days <= 365 && floor(var.database_final_backup_retention_days) == var.database_final_backup_retention_days
-    error_message = "database_final_backup_retention_days must be a whole number from 0 to 365."
-  }
-}
-
-variable "database_maintenance_day" {
-  description = "The day of the week Cloud SQL may apply updates and restart the instance (about a minute), 1 = Monday to 7 = Sunday."
-  type        = number
-  default     = 7
-
-  validation {
-    condition     = var.database_maintenance_day >= 1 && var.database_maintenance_day <= 7 && floor(var.database_maintenance_day) == var.database_maintenance_day
-    error_message = "database_maintenance_day must be a whole number from 1 (Monday) to 7 (Sunday)."
-  }
-}
-
-variable "database_maintenance_hour" {
-  description = "The hour (0 to 23, UTC) the one-hour maintenance window opens. With day 7 (Sunday), the default hour 19 is Monday 03:00 in Singapore."
-  type        = number
-  default     = 19
-
-  validation {
-    condition     = var.database_maintenance_hour >= 0 && var.database_maintenance_hour <= 23 && floor(var.database_maintenance_hour) == var.database_maintenance_hour
-    error_message = "database_maintenance_hour must be a whole number from 0 to 23."
-  }
-}
-
-variable "database_maintenance_track" {
-  description = "How early maintenance reaches this instance: \"canary\" (first), \"stable\" (two weeks later) or \"week5\"."
-  type        = string
-  default     = "stable"
-
-  validation {
-    condition     = contains(["canary", "stable", "week5"], var.database_maintenance_track)
-    error_message = "database_maintenance_track must be canary, stable or week5."
-  }
-}
-
-variable "database_flags" {
-  description = "Extra PostgreSQL flags (name = value, both strings). If you set max_connections here, the connection check in cloud_run.tf uses it instead of the tier's default."
-  type        = map(string)
-  default     = {}
-}
-
-variable "database_ssl_mode" {
-  description = "Which connections the instance accepts. ENCRYPTED_ONLY refuses any that is not TLS. Cloud Run's built-in connection is the Cloud SQL connector, which Google documents as always encrypted and verified whatever this is set to, and the application talks to the connector over a local unix socket, so this costs nothing."
-  type        = string
-  default     = "ENCRYPTED_ONLY"
-
-  validation {
-    condition     = contains(["ALLOW_UNENCRYPTED_AND_ENCRYPTED", "ENCRYPTED_ONLY", "TRUSTED_CLIENT_CERTIFICATE_REQUIRED"], var.database_ssl_mode)
-    error_message = "database_ssl_mode must be ALLOW_UNENCRYPTED_AND_ENCRYPTED, ENCRYPTED_ONLY or TRUSTED_CLIENT_CERTIFICATE_REQUIRED."
-  }
-}
-
-variable "database_connector_enforcement" {
-  description = "REQUIRED makes the instance refuse any connection that does not come through a Cloud SQL connector or the Auth Proxy. NOT_REQUIRED (the default) is just as closed in practice, because the instance has no authorized networks, so the only way in is the connector either way; REQUIRED is a second lock. It is not the default because Google does not document that Cloud Run's built-in connection works with it: turn it on after the first successful deploy and check /api/health still answers 200 (README.md, \"Database\")."
-  type        = string
-  default     = "NOT_REQUIRED"
-
-  validation {
-    condition     = contains(["REQUIRED", "NOT_REQUIRED"], var.database_connector_enforcement)
-    error_message = "database_connector_enforcement must be REQUIRED or NOT_REQUIRED."
-  }
-}
-
 variable "database_instance_name" {
   description = "The name of the Cloud SQL instance. Null (the default) means \"NAME-db\", so that everything keeps one prefix; set it to give the instance a name of its own while the service, the jobs and the accounts keep theirs. Cloud SQL refuses to reuse a deleted instance's name for about a week, and the name is part of the connection string (PROJECT:REGION:INSTANCE), so changing it later replaces the instance: do not."
   type        = string
@@ -279,28 +73,6 @@ variable "database_instance_name" {
   validation {
     condition     = var.database_instance_name == null || can(regex("^[a-z][a-z0-9-]{0,96}[a-z0-9]$", coalesce(var.database_instance_name, "x")))
     error_message = "database_instance_name must be 2 to 98 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
-  }
-}
-
-variable "database_name" {
-  description = "The name of the PostgreSQL database the application uses."
-  type        = string
-  default     = "logistics"
-
-  validation {
-    condition     = can(regex("^[a-z][a-z0-9_]{0,62}$", var.database_name))
-    error_message = "database_name must be lower-case letters, digits and underscores, starting with a letter."
-  }
-}
-
-variable "database_user" {
-  description = "The PostgreSQL user the application connects as. Its password is generated, kept in Secret Manager and given to Cloud Run as DB_PASSWORD."
-  type        = string
-  default     = "logistics_app"
-
-  validation {
-    condition     = can(regex("^[a-z][a-z0-9_]{0,62}$", var.database_user)) && !contains(["postgres", "root", "cloudsqlsuperuser"], var.database_user)
-    error_message = "database_user must be lower-case letters, digits and underscores, starting with a letter, and not \"postgres\", \"root\" or \"cloudsqlsuperuser\"."
   }
 }
 
@@ -320,23 +92,6 @@ variable "photo_bucket_name" {
   validation {
     condition     = var.photo_bucket_name == null || can(regex("^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", coalesce(var.photo_bucket_name, "x")))
     error_message = "photo_bucket_name must be a valid bucket name: 3 to 63 lower-case letters, digits, dots, underscores and hyphens, starting and ending with a letter or digit."
-  }
-}
-
-variable "photo_bucket_location" {
-  description = "Where the photo bucket lives: a region, or a multi-region such as \"ASIA\". Null means var.region, next to the service."
-  type        = string
-  default     = null
-}
-
-variable "photo_noncurrent_retention_days" {
-  description = "The bucket keeps every version of a photo file. When the application deletes or replaces one, the old version becomes noncurrent and is erased for good this many days later. That is the window in which a deleted photo can be brought back (README.md, \"Photos\"). Cloud Storage's own soft delete (7 days by default) comes on top."
-  type        = number
-  default     = 30
-
-  validation {
-    condition     = var.photo_noncurrent_retention_days >= 1 && floor(var.photo_noncurrent_retention_days) == var.photo_noncurrent_retention_days
-    error_message = "photo_noncurrent_retention_days must be a whole number of days, at least 1."
   }
 }
 
@@ -360,19 +115,6 @@ variable "microsoft_secret_placeholder" {
 }
 
 # --- Cloud Run: the web service ----------------------------------------------------------------
-
-variable "placeholder_image" {
-  description = <<-EOT
-    The image the service and both jobs are created with. The deploy pipeline, not Terraform, owns
-    the image from then on (the resources ignore changes to it), so this is only what runs until the
-    first pipeline run. The default is Google's public "hello" container: it listens on $PORT and
-    answers 200 on every path, so the startup probe passes with it, which the application image's
-    real /api/health could not before it exists. (The jobs run it too, and their commands fail on it:
-    that is expected until the first deploy, see README.md.)
-  EOT
-  type        = string
-  default     = "us-docker.pkg.dev/cloudrun/container/hello"
-}
 
 variable "allow_public_access" {
   description = "Let anyone on the internet reach the service (roles/run.invoker for allUsers). The application signs people in itself, with Microsoft, so this is normally true. With false only identities you grant roles/run.invoker can call it, and the Deploy workflow as shipped cannot release (its smoke tests send no identity token, so Cloud Run answers them 403): a plan warns about it, and README.md (\"Limits to know\") says why it was not built. An organization policy that restricts sharing to your own domain refuses the allUsers grant, which false gets past."
@@ -424,17 +166,6 @@ variable "gunicorn_threads" {
   }
 }
 
-variable "cpu" {
-  description = "vCPUs for each web instance: 1, 2, 4, 6 or 8. One is enough for the default 2 concurrent requests an instance (the work is mostly waiting for the database and Cloud Storage), and Cloud Run only sends more than one request at a time to an instance with at least one."
-  type        = string
-  default     = "1"
-
-  validation {
-    condition     = contains(["1", "2", "4", "6", "8"], var.cpu)
-    error_message = "cpu must be \"1\", \"2\", \"4\", \"6\" or \"8\"."
-  }
-}
-
 variable "memory" {
   description = "Memory for each web instance, for example \"2Gi\" or \"1536Mi\". 2Gi is recommended and 1Gi (what two workers' worst-case photo decoding just fits) is the least: the plan fails below what gunicorn_workers need. Uploads are held in memory too, as /tmp is an in-memory file system on Cloud Run."
   type        = string
@@ -443,73 +174,6 @@ variable "memory" {
   validation {
     condition     = can(regex("^[0-9]+(Mi|Gi)$", var.memory)) && (endswith(var.memory, "Gi") ? tonumber(trimsuffix(var.memory, "Gi")) * 1024 : tonumber(trimsuffix(var.memory, "Mi"))) >= 512
     error_message = "memory must be a whole number of Mi or Gi, at least 512Mi (for example \"2Gi\")."
-  }
-}
-
-variable "cpu_always_allocated" {
-  description = "Instance-based billing: give each instance CPU for as long as it runs, not only while it handles a request. Cloud SQL's guide recommends it for connection pools, which do work between requests; this application checks a connection before reusing it (CONN_HEALTH_CHECKS), so the default, request-based billing (false), is safe and cheaper when idle."
-  type        = bool
-  default     = false
-}
-
-variable "startup_cpu_boost" {
-  description = "Give a starting instance extra CPU until it is ready, which shortens a cold start. Free of any per-request cost."
-  type        = bool
-  default     = true
-}
-
-variable "request_timeout_seconds" {
-  description = "How long Cloud Run lets one request run, from 120 to 3600 seconds (never less than gunicorn's own 120-second timeout, so that gunicorn, not Cloud Run, ends a stuck request). The slowest legitimate request is a 10 MB photo upload over a slow connection."
-  type        = number
-  default     = 300
-
-  validation {
-    condition     = var.request_timeout_seconds >= 120 && var.request_timeout_seconds <= 3600 && floor(var.request_timeout_seconds) == var.request_timeout_seconds
-    error_message = "request_timeout_seconds must be a whole number from 120 to 3600."
-  }
-}
-
-variable "execution_environment" {
-  description = "EXECUTION_ENVIRONMENT_GEN2 (a full Linux kernel, like the Docker images this was tested in; a slower cold start for some services) or EXECUTION_ENVIRONMENT_GEN1 (a gVisor sandbox, faster to start, with emulated system calls). Only the web service has the choice: Cloud Run jobs always run on the second generation."
-  type        = string
-  default     = "EXECUTION_ENVIRONMENT_GEN2"
-
-  validation {
-    condition     = contains(["EXECUTION_ENVIRONMENT_GEN1", "EXECUTION_ENVIRONMENT_GEN2"], var.execution_environment)
-    error_message = "execution_environment must be EXECUTION_ENVIRONMENT_GEN1 or EXECUTION_ENVIRONMENT_GEN2."
-  }
-}
-
-variable "health_check_path" {
-  description = "The path of the startup probe. /api/health asks the database too, so a revision whose database connection does not work never takes traffic. It is not /healthz: Cloud Run reserves some paths that end in z."
-  type        = string
-  default     = "/api/health"
-
-  validation {
-    condition     = startswith(var.health_check_path, "/") && !endswith(var.health_check_path, "z")
-    error_message = "health_check_path must start with / and must not end in z (Cloud Run reserves some such paths)."
-  }
-}
-
-variable "liveness_check_path" {
-  description = "The path of the liveness probe, which restarts an instance that stops answering. /api/live answers without touching the database, so a database outage cannot make Cloud Run restart every healthy instance, and the application answers it whatever Host the probe sends (any other path, / included, is a 400 for a Host that is not in ALLOWED_HOSTS, and Cloud Run does not document the Host of its probes). It is not /healthz: Cloud Run reserves some paths that end in z."
-  type        = string
-  default     = "/api/live"
-
-  validation {
-    condition     = startswith(var.liveness_check_path, "/") && !endswith(var.liveness_check_path, "z")
-    error_message = "liveness_check_path must start with / and must not end in z (Cloud Run reserves some such paths)."
-  }
-}
-
-variable "candidate_tag" {
-  description = "The Cloud Run traffic tag the pipeline gives the new revision for its smoke test, which reaches it at https://TAG---NAME-PROJECTNUMBER.REGION.run.app. That host is added to ALLOWED_HOSTS (without it Django answers the smoke test with 400), so the pipeline must use this tag (the output GCP_CANDIDATE_TAG)."
-  type        = string
-  default     = "candidate"
-
-  validation {
-    condition     = can(regex("^[a-z]([a-z0-9-]{0,22}[a-z0-9])?$", var.candidate_tag))
-    error_message = "candidate_tag must be 1 to 24 lower-case letters, digits and hyphens, starting with a letter and not ending with a hyphen."
   }
 }
 
@@ -548,17 +212,6 @@ variable "create_domain_mapping" {
   }
 }
 
-variable "extra_allowed_hosts" {
-  description = "Host names to add to ALLOWED_HOSTS besides the public address, the run.app address and the candidate tag's address, which are always there. A leading dot allows the name and every subdomain."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = alltrue([for host in var.extra_allowed_hosts : can(regex("^\\.?[a-z0-9]([a-z0-9.-]*[a-z0-9])?$", host))])
-    error_message = "Every extra_allowed_hosts entry must be a lower-case host name, optionally with a leading dot."
-  }
-}
-
 # --- Application settings (plain environment variables) ----------------------------------------
 
 variable "microsoft_tenant_id" {
@@ -591,12 +244,6 @@ variable "microsoft_client_id" {
   }
 }
 
-variable "email_from_name" {
-  description = "The display name on the application's emails (EMAIL_FROM_NAME)."
-  type        = string
-  default     = "NTUSU Logistics Tracker"
-}
-
 # Email always goes through SMTP (EMAIL_TRANSPORT=smtp, set in cloud_run.tf): the deployment uses Amazon SES's
 # SMTP interface. The Microsoft Graph transport was removed from the application on 15 Dec 2026, and with it
 # the email_transport input. Sign-in is still Microsoft (the settings above).
@@ -613,17 +260,6 @@ variable "smtp_host" {
   validation {
     condition     = can(regex("^[A-Za-z0-9.-]*$", var.smtp_host))
     error_message = "smtp_host must be a host name, with no scheme, port or spaces."
-  }
-}
-
-variable "smtp_port" {
-  description = "The SMTP port (SMTP_PORT). 587 with STARTTLS, which the application uses (SMTP_USE_TLS defaults to true), works with Amazon SES."
-  type        = number
-  default     = 587
-
-  validation {
-    condition     = var.smtp_port >= 1 && var.smtp_port <= 65535 && floor(var.smtp_port) == var.smtp_port
-    error_message = "smtp_port must be a whole number from 1 to 65535."
   }
 }
 
@@ -709,50 +345,6 @@ variable "uptime_check_host" {
 
 # --- Cloud Run jobs and Cloud Scheduler -----------------------------------------------------------
 
-variable "jobs_cpu" {
-  description = "vCPUs for the migrate and worker jobs."
-  type        = string
-  default     = "1"
-
-  validation {
-    condition     = contains(["1", "2", "4", "6", "8"], var.jobs_cpu)
-    error_message = "jobs_cpu must be \"1\", \"2\", \"4\", \"6\" or \"8\"."
-  }
-}
-
-variable "jobs_memory" {
-  description = "Memory for the migrate and worker jobs. Neither decodes photos, so this is Django and its imports; the second generation (all jobs run on it) needs at least 512Mi."
-  type        = string
-  default     = "512Mi"
-
-  validation {
-    condition     = can(regex("^[0-9]+(Mi|Gi)$", var.jobs_memory)) && (endswith(var.jobs_memory, "Gi") ? tonumber(trimsuffix(var.jobs_memory, "Gi")) * 1024 : tonumber(trimsuffix(var.jobs_memory, "Mi"))) >= 512
-    error_message = "jobs_memory must be a whole number of Mi or Gi, at least 512Mi."
-  }
-}
-
-variable "migrate_job_timeout_seconds" {
-  description = "How long the migrate job may run before Cloud Run stops it (60 to 86400). Each migration is one database transaction, so a job that is stopped leaves the schema as it was; but a long data migration needs more than the default 15 minutes."
-  type        = number
-  default     = 900
-
-  validation {
-    condition     = var.migrate_job_timeout_seconds >= 60 && var.migrate_job_timeout_seconds <= 86400 && floor(var.migrate_job_timeout_seconds) == var.migrate_job_timeout_seconds
-    error_message = "migrate_job_timeout_seconds must be a whole number from 60 to 86400."
-  }
-}
-
-variable "worker_job_timeout_seconds" {
-  description = "How long one worker pass may run before Cloud Run stops it (60 to 86400). A pass is the due scheduled jobs and at most 50 emails, normally a few seconds; one that is cut off stops after the item in hand and the next minute's pass does the rest."
-  type        = number
-  default     = 300
-
-  validation {
-    condition     = var.worker_job_timeout_seconds >= 60 && var.worker_job_timeout_seconds <= 86400 && floor(var.worker_job_timeout_seconds) == var.worker_job_timeout_seconds
-    error_message = "worker_job_timeout_seconds must be a whole number from 60 to 86400."
-  }
-}
-
 variable "worker_schedule" {
   description = "How often Cloud Scheduler starts a worker pass, in cron format. Every minute (the default) is the shortest Scheduler allows, and is what the reminder and email delivery timing assumes. Passes may overlap; the code makes that safe."
   type        = string
@@ -769,12 +361,6 @@ variable "worker_on_demand" {
   description = "Start the worker job as soon as the application queues an email, instead of waiting for the next scheduled pass: the web service asks Cloud Run to run the job (WORKER_TRIGGER_JOB) and the mail leaves in seconds. Grants the web service's account roles/run.invoker on the worker job only (it can start the job, not change its arguments). The scheduled pass stays as the safety net for retries, the hourly reminders and the weekly digest, so with this on, worker_schedule can be slow (for example every 15 minutes). If the call fails nothing is lost: the mail waits for the scheduled pass."
   type        = bool
   default     = false
-}
-
-variable "scheduler_region" {
-  description = "The region of the Cloud Scheduler job, if Cloud Scheduler is not available in var.region. It need not match the Cloud Run region. Null means var.region."
-  type        = string
-  default     = null
 }
 
 # --- GitHub Actions (Workload Identity Federation) -----------------------------------------------
@@ -800,19 +386,8 @@ variable "github_repository_id" {
   }
 }
 
-variable "github_branch" {
-  description = "Only workflow runs on this branch may deploy (the token's ref must be refs/heads/BRANCH). A run on any other branch, a pull request or a tag is refused by Google before it gets a credential. Null drops this rule; github_environment must then be set."
-  type        = string
-  default     = "main"
-
-  validation {
-    condition     = var.github_branch == null || can(regex("^[A-Za-z0-9._/-]+$", coalesce(var.github_branch, "x")))
-    error_message = "github_branch must be a branch name with letters, digits, dots, hyphens, underscores and slashes only (not refs/heads/...)."
-  }
-}
-
 variable "github_environment" {
-  description = "Only jobs that declare this GitHub environment (`environment: production` in the workflow) may deploy. It is added to the branch rule, not an alternative to it: both must hold. It lets you put protections on the deployment in GitHub (required reviewers, a deployment-branch rule) and have Google enforce that they were not skipped. Null drops this rule; github_branch must then be set."
+  description = "Only jobs that declare this GitHub environment (`environment: production` in the workflow) may deploy. It is added to the branch rule, not an alternative to it: both must hold. It lets you put protections on the deployment in GitHub (required reviewers, a deployment-branch rule) and have Google enforce that they were not skipped. Null drops this rule; the branch rule (the main branch, fixed in settings.tf) stays."
   type        = string
   default     = "production"
 
@@ -820,15 +395,10 @@ variable "github_environment" {
     condition     = var.github_environment == null || can(regex("^[A-Za-z0-9._-]+$", coalesce(var.github_environment, "x")))
     error_message = "github_environment must be an environment name with letters, digits, dots, hyphens and underscores only."
   }
-
-  validation {
-    condition     = var.github_environment != null || var.github_branch != null
-    error_message = "Set github_branch or github_environment (or both): a repository alone would let any branch, pull request or fork-triggered run deploy."
-  }
 }
 
 variable "workload_identity_pool_id" {
-  description = "The ID of the Workload Identity pool: 4 to 32 lower-case letters, digits and hyphens, starting and ending with a letter or digit, and not starting with gcp- (Google reserves that prefix). Pool IDs are global to the project and, once deleted, cannot be reused for 30 days (the pool can be restored instead). Share one pool between applications in a project by leaving this alone and giving each its own provider id."
+  description = "The ID of the Workload Identity pool: 4 to 32 lower-case letters, digits and hyphens, starting and ending with a letter or digit, and not starting with gcp- (Google reserves that prefix). Pool IDs are global to the project and, once deleted, cannot be reused for 30 days (the pool can be restored instead). A second deployment of this module in the same project needs a pool ID of its own (the module creates the pool), which is why this one is still a variable while the provider ID inside it is fixed (settings.tf)."
   type        = string
   default     = "github"
 
@@ -843,18 +413,3 @@ variable "workload_identity_pool_id" {
   }
 }
 
-variable "workload_identity_provider_id" {
-  description = "The ID of the provider inside the pool (the GitHub Actions identity provider). Same rules (including no gcp- prefix) and 30-day reuse delay as the pool."
-  type        = string
-  default     = "github-actions"
-
-  validation {
-    condition     = can(regex("^[a-z0-9][a-z0-9-]{2,30}[a-z0-9]$", var.workload_identity_provider_id))
-    error_message = "workload_identity_provider_id must be 4 to 32 characters: lower-case letters, digits and hyphens, starting and ending with a letter or digit."
-  }
-
-  validation {
-    condition     = !can(regex("^gcp-", var.workload_identity_provider_id))
-    error_message = "workload_identity_provider_id must not start with \"gcp-\": Google reserves that prefix for its own providers and refuses it."
-  }
-}

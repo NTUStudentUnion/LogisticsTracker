@@ -14,7 +14,7 @@ locals {
   migrate_job_name = "${var.name}-migrate"
   worker_job_name  = "${var.name}-worker"
 
-  labels = merge({ app = var.name, managed-by = "terraform" }, var.labels)
+  labels = merge({ app = var.name, managed-by = "terraform" }, local.extra_labels)
 }
 
 # --- Addresses ----------------------------------------------------------------------------------
@@ -26,7 +26,7 @@ locals {
   default_service_host = "${local.service_name}-${local.project_number}.${var.region}.run.app"
 
   # The pipeline reaches a new revision, before it takes traffic, at the tag's address.
-  candidate_service_host = "${var.candidate_tag}---${local.default_service_host}"
+  candidate_service_host = "${local.candidate_tag}---${local.default_service_host}"
 
   # The address people use: an explicit one, else the custom domain, else the run.app address.
   public_base_url = trimsuffix(
@@ -47,7 +47,7 @@ locals {
   allowed_hosts = distinct(concat(
     [local.public_host, local.default_service_host, local.candidate_service_host],
     var.custom_domain == null ? [] : [var.custom_domain],
-    var.extra_allowed_hosts,
+    local.extra_allowed_hosts,
   ))
 }
 
