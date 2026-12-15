@@ -142,12 +142,16 @@ def test_with_links_off_the_address_is_written_out_and_nothing_points_at_the_sit
         # zero-width spaces, so it is not recognised as one either; it still reads as the address.
         assert "://" not in body
         assert "logistics.example.org" not in body
-        assert "logistics.example.org/loans/1" in body.replace("​", "")
+        # The site is named once, with no path: NTU's filter dropped a message naming the loan's
+        # page and the settings page, and delivered it without them.
+        visible = body.replace("​", "")
+        assert visible.count("logistics.example.org") == 1
+        assert "/loans/1" not in visible and "/settings" not in visible
     assert re.findall(r'<img src="([^"]*)"', row.body_html) == ["cid:logistics-tracker-banner"]
     assert "href=" not in row.body_html.replace('href="mailto:', "")
     text = row.body_text.replace("​", "")
-    assert "Open loan: type logistics.example.org/loans/1 into your browser" in text
-    assert "Change which emails you receive: logistics.example.org/settings/notifications" in text
+    assert "Open loan: type logistics.example.org into your browser" in text
+    assert "You can change which emails you receive in your notification settings." in text
 
 
 def test_written_address_breaks_each_dot_of_the_host_name_only():

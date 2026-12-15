@@ -30,8 +30,11 @@ GPL (`assets/LICENSE.md`).
 
 **Links in emails** (`EMAIL_LINKS`, default true; Terraform's `email_links`). The layout has the banner (linked to
 the site), a button and a link to the notification settings. With `EMAIL_LINKS` false the layout links to nothing
-on the site: the button becomes "Open loan: type logistics.ntusu.org/loans/1 into your browser", the settings link
-is written out the same way, and the banner is not a link (a `mailto:` link to the OSC address stays).
+on the site: the button becomes "View your loan: type logistics.ntusu.org into your browser" (the site's address
+once, **with no path**, whatever page the action names), the settings link becomes the words "your notification
+settings" with no address, and the banner is not a link (a `mailto:` link to the OSC address stays). NTU's tenant
+dropped a loan approval that named `.../loans/1` and `.../settings/notifications` and delivered the same email
+naming only `logistics.ntusu.org`; the reference in the email (`LN-00001`) is how the reader finds the record.
 `written_address` drops the scheme and puts an invisible zero-width space before each dot of the host name, so
 neither a mail filter nor a mail program takes it for an address. It exists because Microsoft 365 put every email
 that linked to the newly created `logistics.ntusu.org` in Junk, or out of sight in NTU's tenant, while the same

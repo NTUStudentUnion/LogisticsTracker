@@ -6,10 +6,10 @@
 {% endfor %}{% endif %}{% for note in content.notes %}
 {{ note }}
 {% endfor %}{% if content.action_url %}
-{% if links %}{{ content.action_label }}: {{ content.action_url }}{% else %}{{ content.action_label }}: type {{ action_address }} into your browser{% endif %}
+{% if links %}{{ content.action_label }}: {{ content.action_url }}{% else %}{{ content.action_label }}: type {{ site_address }} into your browser{% endif %}
 {% endif %}
 --
 {{ organisation }} - Logistics Tracker{% if operations_email %}
 Questions? Contact the Operations Support Committee: {{ operations_email }}{% endif %}{% if show_preferences %}
-Change which emails you receive: {% if links %}{{ settings_url }}{% else %}{{ settings_address }}{% endif %}{% endif %}
+{% if links %}Change which emails you receive: {{ settings_url }}{% else %}You can change which emails you receive in your notification settings.{% endif %}{% endif %}
 {% endautoescape %}

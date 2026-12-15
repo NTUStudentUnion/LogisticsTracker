@@ -332,7 +332,12 @@ that Outlook.com delivered. Test messages sent straight to an NTU mailbox (`aws 
 each) found the cause: plain notes from `logistics@ntusu.org` arrived, also with the site's address written out;
 "Sign in with your Microsoft account" alone sent one to Junk; and with "You have been invited" and a "Sign in"
 button as well, nothing arrived at all. So no email asks people to sign in or mentions Microsoft
-(`backend/apps/accounts/emails.py`). Test a new kind of email on an NTU mailbox the same way before relying on it.
+(`backend/apps/accounts/emails.py`). The other emails then failed too, and one loan approval narrowed it down: it
+was dropped while it named `logistics.ntusu.org/loans/1` and `.../settings/notifications`, and delivered once it
+named only `logistics.ntusu.org`. So with links off an email names the site once, with no path. Bursts are not
+the cause (the same emails three minutes apart failed alike). Test a new kind of email on an NTU mailbox the same
+way before relying on it, a few at a time: every message NTU's filter drops counts against the sender for a while
+(after about sixty test messages in an hour, emails that had arrived stopped arriving).
 
 (The application used to be able to send through Microsoft Graph as well; that was removed on 15 Dec 2026. **If you
 granted the app registration the `Mail.Send` application permission for it, remove that permission** (API

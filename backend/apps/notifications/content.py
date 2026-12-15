@@ -76,10 +76,11 @@ def render(content: EmailContent, *, category_key: str | None, to_user: bool) ->
         "show_preferences": bool(category_key) and to_user,
         "banner_cid": BANNER_CID,
         "app_url": link("/"),
-        # With links off, the addresses are written out instead (written_address).
+        # With links off, the site's address is written out once (written_address), with no path,
+        # and the settings line names no address: NTU's mail filter dropped a message that named a
+        # page (`.../loans/1`) and the settings page, and delivered the same message without them.
         "links": settings.EMAIL_LINKS,
-        "action_address": written_address(content.action_url) if content.action_url else "",
-        "settings_address": written_address(link("/settings/notifications")),
+        "site_address": written_address(link("/")),
     }
     return (
         render_to_string("notifications/email.txt", context),

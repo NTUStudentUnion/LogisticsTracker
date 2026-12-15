@@ -51,7 +51,7 @@
           {% if content.action_url %}
           <tr>
             <td style="padding:12px 28px 28px;">
-              {% if links %}<a href="{{ content.action_url }}" style="display:inline-block;background:#86090f;color:#ffffff;font-weight:700;font-size:15px;text-decoration:none;padding:12px 22px;border-radius:6px;">{{ content.action_label }}</a>{% else %}<p style="margin:0;font-size:15px;line-height:1.5;color:#232222;"><strong>{{ content.action_label }}:</strong> type <strong style="color:#171b60;">{{ action_address }}</strong> into your browser.</p>{% endif %}
+              {% if links %}<a href="{{ content.action_url }}" style="display:inline-block;background:#86090f;color:#ffffff;font-weight:700;font-size:15px;text-decoration:none;padding:12px 22px;border-radius:6px;">{{ content.action_label }}</a>{% else %}<p style="margin:0;font-size:15px;line-height:1.5;color:#232222;"><strong>{{ content.action_label }}:</strong> type <strong style="color:#171b60;">{{ site_address }}</strong> into your browser.</p>{% endif %}
             </td>
           </tr>
           {% endif %}
@@ -59,7 +59,7 @@
             <td style="padding:18px 28px;background:#f8f8fb;border-top:1px solid #ececf3;font-size:12px;line-height:1.5;color:#555;">
               {{ organisation }} &middot; Logistics Tracker
               {% if operations_email %}<br>Questions? Contact the Operations Support Committee at <a href="mailto:{{ operations_email }}" style="color:#171b60;">{{ operations_email }}</a>.{% endif %}
-              {% if show_preferences %}<br>You can change which emails you receive in {% if links %}<a href="{{ settings_url }}" style="color:#171b60;">your notification settings</a>{% else %}your notification settings ({{ settings_address }}){% endif %}.{% endif %}
+              {% if show_preferences %}<br>You can change which emails you receive in {% if links %}<a href="{{ settings_url }}" style="color:#171b60;">your notification settings</a>{% else %}your notification settings{% endif %}.{% endif %}
             </td>
           </tr>
         </table>
