@@ -292,6 +292,23 @@ and SES, nothing in Terraform):
 A message's verdicts can be read from a copy sent to an SES-received address: the stored message carries an
 `Authentication-Results` header (`spf=pass`, `dkim=pass header.i=@DOMAIN`, `dmarc=pass`).
 
+**What the recipient's server said** is recorded once the identity has a default configuration set whose event
+destination is EventBridge, with a rule (`source: aws.ses`) that writes to a CloudWatch Logs group: each message
+then logs `Email Sent`, and `Email Delivered` with the receiving server's reply (`250 ... Queued mail for delivery`
+from Microsoft 365) or `Email Bounced` with the reason. The owner's account has this as configuration set
+`ntusu-org-events` and log group `/aws/events/ses-ntusu-org` (90 days). **A configuration set is a resource the
+sending user must be allowed to use**: once one is the identity's default, a policy that grants
+`ses:SendRawEmail` on the identity alone fails every message with `554 Access denied ... on resource
+...:configuration-set/NAME`, which the outbox records as a failed attempt. Grant both ARNs.
+
+**Accepted is not delivered.** `Email Delivered` means the recipient's server took the message; a Microsoft 365
+tenant can still put it in Junk Email or quarantine. Invitations to NTU (`e.ntu.edu.sg`) were accepted and never
+reached the inbox (15 Dec 2026): a message that asks people to sign in with their Microsoft account, from a domain
+with no history, is what Microsoft's phishing filter looks for, and a message it quarantines as high-confidence
+phishing is shown neither to the recipient nor in Junk. Only the tenant's administrators can see and release it
+(message trace by recipient or by the `InternalId` in the `250` reply) and allow the sender (Tenant Allow/Block
+List, for `ntusu.org`).
+
 (The application used to be able to send through Microsoft Graph as well; that was removed on 15 Dec 2026. **If you
 granted the app registration the `Mail.Send` application permission for it, remove that permission** (API
 permissions on the app registration), and any Exchange Online application access policy made for it: nothing uses
