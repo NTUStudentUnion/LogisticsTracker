@@ -56,6 +56,8 @@ people holding it.
 | `ops_alerts` (`notifications.ops`) | on | `stock.low`, `loan.return_problem` |
 | `ops_digest` (`notifications.ops`) | on | `ops.digest` (weekly; skipped on a quiet week) |
 
+**Telegram gets a copy of every one of these** (`apps/telegram/notify.py`, `backend/apps/telegram/AGENTS.md`, "Notifications on Telegram"): `service.send` hands the same content to `telegram.notify.mirror`, which queues a short summary for each recipient who linked Telegram and has not switched that category off *for Telegram* (a separate, per-category choice that defaults to on; transactional mail is not mirrored). The Telegram outbox (`TelegramMessage`) is delivered by the same worker pass, after the email; a failure there fails the run but never stops the email. There is no event or category of its own: add an event the way the next paragraphs say and it reaches Telegram too, **as a summary with only the rows on the whitelist** (`notify.SAFE_LABELS`): a new row label is left out of Telegram until someone adds it there on purpose.
+
 Jobs: `loan-reminders`, `storage-reminders`, `ops-digest`, and the daily housekeeping jobs (below). Staff who record a loan or storage entry
 on a committee's behalf are not emailed as the borrower; the contact and (if a member of the
 committee) the requester are.
@@ -69,8 +71,10 @@ longer than the longest reminder window an administrator can set (90 days) on pu
 reminder that already went is what stops it being queued twice, so it must outlive the time in which the
 reminder could be considered again. Failed mail is kept longer because it is the evidence when someone says
 they never heard. The other daily housekeeping jobs are `housekeeping-sessions` (`apps/core/jobs.py`: expired
-sessions), `housekeeping-oauth` (`apps/accounts/jobs.py`: see that app's `AGENTS.md`) and `housekeeping-rate-limits`
-(`apps/mcp/jobs.py`: request-limit counters untouched for a day, see `backend/apps/mcp/AGENTS.md`). They share
+sessions), `housekeeping-oauth` (`apps/accounts/jobs.py`: see that app's `AGENTS.md`), `housekeeping-rate-limits`
+(`apps/mcp/jobs.py`: request-limit counters untouched for a day, see `backend/apps/mcp/AGENTS.md`) and
+`housekeeping-telegram` (`apps/telegram/jobs.py`: the Telegram outbox on the same 120 and 180 days, and expired codes,
+confirmations, conversations and update ids, see `backend/apps/telegram/AGENTS.md`). They share
 `apps.core.housekeeping.delete_in_batches`: **batches of 1,000 rows, at most 20 batches (20,000 rows) of one
 kind per run**, the remainder goes at the next run, and the filter is applied again to each batch, so a job is
 idempotent, never one huge `DELETE`, and safe to run again after a killed pass. Each runs inside the scheduler's

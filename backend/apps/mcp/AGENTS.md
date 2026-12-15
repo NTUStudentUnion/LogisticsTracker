@@ -272,6 +272,8 @@ A success has one `content` item (compact JSON text, UTF-8 not escaped) and the 
    notes in this file (and the permission codes in `backend/AGENTS.md`) if the tool adds a concept, and add the tool to the tables in `docs/mcp.md` ("What the
    assistant can and cannot do") and the tool counts in its "Who can use it" table if they change.
 
+**The Telegram bot runs these tools too** (`apps/telegram/principal.py`): `TelegramPrincipal` stands in for an `AccessToken` (the owner's *current* role, narrowed to the read-only codes for a read account, the person's own choice) and `registry.ToolContext.via` uses its `via_label` (`Telegram: <id>`) instead of `MCP: <name> (<prefix>)`. So a new tool is a new thing the bot *could* do, but the bot only calls the tools its commands name (`backend/apps/telegram/AGENTS.md`). The same rule that offers or hides a tool to a key (`registry.refusal`) decides for the bot, and there is still no tool for people, roles, settings, keys or the audit log.
+
 There is deliberately **no tool for managing access keys**: keys are made and revoked in the web app by
 a signed-in person (a test checks no tool name mentions them), so an assistant cannot widen its own
 access.

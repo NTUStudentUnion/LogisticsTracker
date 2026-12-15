@@ -120,11 +120,16 @@ _keys: dict = {"set": None, "fetched": 0.0}
 
 def _fetch_keys() -> PyJWKSet:
     try:
-        response = requests.get(JWKS_URL, timeout=TIMEOUT, stream=True)
-        raw = response.raw.read(MAX_RESPONSE_BYTES + 1, decode_content=True)
-        if response.status_code != 200 or len(raw) > MAX_RESPONSE_BYTES:
-            raise OidcError("keys_unavailable")
-        keys = PyJWKSet.from_json(raw.decode("utf-8"))
+        with requests.get(JWKS_URL, timeout=TIMEOUT, stream=True) as response:
+            if response.status_code != 200:
+                raise OidcError("keys_unavailable")
+            body, size = [], 0
+            for chunk in response.iter_content(8192):
+                size += len(chunk)
+                if size > MAX_RESPONSE_BYTES:  # far larger than any key set: not Telegram's answer
+                    raise OidcError("keys_unavailable")
+                body.append(chunk)
+        keys = PyJWKSet.from_json(b"".join(body).decode("utf-8"))
     except OidcError:
         raise
     except Exception as exc:  # network, JSON, a key we cannot read: all the same to the person

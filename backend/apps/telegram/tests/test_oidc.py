@@ -348,6 +348,16 @@ class TestTheReturn:
         responses.add(responses.GET, oidc.JWKS_URL, status=500)
         self.assert_refused(return_to_site(client, query), "keys_unavailable")
 
+    @responses.activate
+    def test_an_enormous_key_document_is_refused_unread(self, member):
+        client = session_client(member)
+        query, _ = begin(client)
+        responses.add(
+            responses.POST, oidc.TOKEN_URL, json={"id_token": id_token(nonce=query["nonce"])}
+        )
+        responses.add(responses.GET, oidc.JWKS_URL, body=b"x" * (oidc.MAX_RESPONSE_BYTES + 10))
+        self.assert_refused(return_to_site(client, query), "keys_unavailable")
+
     def test_the_bot_being_off_sends_the_person_back_with_a_reason(self, member, settings):
         settings.TELEGRAM_ENABLED = False
         response = session_client(member).get(CALLBACK, {"code": "c", "state": "s"})
