@@ -237,6 +237,24 @@ describe("call", () => {
     expect(error.fields.name).toBe("This field is required.");
   });
 
+  it("keeps the body of an error that nests problems, such as one per row of a list", async () => {
+    const body = { users: { "1": { email: ["This email has already been registered."] } } };
+    const error = await refused(body);
+    expect(error.message).toBe("Some of the details need fixing.");
+    expect(error.body).toEqual(body);
+    expect(error.fields).toEqual({});
+  });
+
+  it("still gives the messages of the flat fields beside nested ones", async () => {
+    const error = await refused({
+      send_invitations: ["Must be a valid boolean."],
+      users: [{ email: ["Enter a valid email address."] }],
+    });
+    expect(error.message).toBe("Send invitations: Must be a valid boolean.");
+    expect(error.fields).toEqual({ send_invitations: "Must be a valid boolean." });
+    expect(error.body?.users).toEqual([{ email: ["Enter a valid email address."] }]);
+  });
+
   it("returns the data when the request worked", async () => {
     await expect(call(Promise.resolve({ data: { ok: 1 }, response: new Response("{}") }))).resolves.toEqual({
       ok: 1,

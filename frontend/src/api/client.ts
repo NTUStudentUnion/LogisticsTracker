@@ -68,17 +68,25 @@ function describe(error: unknown, status: number): ApiError {
     const fields: Record<string, string> = {};
     for (const [key, value] of Object.entries(body)) {
       const text = Array.isArray(value)
-        ? value.map(String).join(" ")
+        ? value.filter((item) => typeof item === "string").join(" ")
         : typeof value === "string"
           ? value
           : "";
       if (text) fields[key] = text;
     }
-    if (Object.keys(fields).length > 0) {
-      const summary = Object.entries(fields)
-        .map(([key, text]) => (key === "non_field_errors" ? text : `${label(key)}: ${text}`))
-        .join(" ");
-      return new ApiError(status, summary, undefined, fields);
+    // A field that holds problems of its own, such as one per row of a list (`{ users: { "1": { email: [...] } } }`),
+    // has no single message. Its caller reads it from `body`, which is kept only for such errors.
+    const nested = Object.values(body).some(
+      (value) => value !== null && typeof value === "object" && !isMessages(value),
+    );
+    if (Object.keys(fields).length > 0 || nested) {
+      const summary =
+        Object.keys(fields).length > 0
+          ? Object.entries(fields)
+              .map(([key, text]) => (key === "non_field_errors" ? text : `${label(key)}: ${text}`))
+              .join(" ")
+          : "Some of the details need fixing.";
+      return new ApiError(status, summary, undefined, fields, nested ? body : undefined);
     }
   }
   if (status === 403) return new ApiError(status, "You do not have permission to do that.");
@@ -87,6 +95,11 @@ function describe(error: unknown, status: number): ApiError {
   if (status === 413) return new ApiError(status, "That file is too big to upload.");
   if (status >= 500) return new ApiError(status, "Something went wrong on the server. Please try again.");
   return new ApiError(status, "The request could not be completed.");
+}
+
+/** A list of plain messages, which is how a single field's problems arrive. */
+function isMessages(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
 function label(key: string): string {

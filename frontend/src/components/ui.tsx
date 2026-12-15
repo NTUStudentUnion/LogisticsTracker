@@ -535,7 +535,8 @@ export function Modal({
   description?: string;
   children: ReactNode;
   footer?: ReactNode;
-  wide?: boolean;
+  /** `true` for a form of two columns; `"xl"` for one that holds a table. */
+  wide?: boolean | "xl";
   /** False for a dialog showing something that cannot be shown again: a stray click outside must not lose it. Escape and the Close button still close it. */
   closeOnOutsideClick?: boolean;
   /** A ref to the control that gets focus as the dialog opens, instead of the Close button (see `useRestoreFocus`). */
@@ -552,7 +553,7 @@ export function Modal({
           className={cn(
             "fixed top-1/2 left-1/2 z-50 max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto",
             "rounded-card border border-line bg-surface-raised p-6 text-ink shadow-xl",
-            wide ? "max-w-2xl" : "max-w-lg",
+            wide === "xl" ? "max-w-4xl" : wide ? "max-w-2xl" : "max-w-lg",
           )}
         >
           <div className="mb-4 flex items-start justify-between gap-4">

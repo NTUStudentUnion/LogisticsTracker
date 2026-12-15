@@ -76,6 +76,15 @@ export function useCommittees({ enabled = true }: { enabled?: boolean } = {}) {
   });
 }
 
+/** Every role, for the pickers on the Users page (the list is short and administrators change it rarely). */
+export function useRoles() {
+  return useQuery({
+    queryKey: ["roles"],
+    queryFn: () => call(api.GET("/api/v1/roles/")),
+    staleTime: 60_000,
+  });
+}
+
 export function useLocations() {
   return useQuery({
     queryKey: ["locations"],

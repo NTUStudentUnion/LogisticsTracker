@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { ApiError, api, call } from "@/api/client";
-import { useApiMutation, useCommittees } from "@/api/hooks";
+import { useApiMutation, useCommittees, useRoles } from "@/api/hooks";
 import { PAGE_SIZE, type User } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { CommitteeMultiPicker } from "@/components/pickers";
@@ -27,17 +27,11 @@ import {
 } from "@/components/ui";
 import { inviteNameHint } from "@/lib/displayName";
 import { formatDateTime } from "@/lib/format";
+import { PHONE_MAX_LENGTH, TELEGRAM_EXAMPLE, normaliseTelegram } from "@/lib/profile";
 import { useUrlState } from "@/lib/urlState";
+import { BulkInviteDialog } from "./BulkInviteDialog";
 
 const USER_KEYS = [["users"]];
-
-function useRoles() {
-  return useQuery({
-    queryKey: ["roles"],
-    queryFn: () => call(api.GET("/api/v1/roles/")),
-    staleTime: 60_000,
-  });
-}
 
 function UserDialog({ user, onClose }: { user: User | null; onClose: () => void }) {
   const roles = useRoles();
@@ -47,6 +41,7 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
     email: user?.email ?? "",
     display_name: user?.display_name ?? "",
     phone: user?.phone ?? "",
+    telegram: user?.telegram ?? "",
     role: user ? String(user.role) : "",
     committees: user?.committees ?? [],
     is_active: user?.is_active ?? true,
@@ -66,6 +61,7 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
         email: fields.email,
         display_name: fields.display_name,
         phone: fields.phone,
+        telegram: normaliseTelegram(fields.telegram),
         role: Number(fields.role),
         committees: fields.committees,
         is_active: fields.is_active,
@@ -145,7 +141,26 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
             </Select>
           </Field>
           <Field label="Phone" error={fieldError("phone")}>
-            <Input type="tel" value={fields.phone} onChange={(event) => set("phone", event.target.value)} />
+            <Input
+              type="tel"
+              value={fields.phone}
+              onChange={(event) => set("phone", event.target.value)}
+              maxLength={PHONE_MAX_LENGTH}
+            />
+          </Field>
+          <Field
+            label="Telegram"
+            hint={`Starts with @, for example ${TELEGRAM_EXAMPLE}.`}
+            error={fieldError("telegram")}
+          >
+            <Input
+              value={fields.telegram}
+              onChange={(event) => set("telegram", event.target.value)}
+              placeholder={TELEGRAM_EXAMPLE}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
           </Field>
         </div>
         <div>
@@ -191,6 +206,7 @@ export function UsersPage() {
       .filter(Boolean)
       .join(", ") || "–";
   const [editing, setEditing] = useState<User | "new" | null>(null);
+  const [addingMany, setAddingMany] = useState(false);
   const [withdrawing, setWithdrawing] = useState<User | null>(null);
 
   const users = useQuery({
@@ -232,7 +248,14 @@ export function UsersPage() {
       <PageHeader
         title="Users"
         subtitle="Only people listed here can sign in."
-        actions={<Button onClick={() => setEditing("new")}>Invite someone</Button>}
+        actions={
+          <>
+            <Button variant="secondary" onClick={() => setAddingMany(true)}>
+              Add many people
+            </Button>
+            <Button onClick={() => setEditing("new")}>Invite someone</Button>
+          </>
+        }
       />
       <Card padded={false}>
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
@@ -290,6 +313,7 @@ export function UsersPage() {
                   <Th>Name</Th>
                   <Th>Role</Th>
                   <Th>Committees</Th>
+                  <Th>Contact</Th>
                   <Th>Last sign-in</Th>
                   <Th />
                 </tr>
@@ -304,6 +328,16 @@ export function UsersPage() {
                     </Td>
                     <Td>{user.role_name}</Td>
                     <Td className="max-w-56">{committeeNames(user)}</Td>
+                    <Td className="text-[13px]">
+                      {user.phone || user.telegram ? (
+                        <>
+                          {user.phone && <span className="block">{user.phone}</span>}
+                          {user.telegram && <span className="block">{user.telegram}</span>}
+                        </>
+                      ) : (
+                        <span className="text-ink-muted">–</span>
+                      )}
+                    </Td>
                     <Td className="whitespace-nowrap">
                       {!user.is_active ? (
                         <Badge tone="neutral">Deactivated</Badge>
@@ -349,6 +383,7 @@ export function UsersPage() {
         )}
       </Card>
       {editing && <UserDialog user={editing === "new" ? null : editing} onClose={() => setEditing(null)} />}
+      {addingMany && <BulkInviteDialog onClose={() => setAddingMany(false)} />}
       {withdrawing && (
         <ConfirmDialog
           title="Withdraw this invitation"
