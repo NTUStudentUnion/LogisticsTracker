@@ -2,10 +2,10 @@ import { Link, Navigate, Outlet, createBrowserRouter, useLocation } from "react-
 import { useAuth } from "@/auth/AuthContext";
 import { AppShell } from "@/layout/AppShell";
 import { Card, EmptyState, LinkButton } from "@/components/ui";
-import { needsDisplayName } from "@/lib/displayName";
-import { ChooseNamePage } from "@/pages/ChooseNamePage";
+import { needsProfileSetup } from "@/lib/profile";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { LoginPage } from "@/pages/LoginPage";
+import { WelcomePage } from "@/pages/WelcomePage";
 import { Providers } from "@/Providers";
 
 /** A route whose page is fetched on first visit, so the first load only carries the shell. */
@@ -21,8 +21,9 @@ function RequireAuth() {
     const next = location.pathname + location.search;
     return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />;
   }
-  // Invited without a name: they choose one first, and the page they asked for follows at the same address.
-  if (needsDisplayName(user)) return <ChooseNamePage user={user} />;
+  // A first visit (or a name that is only a guess): the welcome page comes first, and the page they asked for
+  // follows at the same address once it is saved.
+  if (needsProfileSetup(user)) return <WelcomePage user={user} />;
   return <Outlet />;
 }
 

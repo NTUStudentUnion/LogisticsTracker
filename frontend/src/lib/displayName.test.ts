@@ -1,19 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DISPLAY_NAME_MAX_LENGTH, displayNameProblem, inviteNameHint, needsDisplayName } from "./displayName";
-
-describe("needsDisplayName", () => {
-  it("asks only a signed-in person whose name is still a guess", () => {
-    expect(needsDisplayName({ display_name_confirmed: false })).toBe(true);
-    expect(needsDisplayName({ display_name_confirmed: true })).toBe(false);
-    expect(needsDisplayName(null)).toBe(false);
-    expect(needsDisplayName(undefined)).toBe(false);
-  });
-
-  it("never blocks an account the server says nothing about", () => {
-    expect(needsDisplayName({})).toBe(false);
-  });
-});
+import { DISPLAY_NAME_MAX_LENGTH, displayNameProblem, inviteNameHint } from "./displayName";
 
 describe("displayNameProblem", () => {
   it("accepts a name, trimmed", () => {
