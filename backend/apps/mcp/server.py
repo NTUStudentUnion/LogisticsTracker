@@ -20,6 +20,7 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
+from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -31,6 +32,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from apps import audit
 from apps.accounts.models import AccessToken
 from apps.core.exceptions import DomainError
+from apps.core.spa import FAVICON_SOURCE
 
 from . import registry, results, schemas
 from .protocol import INVALID_PARAMS, InvalidArguments, ProtocolError
@@ -40,6 +42,12 @@ logger = logging.getLogger(__name__)
 SERVER_NAME = "logistics-tracker"
 SERVER_TITLE = "NTUSU LogisticsTracker"
 SERVER_VERSION = "1.0.0"
+# The union's symbol, which the site also serves at /favicon.ico (`apps/core/spa.py`). Named in
+# `serverInfo.icons` (MCP 2025-11-25 and later) so a client shows it rather than guessing an icon
+# from the domain. Only on an https site: clients must accept https and data URIs, and may refuse
+# anything else.
+SERVER_ICON_PATH = FAVICON_SOURCE
+SERVER_ICON_SIZE = "648x648"  # the file's own size; test_server.py measures it
 
 INSTRUCTIONS = (
     "This server is the Logistics Tracker of the NTU Students' Union: the equipment the "
@@ -92,7 +100,20 @@ class McpServer:
         self.token = token
 
     def server_info(self) -> dict[str, Any]:
-        return {"name": SERVER_NAME, "title": SERVER_TITLE, "version": SERVER_VERSION}
+        info: dict[str, Any] = {
+            "name": SERVER_NAME,
+            "title": SERVER_TITLE,
+            "version": SERVER_VERSION,
+        }
+        if settings.PUBLIC_BASE_URL.startswith("https://"):
+            info["icons"] = [
+                {
+                    "src": settings.PUBLIC_BASE_URL + SERVER_ICON_PATH,
+                    "mimeType": "image/png",
+                    "sizes": [SERVER_ICON_SIZE],
+                }
+            ]
+        return info
 
     def instructions(self) -> str:
         return INSTRUCTIONS

@@ -43,6 +43,45 @@ def text_of(outcome) -> str:
     return outcome["content"][0]["text"]
 
 
+# --- Who the server says it is ------------------------------------------------------------------
+@pytest.mark.django_db
+def test_an_https_site_names_the_union_symbol_as_its_icon(make_server, member, settings):
+    settings.PUBLIC_BASE_URL = "https://logistics.example.edu.sg"
+    info = make_server(member).server_info()
+    assert info["name"] == "logistics-tracker"
+    assert info["icons"] == [
+        {
+            "src": "https://logistics.example.edu.sg/brand/ntusu-symbol-colour.png",
+            "mimeType": "image/png",
+            "sizes": ["648x648"],
+        }
+    ]
+
+
+def test_the_icon_size_is_the_files_own():
+    from pathlib import Path
+
+    from PIL import Image
+
+    from apps.mcp.server import SERVER_ICON_PATH, SERVER_ICON_SIZE
+
+    icon = (
+        Path(__file__).resolve().parents[4] / "frontend" / "public" / SERVER_ICON_PATH.lstrip("/")
+    )
+    if not icon.exists():
+        pytest.skip("frontend/ is not mounted here")
+    with Image.open(icon) as image:
+        assert f"{image.width}x{image.height}" == SERVER_ICON_SIZE
+
+
+@pytest.mark.django_db
+def test_a_plain_http_site_offers_no_icon_because_clients_may_refuse_it(
+    make_server, member, settings
+):
+    settings.PUBLIC_BASE_URL = "http://localhost:5173"
+    assert "icons" not in make_server(member).server_info()
+
+
 # --- Finding the tool and checking the arguments -----------------------------------------------
 @pytest.mark.django_db
 def test_an_unknown_tool_is_a_protocol_error_not_a_result(make_server, member):

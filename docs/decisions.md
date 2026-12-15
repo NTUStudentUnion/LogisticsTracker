@@ -334,6 +334,16 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   (steps as data, screenshots found by name) for the detail; the long explanation that used to sit in the
   card is in `docs/mcp.md`. The key dialog and the consent screen share one scope component so the two cannot
   drift apart.
+- **`/favicon.ico` is the union's symbol as it is, and the MCP server names it as its icon.** Claude showed
+  the connector with another site's icon (the apex domain `ntusu.org`'s), because `/favicon.ico` was answered
+  with the HTML shell and a `200`, so whatever looked for an icon there found none and fell back to the parent
+  domain. Django now serves the bytes of `/brand/ntusu-symbol-colour.png` (the icon `index.html` names; a test
+  holds the two equal) at `/favicon.ico` as `image/png`, and a missing one is a `404`, never the shell. No
+  `.ico` was made: the brand licence allows the logos only as they are, and browsers and favicon services read
+  a PNG. `serverInfo` also carries `icons` (MCP 2025-11-25 and later) with the same file's absolute address,
+  on an https site only, so a client that reads it need not guess from the domain. Which of the two Claude
+  uses is not documented; both are cheap and standard. Favicon services cache, so Claude may keep the old
+  icon for a while.
 - **The tutorial is one step at a time, and its Claude-side screenshots come from the owner.** The owner asked
   for a step-by-step tutorial rather than a long page, so each step has one instruction, a few sentences and one
   thing to look at, and the step is in the address (a reload, a shared link and the browser's Back button all

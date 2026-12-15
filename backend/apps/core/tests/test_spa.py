@@ -22,6 +22,7 @@ from apps.core import spa
 from apps.core.spa import (
     BACKEND,
     BACKEND_PREFIXES,
+    FAVICON_SOURCE,
     NO_OAUTH,
     NO_OAUTH_PATHS,
     NO_OAUTH_STARTS,
@@ -180,6 +181,41 @@ class TestAssets:
         assert response.status_code == 404
         assert b'id="root"' not in response.content
         assert "Cache-Control" not in response
+
+
+class TestTheFavicon:
+    """`/favicon.ico` is the union's symbol as it is, or a 404: never the shell (crawlers and
+    favicon services ask for it before reading the page; Claude showed another site's icon)."""
+
+    @pytest.fixture
+    def with_symbol(self, dist):
+        (dist / FAVICON_SOURCE.lstrip("/")).write_bytes(BRAND)
+        return dist
+
+    def test_it_is_the_symbol_byte_for_byte_as_a_png(self, with_symbol, spa_client):
+        response = spa_client.get("/favicon.ico")
+        assert response.status_code == 200
+        assert response["Content-Type"] == "image/png"
+        assert response.content == BRAND
+        assert response["ETag"] == spa_client.get(FAVICON_SOURCE)["ETag"]
+        assert response["X-Content-Type-Options"] == "nosniff"
+
+    def test_a_real_favicon_in_the_build_wins(self, with_symbol, spa_client):
+        (with_symbol / "favicon.ico").write_bytes(b"ICO")
+        response = Client().get("/favicon.ico")
+        assert response.content == b"ICO"
+        assert response["Content-Type"] == "image/x-icon"
+
+    @pytest.mark.parametrize("path", ["/favicon.ico", "/FAVICON.ICO"])
+    def test_without_the_symbol_it_is_a_404_never_the_shell(self, spa_client, path):
+        response = spa_client.get(path)
+        assert response.status_code == 404
+        assert b'id="root"' not in response.content
+
+    @pytest.mark.skipif(not FRONTEND_INDEX.exists(), reason="frontend/ is not mounted here")
+    def test_it_is_the_icon_the_page_names(self):
+        html = FRONTEND_INDEX.read_text(encoding="utf-8")
+        assert re.search(r'<link rel="icon"[^>]*href="([^"]+)"', html).group(1) == FAVICON_SOURCE
 
 
 class TestTheHeadersOnEveryKindOfFile:
