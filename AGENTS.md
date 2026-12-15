@@ -5,7 +5,9 @@ Logistics Tracker for the NTU Students' Union (NTUSU) Operations Support Committ
 
 > Keep the documentation current. When you change architecture, commands, conventions or the data
 > model, update the relevant file (this one, or the nested `AGENTS.md` of the area you changed, listed
-> in "Where the detail lives" below) in the same commit.
+> in "Where the detail lives" below) in the same commit. Where a document repeats a fact that lives in
+> code (tools, permission codes, email events, jobs, limits, the index below), a test compares the two:
+> see "Documents that must equal the code" in `backend/apps/core/AGENTS.md`.
 
 ## Where the detail lives (read this first)
 

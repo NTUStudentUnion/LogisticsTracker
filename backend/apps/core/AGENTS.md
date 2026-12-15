@@ -121,6 +121,32 @@ holds at most `workers x threads` of them: the arithmetic against Cloud SQL's `m
   variable, Terraform setting a name nothing reads, the code reading a new variable nobody provides: each fails).
   It cannot show that Google accepts any of it, only that the hand-written parts have not drifted apart.
 
+## Documents that must equal the code
+
+Each fact has one home, and where a document has to repeat it a test compares the two. They read the
+documents as text, by heading and table (never by line number), skip when only `backend/` is mounted (as
+`test_deploy_contract.py` does), and say which document, which heading and what to add or remove. Each also
+asserts that it found a plausible number of entries, so a renamed heading fails it instead of passing on
+nothing. Run them with the whole repository mounted (the command under "Serving the SPA from Django").
+
+| Fact | Home (the code) | Documents compared | Test |
+|---|---|---|---|
+| The assistant tools: names, read or change, permission, `destructive` | `apps/mcp/registry.py` (`REGISTRY`) | `backend/apps/mcp/AGENTS.md` "The tools"; `docs/mcp.md` "What the assistant can and cannot do" | `test_docs_mcp_tools.py` |
+| Permission codes, the read-only ones, the ones no tool needs | `apps/accounts/permissions.py`, the tool registry | `backend/AGENTS.md` "Permission codes" | `test_docs_permissions.py` |
+| Email categories (default, permission), the events under each, transactional mail, scheduled jobs and the daily housekeeping | `apps/notifications/catalog.py`, the `send(..., event=...)` calls (read with `ast`), the `@job` registry | `backend/apps/notifications/AGENTS.md` "Notifications" | `test_docs_notifications.py` |
+| Numbers the guides quote (photos per item, caption length, key and connection counts and lifetimes, request and reply sizes, page sizes, the request limit) | the constants in `apps/inventory/images.py`, `apps/accounts/`, `apps/core/limits.py`, `apps/mcp/` | root `AGENTS.md`, `docs/mcp.md`, the `mcp`, `core` and `inventory` guides | `test_docs_limits.py` |
+| The index of nested guides, and every relative link and backticked `backend/`, `frontend/`, `deploy/`, `docs/`, `.github/` path | the files themselves | every Markdown file (the history documents `docs/decisions.md` and `docs/verification.md` are exempt from the path check) | `test_docs_index.py` |
+
+**To add a comparison**: find the home (a registry, a constant, a decorator), write the document's list as a
+table under a stable heading, and use the helpers in `apps/core/tests/docs_support.py` (`section`, `tables`,
+`code_spans`, `difference`, `needs_repository`). Prefer asserting that a set read from the document equals a
+set read from the code. For a number in prose, add a `(document, constant, phrase)` line to `PHRASES` in
+`test_docs_limits.py`, with the phrase built from the constant; when a sentence is reworded, change its
+phrase with it. Check a new test by mutation: remove one entry from the document and see it fail with a message
+that says what to edit. **Not compared**: the environment variables, the Terraform inputs and the email
+transports (`test_deploy_contract.py` compares Terraform with the settings; nothing compares the documents'
+lists of them), and the frontend's own lists.
+
 ## Gotchas
 
 - **The SPA is only served when `SPA_DIST_DIR` is set, and it is read at start-up.** Rebuilding the frontend
