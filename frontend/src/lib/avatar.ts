@@ -10,8 +10,7 @@ export interface AvatarCommittee {
 }
 
 export type AvatarLabel =
-  | { kind: "committee"; label: string; committee: string }
-  | { kind: "person"; label: string };
+  { kind: "committee"; label: string; committee: string } | { kind: "person"; label: string };
 
 // Words that do not count when two committee names are compared or an acronym is made:
 // "Information and Technology Committee" and "Information Technology Committee" are the same committee.
