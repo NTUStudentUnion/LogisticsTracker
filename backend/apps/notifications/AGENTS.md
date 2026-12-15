@@ -14,6 +14,31 @@ Amazon SES on Google Cloud). The Microsoft Graph transport was removed on 15 Dec
 so a server that hangs costs the worker up to 20 seconds at each step of one message. Dedupe keys stop a
 reminder being queued twice.
 
+**The banner travels inside the email.** Every email is one layout (`content.py` renders
+`templates/notifications/email.{html,txt}`) that opens with a banner: the union's lockup, a divider and "LOGISTICS
+TRACKER" on one line in lettering that matches the lockup's own "NTU STUDENTS' UNION" (Poppins Bold, capitals as
+tall, the same spacing), white on a transparent background so that a mail program's dark mode can recolour the
+header cell's brand blue behind it (`assets/email-banner.png`, 963 by 192, shown at 321 by 64, which a test holds at three
+times the `<img>`'s size; drawn by `assets/make_banner.py`, which says how to run it again and prints the sizes to
+copy; the owner chose this layout from three on 15 Dec 2026, and the site draws the same banner in
+`frontend/src/components/BrandBanner.tsx`). The HTML names it `cid:logistics-tracker-banner`, and the SMTP transport puts the PNG beside
+the HTML as a `multipart/related` part with that Content-ID (`transports._WithBanner`), only for a message whose
+HTML names it, so mail queued before the banner existed goes out as it was. It is never loaded from the site: a
+test message whose only reference to the site was the logo as an image went to Junk just as a link did, and an
+embedded image is shown without the "download pictures" prompt. The banner is the union's proprietary mark, not
+GPL (`assets/LICENSE.md`).
+
+**Links in emails** (`EMAIL_LINKS`, default true; Terraform's `email_links`). The layout has the banner (linked to
+the site), a button and a link to the notification settings. With `EMAIL_LINKS` false the layout links to nothing
+on the site: the button becomes "Open loan: type logistics.ntusu.org/loans/1 into your browser", the settings link
+is written out the same way, and the banner is not a link (a `mailto:` link to the OSC address stays).
+`written_address` drops the scheme and puts an invisible zero-width space before each dot of the host name, so
+neither a mail filter nor a mail program takes it for an address. It exists because Microsoft 365 put every email
+that linked to the newly created `logistics.ntusu.org` in Junk, or out of sight in NTU's tenant, while the same
+email without the link reached the inbox (`deploy/gcp/README.md`, "Sending email"). It is a stopgap: switch it
+back on once a test message with a link reaches an Outlook inbox. Events never put an address in a paragraph or a
+note; the only addresses in an email are the action and the layout's own, which is what keeps the switch whole.
+
 Users choose **categories** in *Settings > Email notifications*; account emails (invitations) are
 transactional (`account.invited`) and cannot be switched off. A category with `required_permission` is only offered to
 people holding it.

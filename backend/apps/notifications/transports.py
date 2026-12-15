@@ -19,6 +19,7 @@ from django.core.mail import EmailMultiAlternatives
 
 from apps.core.models import SiteSettings
 
+from .content import BANNER_CID, banner_png
 from .models import EmailMessage
 
 logger = logging.getLogger(__name__)
@@ -64,10 +65,33 @@ class ConsoleTransport:
         )
 
 
+class _WithBanner(EmailMultiAlternatives):
+    """An email whose HTML part carries the banner it names as `cid:` (content.BANNER_CID).
+
+    The HTML part becomes multipart/related: the HTML, then the PNG with that Content-ID, which is
+    the structure mail programs expect for an image shown in the body rather than as an attachment.
+    """
+
+    def message(self, **kwargs):
+        msg = super().message(**kwargs)
+        html = next(part for part in msg.walk() if part.get_content_type() == "text/html")
+        html.add_related(
+            banner_png(),
+            maintype="image",
+            subtype="png",
+            cid=f"<{BANNER_CID}>",
+            disposition="inline",
+            filename="banner.png",
+        )
+        return msg
+
+
 class SmtpTransport:
     def send(self, message: EmailMessage) -> None:
         try:
-            email = EmailMultiAlternatives(
+            # Only mail rendered to name the banner gets it (rows queued before it existed do not).
+            names_banner = f"cid:{BANNER_CID}" in message.body_html
+            email = (_WithBanner if names_banner else EmailMultiAlternatives)(
                 subject=message.subject,
                 body=message.body_text,
                 from_email=_from_header(),

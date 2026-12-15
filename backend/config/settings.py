@@ -370,6 +370,22 @@ SMTP_PORT = env("SMTP_PORT")
 SMTP_USER = env("SMTP_USER", default="")
 SMTP_PASSWORD = env("SMTP_PASSWORD", default="")
 SMTP_USE_TLS = env("SMTP_USE_TLS")
+
+
+def _email_links() -> bool:
+    raw = env.str("EMAIL_LINKS", default="").strip().lower()
+    if not raw:
+        return True
+    if raw in _TRUE_WORDS | _FALSE_WORDS:
+        return raw in _TRUE_WORDS
+    raise ImproperlyConfigured(f"EMAIL_LINKS must be true or false, not {raw!r}.")
+
+
+# Whether emails link to the site. False writes its address out as text, which neither a mail filter
+# nor a mail program takes for a link: the stopgap while the site's address is too new to be trusted
+# and Microsoft 365 files mail that links to it as junk (deploy/gcp/README.md, "Sending email"). Set
+# it back to true once links no longer do that. (The banner is embedded either way.)
+EMAIL_LINKS = _email_links()
 WORKER_POLL_SECONDS = env("WORKER_POLL_SECONDS")
 
 # Django 6.1 "mailers": the SMTP connection used by the `smtp` transport (apps/notifications). The

@@ -65,6 +65,56 @@ def test_smtp_replies_go_to_the_operations_address(message):
     assert mail.outbox[0].reply_to == ["ops@example.org"]
 
 
+# --- SMTP: the banner travels inside the email -------------------------------------------------
+def test_smtp_puts_the_banner_the_html_names_beside_the_html(message):
+    from django.core import mail
+
+    from apps.notifications.content import BANNER_CID, banner_png
+
+    message.body_html = f'<p><img src="cid:{BANNER_CID}" alt=""></p>'
+    transports.SmtpTransport().send(message)
+    msg = mail.outbox[0].message()
+    assert [part.get_content_type() for part in msg.walk()] == [
+        "multipart/alternative",
+        "text/plain",
+        "multipart/related",
+        "text/html",
+        "image/png",
+    ]
+    image = next(part for part in msg.walk() if part.get_content_type() == "image/png")
+    assert image["Content-ID"] == f"<{BANNER_CID}>"
+    assert image.get_content_disposition() == "inline"
+    assert image.get_content() == banner_png()
+
+
+def test_the_banner_is_drawn_at_three_times_the_size_the_email_shows_it():
+    import re
+    from pathlib import Path
+
+    from apps.notifications.content import banner_png
+
+    template = (
+        Path(transports.__file__).with_name("templates") / "notifications" / "email.html"
+    ).read_text(encoding="utf-8")
+    tag = re.search(r'<img src="cid:[^>]*>', template).group(0)
+    shown = tuple(int(re.search(rf'{side}="(\d+)"', tag).group(1)) for side in ("width", "height"))
+    png = banner_png()
+    drawn = (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big"))
+    assert drawn == (shown[0] * 3, shown[1] * 3)
+    assert f"width:{shown[0]}px;height:{shown[1]}px" in tag
+    # Transparent (PNG colour type 6, RGBA), so a mail program's dark mode can change the colour
+    # behind it; the header cell supplies the brand blue.
+    assert png[25] == 6
+
+
+def test_smtp_leaves_mail_that_does_not_name_the_banner_as_it_was(message):
+    from django.core import mail
+
+    transports.SmtpTransport().send(message)
+    types = [part.get_content_type() for part in mail.outbox[0].message().walk()]
+    assert types == ["multipart/alternative", "text/plain", "text/html"]
+
+
 # --- SMTP: a display name is data, and must stay one name on one address ---------------------
 NAMES = [
     "Tan, Wei Ming",

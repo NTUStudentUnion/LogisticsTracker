@@ -12,10 +12,8 @@
       <td align="center">
         <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:8px;overflow:hidden;">
           <tr>
-            <td style="background:#171b60;padding:20px 28px;">
-              <a href="{{ app_url }}" style="text-decoration:none;">
-                <img src="{{ logo_url }}" alt="NTU Students' Union" height="44" style="display:block;height:44px;border:0;color:#ffffff;font-size:16px;font-weight:700;letter-spacing:.04em;">
-              </a>
+            <td bgcolor="#171b60" style="background:#171b60;padding:14px 22px;">
+              {% if links %}<a href="{{ app_url }}" style="text-decoration:none;">{% endif %}<img src="cid:{{ banner_cid }}" alt="NTU Students' Union, Logistics Tracker" width="321" height="64" style="display:block;width:321px;height:64px;border:0;color:#ffffff;font-size:16px;font-weight:700;letter-spacing:.04em;">{% if links %}</a>{% endif %}
             </td>
           </tr>
           <tr><td style="background:#86090f;height:4px;line-height:4px;font-size:0;">&nbsp;</td></tr>
@@ -53,7 +51,7 @@
           {% if content.action_url %}
           <tr>
             <td style="padding:12px 28px 28px;">
-              <a href="{{ content.action_url }}" style="display:inline-block;background:#86090f;color:#ffffff;font-weight:700;font-size:15px;text-decoration:none;padding:12px 22px;border-radius:6px;">{{ content.action_label }}</a>
+              {% if links %}<a href="{{ content.action_url }}" style="display:inline-block;background:#86090f;color:#ffffff;font-weight:700;font-size:15px;text-decoration:none;padding:12px 22px;border-radius:6px;">{{ content.action_label }}</a>{% else %}<p style="margin:0;font-size:15px;line-height:1.5;color:#232222;"><strong>{{ content.action_label }}:</strong> type <strong style="color:#171b60;">{{ action_address }}</strong> into your browser.</p>{% endif %}
             </td>
           </tr>
           {% endif %}
@@ -61,7 +59,7 @@
             <td style="padding:18px 28px;background:#f8f8fb;border-top:1px solid #ececf3;font-size:12px;line-height:1.5;color:#555;">
               {{ organisation }} &middot; Logistics Tracker
               {% if operations_email %}<br>Questions? Contact the Operations Support Committee at <a href="mailto:{{ operations_email }}" style="color:#171b60;">{{ operations_email }}</a>.{% endif %}
-              {% if show_preferences %}<br>You can change which emails you receive in <a href="{{ settings_url }}" style="color:#171b60;">your notification settings</a>.{% endif %}
+              {% if show_preferences %}<br>You can change which emails you receive in {% if links %}<a href="{{ settings_url }}" style="color:#171b60;">your notification settings</a>{% else %}your notification settings ({{ settings_address }}){% endif %}.{% endif %}
             </td>
           </tr>
         </table>

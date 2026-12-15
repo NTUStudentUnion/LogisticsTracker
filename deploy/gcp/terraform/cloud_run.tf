@@ -41,6 +41,7 @@ locals {
       SMTP_HOST          = var.smtp_host
       SMTP_PORT          = tostring(local.smtp_port)
       SMTP_USER          = var.smtp_username
+      EMAIL_LINKS        = tostring(var.email_links)
 
       # The worker job's full name, so that the web service can start it when mail is queued (blank, and so
       # left out, unless worker_on_demand). Built from the names, not read from the job, because the job

@@ -46,6 +46,7 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 # email_from_address      = "logistics@example.edu.sg"   # an address the SMTP service may send as
 # smtp_username           = "AKIAEXAMPLEEXAMPLE"
 # smtp_secret_placeholder = false   # only once the real password is in the secret
+# email_links             = false   # while mail that links to a new site address lands in junk
 
 # --- The AI assistant endpoint -----------------------------------------------------------------------------
 

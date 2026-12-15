@@ -7,6 +7,8 @@ the NTUSU brand and means no per-event template files.
 
 from dataclasses import dataclass, field
 from datetime import date
+from functools import cache
+from pathlib import Path
 
 from django.conf import settings
 from django.template.loader import render_to_string
@@ -31,6 +33,33 @@ def link(path: str) -> str:
     return f"{settings.PUBLIC_BASE_URL}{path}"
 
 
+# The banner at the top of every email travels inside the email (a multipart/related part that the
+# HTML names as cid:...), never as an address: a mail filter judges an image loaded from the site as
+# it judges a link to it, and mail programs show an embedded image without asking first.
+BANNER_CID = "logistics-tracker-banner"
+BANNER_PATH = Path(__file__).with_name("assets") / "email-banner.png"
+
+
+@cache
+def banner_png() -> bytes:
+    return BANNER_PATH.read_bytes()
+
+
+ZERO_WIDTH_SPACE = "​"
+
+
+def written_address(url: str) -> str:
+    """A URL as text that reads as the address but is not a link (for `EMAIL_LINKS` off).
+
+    The scheme is dropped and an invisible zero-width space goes before each dot of the host name,
+    so neither a mail filter nor a mail program recognises it as an address to link or to visit:
+    `https://logistics.ntusu.org/login` reads `logistics.ntusu.org/login`.
+    """
+    rest = url.split("://", 1)[-1]
+    host, slash, path = rest.partition("/")
+    return (host.replace(".", ZERO_WIDTH_SPACE + ".") + slash + path).rstrip("/")
+
+
 def fmt_date(value: date) -> str:
     """NTUSU house style for dates in emails: `3 Nov 2020`."""
     return f"{value.day} {value:%b} {value.year}"
@@ -45,8 +74,12 @@ def render(content: EmailContent, *, category_key: str | None, to_user: bool) ->
         "operations_email": site.operations_email,
         "settings_url": link("/settings/notifications"),
         "show_preferences": bool(category_key) and to_user,
-        "logo_url": link("/brand/ntusu-lockup-1-light.png"),
+        "banner_cid": BANNER_CID,
         "app_url": link("/"),
+        # With links off, the addresses are written out instead (written_address).
+        "links": settings.EMAIL_LINKS,
+        "action_address": written_address(content.action_url) if content.action_url else "",
+        "settings_address": written_address(link("/settings/notifications")),
     }
     return (
         render_to_string("notifications/email.txt", context),

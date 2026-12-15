@@ -312,6 +312,12 @@ variable "email_from_address" {
   }
 }
 
+variable "email_links" {
+  description = "Link to the site in emails (EMAIL_LINKS). False writes its address out as text instead of linking it: the stopgap while the site's address is too new to be trusted and Microsoft 365 files mail that links to it as junk (deploy/gcp/README.md, \"Sending email\"). Set it back to true, apply and deploy once a test message with a link reaches an Outlook inbox."
+  type        = bool
+  default     = true
+}
+
 variable "initial_admin_email" {
   description = "The email address invited as the first administrator when the migrate job finds no administrator (INITIAL_ADMIN_EMAIL). That person signs in with Microsoft and invites everyone else."
   type        = string

@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 import pytest
@@ -108,6 +109,56 @@ def test_send_queues_one_rendered_row_per_recipient(make_user):
         "notification settings"
         not in EmailMessage.objects.get(to_email="outsider@example.org").body_html
     )
+
+
+@pytest.mark.django_db
+def test_mail_links_to_the_site_by_default(make_user):
+    queue(service.recipients_for(make_user("m@example.com")))
+    row = EmailMessage.objects.get()
+    assert 'href="http://localhost:5173/loans/1"' in row.body_html
+    assert "Open loan: http://localhost:5173/loans/1" in row.body_text
+    # The banner travels inside the email, so the one image is named by Content-ID, not an address.
+    assert re.findall(r'<img src="([^"]*)"', row.body_html) == ["cid:logistics-tracker-banner"]
+
+
+@pytest.mark.django_db
+def test_with_links_off_the_address_is_written_out_and_nothing_points_at_the_site(
+    make_user, settings
+):
+    settings.EMAIL_LINKS = False
+    settings.PUBLIC_BASE_URL = "https://logistics.example.org"
+    content = EmailContent(
+        subject="Your loan was approved",
+        heading="Loan approved",
+        action_label="Open loan",
+        action_url="https://logistics.example.org/loans/1",
+    )
+    service.send(
+        "loan_updates", service.recipients_for(make_user("m@example.com")), content, event="x"
+    )
+    row = EmailMessage.objects.get()
+    for body in (row.body_html, row.body_text):
+        # No address a filter could visit: no scheme, and the host name is broken by invisible
+        # zero-width spaces, so it is not recognised as one either; it still reads as the address.
+        assert "://" not in body
+        assert "logistics.example.org" not in body
+        assert "logistics.example.org/loans/1" in body.replace("​", "")
+    assert re.findall(r'<img src="([^"]*)"', row.body_html) == ["cid:logistics-tracker-banner"]
+    assert "href=" not in row.body_html.replace('href="mailto:', "")
+    text = row.body_text.replace("​", "")
+    assert "Open loan: type logistics.example.org/loans/1 into your browser" in text
+    assert "Change which emails you receive: logistics.example.org/settings/notifications" in text
+
+
+def test_written_address_breaks_each_dot_of_the_host_name_only():
+    from apps.notifications.content import written_address
+
+    zw = "​"
+    assert written_address("https://logistics.ntusu.org/login") == (
+        f"logistics{zw}.ntusu{zw}.org/login"
+    )
+    assert written_address("https://logistics.ntusu.org/") == f"logistics{zw}.ntusu{zw}.org"
+    assert written_address("https://a.example/x.y") == f"a{zw}.example/x.y"
 
 
 @pytest.mark.django_db

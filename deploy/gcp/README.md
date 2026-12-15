@@ -319,6 +319,14 @@ reputation, not by the sender: recipients marking the mail "Not junk", Microsoft
 and for a tenant (NTU) its administrators submitting it as a false positive in Microsoft Defender and allowing both
 the URL (`logistics.ntusu.org/*`) and the sender (`ntusu.org`) in the Tenant Allow/Block List.
 
+**Until then, `email_links = false`** (apply, then deploy; it reaches the service and the jobs as `EMAIL_LINKS`)
+makes every email write the site's address out as text instead of linking it (`backend/apps/notifications/AGENTS.md`,
+"Links in emails"). The same day's test with the address written out that way reached the Outlook inbox; one that
+also showed the logo as an image loaded from the site went to Junk, which is why the email banner is embedded in
+the message instead of loaded from anywhere. To find out whether links are safe again, send yourself a
+message with the address as a link (`aws sesv2 send-email` to an Outlook.com mailbox) and look where it lands;
+when it reaches the inbox, set `email_links = true`, apply and deploy.
+
 (The application used to be able to send through Microsoft Graph as well; that was removed on 15 Dec 2026. **If you
 granted the app registration the `Mail.Send` application permission for it, remove that permission** (API
 permissions on the app registration), and any Exchange Online application access policy made for it: nothing uses
