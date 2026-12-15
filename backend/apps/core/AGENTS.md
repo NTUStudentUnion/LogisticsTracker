@@ -123,6 +123,13 @@ holds at most `workers x threads` of them: the arithmetic against Cloud SQL's `m
   service and the jobs run as the accounts those lists assume. Checked by mutation (the liveness default back to `/`, a workflow reading an unprinted
   variable, Terraform setting a name nothing reads, the code reading a new variable nobody provides: each fails).
   It cannot show that Google accepts any of it, only that the hand-written parts have not drifted apart.
+- The Terraform module's inputs (`apps/core/tests/test_terraform_inputs_documented.py`, no database; skipped in the dev
+  `api` container like the contract test): the `variable` names of `deploy/gcp/terraform/variables.tf` must equal the
+  inputs in the tables of that directory's `README.md` (between "Inputs" and "Outputs") and the `name = value` lines,
+  active or commented out, of `terraform.tfvars.example`, and the variables without a default must be exactly
+  `project_id`, `github_repository` and `smtp_host`, which both guides name. Adding, renaming or removing an input
+  means changing all three. Checked by mutation (a README row removed, an example line removed, a stale name added
+  to the example, a variable added to `variables.tf` alone: each fails with the names that differ).
 
 ## Documents that must equal the code
 
@@ -146,9 +153,9 @@ table under a stable heading, and use the helpers in `apps/core/tests/docs_suppo
 set read from the code. For a number in prose, add a `(document, constant, phrase)` line to `PHRASES` in
 `test_docs_limits.py`, with the phrase built from the constant; when a sentence is reworded, change its
 phrase with it. Check a new test by mutation: remove one entry from the document and see it fail with a message
-that says what to edit. **Not compared**: the environment variables, the Terraform inputs and the email
-transports (`test_deploy_contract.py` compares Terraform with the settings; nothing compares the documents'
-lists of them), and the frontend's own lists.
+that says what to edit. **Not compared here**: the environment variables (`test_deploy_contract.py` compares Terraform with the
+settings; nothing compares the documents' lists of them), the Terraform inputs (they have their own test,
+`test_terraform_inputs_documented.py`, above) and the frontend's own lists.
 
 ## Gotchas
 
