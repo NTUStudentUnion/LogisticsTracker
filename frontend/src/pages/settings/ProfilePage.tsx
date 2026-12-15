@@ -20,7 +20,10 @@ export function ProfilePage() {
   if (!user) return null;
   return (
     <>
-      <PageHeader title="Your profile" subtitle="Your name and email come from your Microsoft account." />
+      <PageHeader
+        title="Your profile"
+        subtitle="Your email comes from your Microsoft account. Your name is yours to choose."
+      />
       <div className="max-w-3xl space-y-6">
         <Card>
           <form
