@@ -4,6 +4,7 @@ import { Bell, LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserRound, X } from 
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
+import { AccountAvatar } from "@/components/AccountAvatar";
 import { Logo } from "@/components/Logo";
 import { cn } from "@/components/ui";
 import { MasterSearch } from "./MasterSearch";
@@ -117,12 +118,7 @@ function UserMenu() {
         aria-label={`Account: ${user.display_name}`}
         className="rounded-full p-1 text-sidebar-ink hover:bg-sidebar-active focus-visible:outline-sidebar-ink"
       >
-        <span
-          aria-hidden
-          className="grid size-8 place-items-center rounded-full border border-sidebar-ink-muted bg-sidebar-active font-semibold"
-        >
-          {user.display_name.slice(0, 1).toUpperCase()}
-        </span>
+        <AccountAvatar user={user} />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content

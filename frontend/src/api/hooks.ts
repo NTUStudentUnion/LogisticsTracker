@@ -66,11 +66,13 @@ export function useApiMutation<R, V = void>(
 // Small lists that rarely change, so they are cached for a while.
 const REFERENCE_STALE = 5 * 60 * 1000;
 
-export function useCommittees() {
+/** `enabled: false` waits; the account avatar asks only for a committee account. */
+export function useCommittees({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ["committees"],
     queryFn: () => call(api.GET("/api/v1/committees/")),
     staleTime: REFERENCE_STALE,
+    enabled,
   });
 }
 

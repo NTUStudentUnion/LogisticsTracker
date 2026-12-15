@@ -147,7 +147,10 @@ The layout follows a cloud console: a header in `sidebar` blue across the top, t
 and each page on a `canvas` panel with a rounded top-left corner.
 
 - **Header.** From the left: the menu button, the logo (the `light` lockup, a link home) with "Logistics
-  Tracker" from `sm` up, the search in the middle, then the bell and the account menu (the person's initial;
+  Tracker" from `sm` up, the search in the middle, then the bell and the account menu (`AccountAvatar`: the
+  first letter of the person's name without the "#" that wraps NTU account names, or for a committee account
+  such as "#Students' Union-Information Technology Committee Chairperson#" its committee's code, from the
+  committee list by full name or else the acronym; the rules are `lib/avatar.ts`;
   it holds their name, email and role, My profile, Email notifications and Sign out). On a desktop the menu
   button collapses the sidebar; below `lg` it opens the drawer.
 - **Sidebar.** The entries are `MAIN_NAV` and `ADMIN_NAV` in `layout/navigation.ts`, each gated by `anyOf`
