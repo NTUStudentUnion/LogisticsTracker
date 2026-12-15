@@ -173,7 +173,12 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   email with neither reached the inbox. So the banner travels inside the message (`multipart/related`, `cid:`),
   which is also the better design (no "download pictures" prompt), and `EMAIL_LINKS=false` writes addresses out
   with zero-width spaces in the host name until links stop being penalised; rewording was tried first and changed
-  nothing. The banner is the owner's design choice (lockup, rule, "LOGISTICS TRACKER" on one line, lettering
+  nothing on Outlook.com. NTU's own tenant was stricter: with all that done it still dropped the invitation, and
+  tests sent to an NTU mailbox found the sign-in framing was its trigger: "Sign in with your Microsoft account"
+  alone sent a plain note to Junk, and "You have been invited" and a "Sign in" button stacked on top until
+  nothing arrived (removing any one of them was not enough). The invitation now says "Your access to the NTUSU
+  Logistics Tracker", with an "Open the Logistics Tracker" action and no mention of Microsoft, and reached the
+  inbox; the sign-in page says which account to use. The banner is the owner's design choice (lockup, rule, "LOGISTICS TRACKER" on one line, lettering
   matched to the lockup's), and the sign-in and consent pages show the same banner as an SVG.
 - Dark mode keeps the choice on the account and mirrors it in localStorage, with the account winning, so
   it follows people between devices yet the sign-in page and first paint need no server round trip.

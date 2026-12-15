@@ -91,7 +91,7 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
       description={
         user
           ? undefined
-          : "They are emailed a link. Only people invited here can sign in, using their Microsoft account."
+          : "They are emailed to say they have access. Only people invited here can sign in, using their Microsoft account."
       }
       footer={
         <>

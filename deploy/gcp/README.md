@@ -327,6 +327,13 @@ the message instead of loaded from anywhere. To find out whether links are safe 
 message with the address as a link (`aws sesv2 send-email` to an Outlook.com mailbox) and look where it lands;
 when it reaches the inbox, set `email_links = true`, apply and deploy.
 
+**NTU's tenant judges the wording too.** With links off and the banner embedded, NTU still dropped the invitation
+that Outlook.com delivered. Test messages sent straight to an NTU mailbox (`aws sesv2 send-email`, one change
+each) found the cause: plain notes from `logistics@ntusu.org` arrived, also with the site's address written out;
+"Sign in with your Microsoft account" alone sent one to Junk; and with "You have been invited" and a "Sign in"
+button as well, nothing arrived at all. So no email asks people to sign in or mentions Microsoft
+(`backend/apps/accounts/emails.py`). Test a new kind of email on an NTU mailbox the same way before relying on it.
+
 (The application used to be able to send through Microsoft Graph as well; that was removed on 15 Dec 2026. **If you
 granted the app registration the `Mail.Send` application permission for it, remove that permission** (API
 permissions on the app registration), and any Exchange Online application access policy made for it: nothing uses

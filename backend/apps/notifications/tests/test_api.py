@@ -102,7 +102,13 @@ def test_inviting_a_user_queues_a_transactional_invitation(make_user, api_client
     assert response.status_code == 201
     invite = EmailMessage.objects.get(to_email="new@example.com")
     assert invite.event == "account.invited" and invite.category == ""
-    assert "Ada Admin" in invite.body_text and "/login" in invite.body_text
+    assert "Ada Admin" in invite.body_text
+    assert invite.subject == "Your access to the NTUSU Logistics Tracker"
+    assert "Open the Logistics Tracker: http://localhost:5173/" in invite.body_text
+    # What NTU's mail filter took for a request for credentials (accounts/emails.py) stays out.
+    for body in (invite.subject, invite.body_text, invite.body_html):
+        lowered = body.lower()
+        assert "microsoft" not in lowered and "sign in" not in lowered and "invited" not in lowered
 
     user_id = response.json()["id"]
     assert api_client(admin).post(f"/api/v1/users/{user_id}/resend-invite/").status_code == 204
