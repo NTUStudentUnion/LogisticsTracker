@@ -158,7 +158,8 @@ Recorded so they can be revisited; none contradict section 2 of the root `AGENTS
   administrators, for their own directory's sign-in names, which is what listing it means.
 - **Sign-in authenticates to Entra with a certificate, not a client secret (the owner's request, 15 Dec 2026).** An
   Entra client secret lasts at most two years and sign-in stops the day it expires; a self-signed certificate lasts
-  until the date written in it, so one dated 31 Dec 9999 does not expire in practice. `MS_CLIENT_CERTIFICATE` holds
+  until the date written in it, so one made for 100 years outlives the deployment (Entra refused one dated 31 Dec
+  9999: "Key credential end date is invalid"). `MS_CLIENT_CERTIFICATE` holds
   the unencrypted private key and its certificate as one PEM text (one secret, so the two cannot drift apart, and no
   thumbprint to copy by hand); MSAL (1.35 or newer) then signs its client assertion with PS256 and names the
   certificate by its SHA-256 thumbprint, never SHA-1. A value that cannot be used (the deployment's placeholder, a

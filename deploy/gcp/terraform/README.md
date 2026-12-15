@@ -115,7 +115,7 @@ To keep those two lines out of your shell history, put them in `backend.hcl` (gi
 ### The Microsoft sign-in certificate
 
 The application signs in to Microsoft with a certificate, never a client secret (a secret expires within two
-years; a self-signed certificate dated 31 Dec 9999 does not expire in practice). The operator makes the key pair,
+years; a self-signed certificate made for 100 years outlives the deployment, and Entra refuses 31 Dec 9999). The operator makes the key pair,
 so Terraform creates only the empty container and the real value is added by hand: one PEM text with the
 unencrypted private key and its certificate. It never enters Terraform's variables or state, or this repository.
 The certificate alone is uploaded to the app registration.
@@ -408,7 +408,7 @@ database backup); the file alone is an orphan that `prune_item_images` would rem
 
 ## Rotating a secret
 
-- **Microsoft sign-in certificate** (only if it leaked or was lost: it does not expire): make a new one, upload its
+- **Microsoft sign-in certificate** (before its end date, or if it leaked or was lost): make a new one, upload its
   certificate to the app registration, add it as a new version with `gcloud secrets versions add` (above). It is
   picked up by each instance as it starts, so the running ones have to be replaced (below). Then remove the old
   certificate from the registration and disable the old version.

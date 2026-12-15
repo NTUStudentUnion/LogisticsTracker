@@ -227,12 +227,12 @@ see "Sending email" below.) Create it in the Entra admin centre (Identity > Appl
 3. **API permissions.** `User.Read` (delegated) is there by default and is all that sign-in needs.
 4. **Make a certificate, and put it into Secret Manager.** The application proves itself to Microsoft with a
    certificate, never a client secret: a secret expires within two years, a certificate on the date it says, so a
-   self-signed one dated 31 Dec 9999 does not expire in practice. Make the key and the certificate outside the
-   repository (OpenSSL 3.4 or newer for `-not_after`; older ones take `-days 36500` instead):
+   self-signed one made for 100 years outlives the deployment. (Entra refuses an end date of 31 Dec 9999 with "Key
+   credential end date is invalid".) Make the key and the certificate outside the repository:
 
    ```sh
    openssl req -x509 -newkey rsa:3072 -nodes -subj "/CN=Logistics Tracker sign-in" \
-     -not_after 99991231235959Z -keyout sign-in-key.pem -out sign-in-certificate.pem
+     -days 36500 -keyout sign-in-key.pem -out sign-in-certificate.pem
    cat sign-in-key.pem sign-in-certificate.pem > ms-client-certificate.pem
    gcloud secrets versions add "$NAME-microsoft-client-certificate" --data-file=ms-client-certificate.pem \
      --project "$PROJECT_ID"
@@ -245,7 +245,7 @@ see "Sending email" below.) Create it in the Entra admin centre (Identity > Appl
 5. **Upload the certificate (not the key) to the app registration**: Certificates & secrets, Certificates, Upload
    certificate, `sign-in-certificate.pem`. Entra shows its thumbprint and end date; nothing needs copying back.
    If your directory's app management policy limits how long a credential may last, the upload is refused: make
-   one within the limit and note its end date. Delete any client secret the registration still has.
+   one within the limit (`-days`), and put its end date in a calendar, because sign-in stops on that day. Delete any client secret the registration still has.
 
 Sign-in is **invite-only**: someone who authenticates with Microsoft but has not been invited is turned away.
 People are invited under *Users* in the application (section 1.7).
