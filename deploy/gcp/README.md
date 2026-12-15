@@ -280,11 +280,14 @@ and SES, nothing in Terraform):
   feedback-smtp.REGION.amazonses.com` and `TXT "v=spf1 include:amazonses.com ~all"`), set with `aws sesv2
   put-email-identity-mail-from-attributes ... --behavior-on-mx-failure USE_DEFAULT_VALUE`, so that SPF passes for
   the sender's own domain and not for `amazonses.com`.
-- **DMARC**: `_dmarc.DOMAIN TXT "v=DMARC1; p=none; rua=mailto:reports@dmarc.DOMAIN; adkim=r; aspf=r"`. The
-  reports go to an SES receiving rule (`dmarc.DOMAIN` has `MX 10 inbound-smtp.REGION.amazonaws.com`) that stores
-  them in a private S3 bucket, kept for a year. Start with `p=none`, read the reports for two to four weeks, and
-  move to `p=quarantine` and then `p=reject` once they show nothing but SES sending as the domain: a stricter
-  policy sends any other legitimate sender of the domain to junk.
+- **DMARC**: `_dmarc.DOMAIN TXT "v=DMARC1; p=reject; sp=reject; adkim=r; aspf=r; rua=mailto:reports@dmarc.DOMAIN"`,
+  and `v=spf1 -all` on the domain itself (beside any verification records), because nothing sends with the bare
+  domain as its envelope sender. The reports go to an SES receiving rule (`dmarc.DOMAIN` has `MX 10
+  inbound-smtp.REGION.amazonaws.com`) that stores them in a private S3 bucket, kept for a year. Enforce only once
+  every sender of the domain goes through SES with its DKIM, or receivers refuse its mail. For `ntusu.org` that was
+  the case on 15 Dec 2026: the only other sender, the SU IT Committee's backend, uses the same SES identity (as
+  `do-not-reply@ntusu.org`), and its leaked key had been revoked. With no inventory of senders, start with `p=none`
+  and read the reports for two to four weeks first.
 
 A message's verdicts can be read from a copy sent to an SES-received address: the stored message carries an
 `Authentication-Results` header (`spf=pass`, `dkim=pass header.i=@DOMAIN`, `dmarc=pass`).
