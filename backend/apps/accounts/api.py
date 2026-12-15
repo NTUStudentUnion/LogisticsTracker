@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 from apps import audit
 from apps.catalog.models import Committee
 from apps.core.exceptions import Conflict
+from apps.core.limits import MAX_BULK_USERS
 from apps.core.permissions import RolePermission
 from apps.core.viewsets import AuditedModelViewSet, diff, snapshot
 
@@ -42,6 +43,10 @@ def _other_active_admins(exclude: User):
 
 
 class UserSerializer(serializers.ModelSerializer):
+    # Declared here so that the model's own "unique" check does not answer first, with a message
+    # that reads "user with this email already exists" and ignores capitals: `validate_email`
+    # below does the same job, case-insensitively, in words that fit an invitation.
+    email = serializers.EmailField(max_length=User._meta.get_field("email").max_length)
     role_name = serializers.CharField(source="role.name", read_only=True)
     committees = serializers.PrimaryKeyRelatedField(
         many=True, queryset=Committee.objects.all(), required=False
@@ -65,6 +70,8 @@ class UserSerializer(serializers.ModelSerializer):
             "display_name",
             "display_name_confirmed",
             "phone",
+            "telegram",
+            "profile_completed",
             "role",
             "role_name",
             "committees",
@@ -73,7 +80,13 @@ class UserSerializer(serializers.ModelSerializer):
             "last_login",
             "created_at",
         ]
-        read_only_fields = ["id", "display_name_confirmed", "last_login", "created_at"]
+        read_only_fields = [
+            "id",
+            "display_name_confirmed",
+            "profile_completed",
+            "last_login",
+            "created_at",
+        ]
 
     def validate_email(self, value: str) -> str:
         value = value.strip().lower()
@@ -134,16 +147,64 @@ class UserSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 
+class BulkUserCreateSerializer(serializers.Serializer):
+    """Several invitations in one request. Every row is checked like a single invitation, and the
+    rows are added together or not at all, so a file with one bad row changes nothing and can be
+    fixed and sent again without anyone being invited twice."""
+
+    users = UserSerializer(many=True, allow_empty=False, max_length=MAX_BULK_USERS)
+    send_invitations = serializers.BooleanField(
+        default=True,
+        help_text="Email each person to say they have access, as inviting one person does.",
+    )
+
+    def validate_users(self, rows: list[dict]) -> list[dict]:
+        """The same address twice in one request: each row is checked against the people who
+        already exist, so only the request as a whole can see this."""
+        first_seen: dict[str, int] = {}
+        problems: dict[str, dict] = {}  # keyed by the row's position, as DRF keys the other errors
+        for index, row in enumerate(rows):
+            email = row["email"]  # already trimmed and lower-cased by `UserSerializer`
+            if email in first_seen:
+                problems[str(index)] = {
+                    "email": [f"This email is also in row {first_seen[email] + 1}."]
+                }
+            else:
+                first_seen[email] = index
+        if problems:
+            raise serializers.ValidationError(problems)
+        return rows
+
+    def create(self, validated_data: dict) -> list[User]:
+        rows = UserSerializer(context=self.context)
+        return [rows.create(dict(row)) for row in validated_data["users"]]
+
+
+class BulkUserCreatedSerializer(serializers.Serializer):
+    """The people that were added, in the order they were sent."""
+
+    users = UserSerializer(many=True, read_only=True)
+
+
 class UserViewSet(AuditedModelViewSet):
     queryset = User.objects.select_related("role").prefetch_related("committees")
     serializer_class = UserSerializer
     audit_entity = "user"
-    audit_fields = ("email", "display_name", "phone", "role", "committees", "is_active")
+    audit_fields = ("email", "display_name", "phone", "telegram", "role", "committees", "is_active")
     filterset_fields = ["role", "is_active", "committees"]
     search_fields = ["email", "display_name"]
     ordering_fields = ["display_name", "email", "last_login", "created_at"]
     permission_map = dict.fromkeys(
-        ["list", "retrieve", "create", "update", "partial_update", "destroy", "resend_invite"],
+        [
+            "list",
+            "retrieve",
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+            "resend_invite",
+            "bulk",
+        ],
         "users.manage",
     )
 
@@ -153,6 +214,36 @@ class UserViewSet(AuditedModelViewSet):
     def perform_create(self, serializer):
         super().perform_create(serializer)
         send_invitation(serializer.instance, self.request.user)
+
+    @extend_schema(
+        request=BulkUserCreateSerializer,
+        responses={201: BulkUserCreatedSerializer},
+        description=(
+            f"Invite up to {MAX_BULK_USERS} people at once. Each row is what inviting one person "
+            "takes (`email` and `role` are required). If any row is refused nothing is added: the "
+            "`400` names each refused row by its position in `users`."
+        ),
+    )
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="bulk",
+        # A POST that creates: the list's filters and pages do not apply to it.
+        filter_backends=[],
+        pagination_class=None,
+    )
+    def bulk(self, request):
+        form = BulkUserCreateSerializer(data=request.data, context=self.get_serializer_context())
+        form.is_valid(raise_exception=True)
+        people = form.save()
+        for user in people:
+            self.audit_created(user)
+            if form.validated_data["send_invitations"]:
+                send_invitation(user, request.user)
+        body = BulkUserCreatedSerializer(
+            {"users": people}, context=self.get_serializer_context()
+        ).data
+        return Response(body, status=status.HTTP_201_CREATED)
 
     @extend_schema(request=None, responses={204: None})
     @action(detail=True, methods=["post"], url_path="resend-invite")
@@ -250,7 +341,15 @@ class RoleViewSet(AuditedModelViewSet):
 
 
 class ProfileSerializer(MeSerializer):
-    """The signed-in user's own profile: name, phone and appearance are theirs to change."""
+    """The signed-in user's own profile: name, phone, Telegram and theme are theirs to change."""
+
+    profile_completed = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Send true when the person has been through the welcome step (the app shows it at"
+            " their first sign-in). It cannot be set back to false."
+        ),
+    )
 
     class Meta(MeSerializer.Meta):
         read_only_fields = [
@@ -262,16 +361,21 @@ class ProfileSerializer(MeSerializer):
             "permissions",
         ]
 
+    def validate_profile_completed(self, value: bool) -> bool:
+        if not value:
+            raise serializers.ValidationError("A profile that has been completed stays completed.")
+        return value
+
 
 class ProfileView(generics.RetrieveUpdateAPIView):
-    """`/me/`: read your profile, change your display name, phone number and colour theme."""
+    """`/me/`: read your profile, change your name, phone, Telegram handle and colour theme."""
 
     serializer_class = ProfileSerializer
     permission_classes = [RolePermission]
     permission_map = {"get": (), "put": (), "patch": ()}
     # The theme is a display preference, not a record change: switching it must not fill the audit
     # log, so only the details other people see are audited.
-    audit_fields = ("display_name", "phone")
+    audit_fields = ("display_name", "phone", "telegram")
 
     def get_object(self):
         return self.request.user

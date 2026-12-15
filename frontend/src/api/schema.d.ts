@@ -541,15 +541,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description `/me/`: read your profile, change your display name, phone number and colour theme. */
+        /** @description `/me/`: read your profile, change your name, phone, Telegram handle and colour theme. */
         get: operations["me_retrieve"];
-        /** @description `/me/`: read your profile, change your display name, phone number and colour theme. */
+        /** @description `/me/`: read your profile, change your name, phone, Telegram handle and colour theme. */
         put: operations["me_update"];
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** @description `/me/`: read your profile, change your display name, phone number and colour theme. */
+        /** @description `/me/`: read your profile, change your name, phone, Telegram handle and colour theme. */
         patch: operations["me_partial_update"];
         trace?: never;
     };
@@ -1014,6 +1014,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/bulk/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Invite up to 200 people at once. Each row is what inviting one person takes (`email` and `role` are required). If any row is refused nothing is added: the `400` names each refused row by its position in `users`. */
+        post: operations["users_bulk_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1154,6 +1171,23 @@ export interface components {
         };
         /** @enum {unknown} */
         BlankEnum: "";
+        /**
+         * @description Several invitations in one request. Every row is checked like a single invitation, and the
+         *     rows are added together or not at all, so a file with one bad row changes nothing and can be
+         *     fixed and sent again without anyone being invited twice.
+         */
+        BulkUserCreateRequest: {
+            users: components["schemas"]["UserRequest"][];
+            /**
+             * @description Email each person to say they have access, as inviting one person does.
+             * @default true
+             */
+            send_invitations?: boolean;
+        };
+        /** @description The people that were added, in the order they were sent. */
+        BulkUserCreated: {
+            readonly users: components["schemas"]["User"][];
+        };
         Committee: {
             readonly id: number;
             /** @description Short name as used on the floor, e.g. WIC. */
@@ -1600,6 +1634,10 @@ export interface components {
             /** @description False while the display name is only a guess (from the email, then from Microsoft at sign-in); the person is asked to choose their name, which sets it. */
             readonly display_name_confirmed: boolean;
             readonly phone: string;
+            /** @description Telegram username, written with the @ in front (@example). Blank if not given. */
+            readonly telegram: string;
+            /** @description False until the person has been through the welcome step that asks for their name, phone and Telegram at their first sign-in; the app shows it before anything else. */
+            readonly profile_completed: boolean;
             /**
              * @description Light or dark appearance; `system` follows the person's device.
              *
@@ -1777,10 +1815,14 @@ export interface components {
             name?: string;
             is_active?: boolean;
         };
-        /** @description The signed-in user's own profile: name, phone and appearance are theirs to change. */
+        /** @description The signed-in user's own profile: name, phone, Telegram and theme are theirs to change. */
         PatchedProfileRequest: {
             display_name?: string;
             phone?: string;
+            /** @description Telegram username, written with the @ in front (@example). Blank if not given. */
+            telegram?: string;
+            /** @description Send true when the person has been through the welcome step (the app shows it at their first sign-in). It cannot be set back to false. */
+            profile_completed?: boolean;
             /**
              * @description Light or dark appearance; `system` follows the person's device.
              *
@@ -1829,6 +1871,8 @@ export interface components {
             /** @description Optional. Left blank, a name is guessed from the email and the person chooses their own the first time they sign in. */
             display_name?: string;
             phone?: string;
+            /** @description Telegram username, written with the @ in front (@example). Blank if not given. */
+            telegram?: string;
             role?: number;
             committees?: number[];
             is_active?: boolean;
@@ -1851,7 +1895,7 @@ export interface components {
                 [key: string]: boolean;
             };
         };
-        /** @description The signed-in user's own profile: name, phone and appearance are theirs to change. */
+        /** @description The signed-in user's own profile: name, phone, Telegram and theme are theirs to change. */
         Profile: {
             readonly id: number;
             /** Format: email */
@@ -1860,6 +1904,10 @@ export interface components {
             /** @description False while the display name is only a guess (from the email, then from Microsoft at sign-in); the person is asked to choose their name, which sets it. */
             readonly display_name_confirmed: boolean;
             phone?: string;
+            /** @description Telegram username, written with the @ in front (@example). Blank if not given. */
+            telegram?: string;
+            /** @description Send true when the person has been through the welcome step (the app shows it at their first sign-in). It cannot be set back to false. */
+            profile_completed?: boolean;
             /**
              * @description Light or dark appearance; `system` follows the person's device.
              *
@@ -1872,10 +1920,14 @@ export interface components {
             readonly committees: components["schemas"]["CommitteeRef"][];
             readonly permissions: string[];
         };
-        /** @description The signed-in user's own profile: name, phone and appearance are theirs to change. */
+        /** @description The signed-in user's own profile: name, phone, Telegram and theme are theirs to change. */
         ProfileRequest: {
             display_name: string;
             phone?: string;
+            /** @description Telegram username, written with the @ in front (@example). Blank if not given. */
+            telegram?: string;
+            /** @description Send true when the person has been through the welcome step (the app shows it at their first sign-in). It cannot be set back to false. */
+            profile_completed?: boolean;
             /**
              * @description Light or dark appearance; `system` follows the person's device.
              *
@@ -2116,6 +2168,10 @@ export interface components {
             /** @description False while the display name is only a guess (from the email, then from Microsoft at sign-in); the person is asked to choose their name, which sets it. */
             readonly display_name_confirmed: boolean;
             phone?: string;
+            /** @description Telegram username, written with the @ in front (@example). Blank if not given. */
+            telegram?: string;
+            /** @description False until the person has been through the welcome step that asks for their name, phone and Telegram at their first sign-in; the app shows it before anything else. */
+            readonly profile_completed: boolean;
             role: number;
             readonly role_name: string;
             committees?: number[];
@@ -2132,6 +2188,8 @@ export interface components {
             /** @description Optional. Left blank, a name is guessed from the email and the person chooses their own the first time they sign in. */
             display_name?: string;
             phone?: string;
+            /** @description Telegram username, written with the @ in front (@example). Blank if not given. */
+            telegram?: string;
             role: number;
             committees?: number[];
             is_active?: boolean;
@@ -4303,6 +4361,29 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    users_bulk_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkUserCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkUserCreated"];
+                };
             };
         };
     };

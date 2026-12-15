@@ -376,6 +376,145 @@ def test_theme_changes_are_not_audited_but_name_changes_are(make_user, api_clien
     assert entry.changes == {"display_name": ["Old Name", "New Name"]}
 
 
+# --- Telegram and the welcome step -------------------------------------------------------------
+@pytest.mark.django_db
+def test_people_can_give_their_telegram_handle(make_user, api_client):
+    user = make_user("m@example.com")
+    assert user.telegram == ""
+    response = api_client(user).patch("/api/v1/me/", {"telegram": "@mo_example"}, format="json")
+    assert response.status_code == 200, response.json()
+    assert response.json()["telegram"] == "@mo_example"
+    user.refresh_from_db()
+    assert user.telegram == "@mo_example"
+    # And it is part of who they are when the app loads.
+    assert api_client(user).get("/api/auth/me").json()["telegram"] == "@mo_example"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("value", ["mo_example", "@mo", "@mo example", "https://t.me/mo_example"])
+def test_a_telegram_handle_must_look_like_one(make_user, api_client, value):
+    user = make_user("m@example.com", telegram="@keep_this")
+    response = api_client(user).patch("/api/v1/me/", {"telegram": value}, format="json")
+    assert response.status_code == 400
+    assert "@example" in response.json()["telegram"][0]
+    user.refresh_from_db()
+    assert user.telegram == "@keep_this"
+
+
+@pytest.mark.django_db
+def test_a_telegram_handle_can_be_removed_again(make_user, api_client):
+    user = make_user("m@example.com", telegram="@mo_example")
+    response = api_client(user).patch("/api/v1/me/", {"telegram": ""}, format="json")
+    assert response.status_code == 200, response.json()
+    user.refresh_from_db()
+    assert user.telegram == ""
+
+
+@pytest.mark.django_db
+def test_telegram_changes_are_audited_with_the_name_and_phone(make_user, api_client):
+    user = make_user("m@example.com", display_name="Mo")
+    api_client(user).patch(
+        "/api/v1/me/", {"telegram": "@mo_example", "phone": "9123"}, format="json"
+    )
+    entry = AuditEntry.objects.get(action="profile.updated", entity_id=user.pk)
+    assert entry.changes == {"telegram": ["", "@mo_example"], "phone": ["", "9123"]}
+
+
+@pytest.mark.django_db
+def test_new_people_have_not_been_through_the_welcome_step(admin, api_client):
+    role = Role.objects.get(name="Committee Member")
+    response = api_client(admin).post(
+        "/api/v1/users/", {"email": "new@example.com", "display_name": "New", "role": role.id}
+    )
+    assert response.status_code == 201, response.json()
+    assert response.json()["profile_completed"] is False
+    assert User.objects.get(email="new@example.com").profile_completed is False
+
+
+@pytest.mark.django_db
+def test_finishing_the_welcome_step_is_remembered(make_user, api_client):
+    user = make_user("m@example.com", display_name="Mo")
+    client = api_client(user)
+    assert client.get("/api/auth/me").json()["profile_completed"] is False
+    response = client.patch(
+        "/api/v1/me/",
+        {
+            "display_name": "Mo",
+            "phone": "9123",
+            "telegram": "@mo_example",
+            "profile_completed": True,
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    assert response.json()["profile_completed"] is True
+    user.refresh_from_db()
+    assert (user.phone, user.telegram, user.profile_completed) == ("9123", "@mo_example", True)
+    assert client.get("/api/auth/me").json()["profile_completed"] is True
+
+
+@pytest.mark.django_db
+def test_the_welcome_step_can_be_finished_with_nothing_filled_in(make_user, api_client):
+    """Phone and Telegram are asked for, not demanded: someone without either is not locked out."""
+    user = make_user("m@example.com", display_name="Mo")
+    response = api_client(user).patch("/api/v1/me/", {"profile_completed": True}, format="json")
+    assert response.status_code == 200, response.json()
+    user.refresh_from_db()
+    assert (user.phone, user.telegram, user.profile_completed) == ("", "", True)
+
+
+@pytest.mark.django_db
+def test_a_completed_profile_cannot_be_marked_incomplete(make_user, api_client):
+    user = make_user("m@example.com", profile_completed=True)
+    response = api_client(user).patch("/api/v1/me/", {"profile_completed": False}, format="json")
+    assert response.status_code == 400
+    assert "profile_completed" in response.json()
+    user.refresh_from_db()
+    assert user.profile_completed is True
+
+
+@pytest.mark.django_db
+def test_other_edits_leave_the_welcome_step_alone(make_user, api_client):
+    user = make_user("m@example.com", display_name="Mo")
+    api_client(user).patch("/api/v1/me/", {"theme": "dark", "phone": "9123"}, format="json")
+    user.refresh_from_db()
+    assert user.profile_completed is False
+
+
+@pytest.mark.django_db
+def test_administrators_can_see_and_edit_telegram_but_not_the_welcome_step(
+    admin, make_user, api_client
+):
+    user = make_user("m@example.com", display_name="Mo")
+    response = api_client(admin).patch(
+        f"/api/v1/users/{user.pk}/",
+        {"telegram": "@mo_example", "profile_completed": True},
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    assert response.json()["telegram"] == "@mo_example"
+    assert response.json()["profile_completed"] is False
+    user.refresh_from_db()
+    assert (user.telegram, user.profile_completed) == ("@mo_example", False)
+    entry = AuditEntry.objects.get(action="user.updated", entity_id=user.pk)
+    assert entry.changes == {"telegram": ["", "@mo_example"]}
+
+
+@pytest.mark.django_db
+def test_an_invitation_can_carry_a_telegram_handle_and_refuses_a_bad_one(admin, api_client):
+    role = Role.objects.get(name="Committee Member")
+    client = api_client(admin)
+    body = {"email": "new@example.com", "role": role.id, "phone": "9123"}
+    refused = client.post("/api/v1/users/", {**body, "telegram": "new_person"}, format="json")
+    assert refused.status_code == 400
+    assert "telegram" in refused.json()
+    assert not User.objects.filter(email="new@example.com").exists()
+
+    created = client.post("/api/v1/users/", {**body, "telegram": "@new_person"}, format="json")
+    assert created.status_code == 201, created.json()
+    assert User.objects.get(email="new@example.com").telegram == "@new_person"
+
+
 # --- Settings ----------------------------------------------------------------------------------
 @pytest.mark.django_db
 def test_settings_are_manager_only_but_public_bits_are_open(make_user, api_client):

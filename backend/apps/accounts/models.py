@@ -7,6 +7,7 @@ from django.utils.functional import cached_property
 
 from apps.core.models import TimeStampedModel
 
+from .contacts import TELEGRAM_MAX_LENGTH, validate_telegram_handle
 from .names import name_from_email
 from .permissions import PERMISSION_CODES, READ_ONLY_CODES
 
@@ -108,6 +109,23 @@ class User(TimeStampedModel, AbstractBaseUser):
         ),
     )
     phone = models.CharField(max_length=40, blank=True)
+    telegram = models.CharField(
+        max_length=TELEGRAM_MAX_LENGTH,
+        blank=True,
+        db_default="",
+        validators=[validate_telegram_handle],
+        help_text="Telegram username, written with the @ in front (@example). Blank if not given.",
+    )
+    profile_completed = models.BooleanField(
+        default=False,
+        # In the database the column starts true: everyone who exists has already been through
+        # sign-in, and the previous release's inserts do not know the column.
+        db_default=True,
+        help_text=(
+            "False until the person has been through the welcome step that asks for their name,"
+            " phone and Telegram at their first sign-in; the app shows it before anything else."
+        ),
+    )
     role = models.ForeignKey(Role, on_delete=models.PROTECT, related_name="users")
     committees = models.ManyToManyField("catalog.Committee", blank=True, related_name="members")
     microsoft_oid = models.CharField(max_length=64, null=True, blank=True, unique=True)

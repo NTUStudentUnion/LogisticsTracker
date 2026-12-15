@@ -102,6 +102,7 @@ PHRASES = [
         "limits.MAX_LINES",
         f"at most {limits.MAX_LINES})",
     ),
+    ("backend/AGENTS.md", "limits.MAX_BULK_USERS", f"at most {limits.MAX_BULK_USERS} rows"),
     (
         "backend/apps/core/AGENTS.md",
         "limits.MAX_REQUEST_BODY",

@@ -41,8 +41,9 @@ class AuditedModelViewSet(viewsets.ModelViewSet):
     def audit_label(self, obj) -> str:
         return str(obj)
 
-    def perform_create(self, serializer):
-        obj = serializer.save()
+    def audit_created(self, obj) -> None:
+        """Record that `obj` was created. Anything that creates records outside `perform_create`
+        (a bulk import) calls this, so its entries read exactly like one made by hand."""
         audit.record(
             self.request.user,
             f"{self.audit_entity}.created",
@@ -50,6 +51,9 @@ class AuditedModelViewSet(viewsets.ModelViewSet):
             f"Created {self.audit_entity} {self.audit_label(obj)}",
             snapshot(obj, self.audit_fields),
         )
+
+    def perform_create(self, serializer):
+        self.audit_created(serializer.save())
 
     def perform_update(self, serializer):
         before = snapshot(serializer.instance, self.audit_fields)

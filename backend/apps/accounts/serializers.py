@@ -42,6 +42,8 @@ class MeSerializer(serializers.ModelSerializer):
             "display_name",
             "display_name_confirmed",
             "phone",
+            "telegram",
+            "profile_completed",
             "theme",
             "role",
             "committees",
