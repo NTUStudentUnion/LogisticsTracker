@@ -119,7 +119,7 @@ class TestStarting:
     def test_signed_out_is_refused(self):
         from django.test import Client
 
-        assert Client().post(START).status_code in (401, 403)
+        assert Client().post(START).status_code == 401
 
 
 class TestTheReturn:

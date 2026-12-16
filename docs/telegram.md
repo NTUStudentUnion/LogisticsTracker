@@ -83,4 +83,4 @@ If you block the bot, delete the chat or have never opened it, Telegram refuses 
 
 ## Limits
 
-Codes: 8 digits, 10 minutes, one use, five wrong tries. A confirmation: 10 minutes, one use. A guided request is forgotten after 15 minutes of silence. The bot answers about 30 messages a minute per person. At most one Telegram account per person.
+Codes: 8 digits, 10 minutes, one use; five wrong tries end a code that was started on the site, and ten tries in fifteen minutes is the most anyone gets, whichever way the code came. A confirmation: 10 minutes, one use. A guided request is forgotten after 15 minutes of silence. The bot answers about 30 messages a minute per person. At most one Telegram account per person.
