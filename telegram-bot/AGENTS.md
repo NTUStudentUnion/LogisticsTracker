@@ -33,8 +33,12 @@ my_chat_member  {"update_id": n, "my_chat_member": {"from": {"id": n}, "chat": {
                   "new_chat_member": {"status": "kicked" | "member" | ...}}}
 ```
 
-The answer is `200` with `{"actions": [{"method": "sendMessage" | "editMessageText" | "answerCallbackQuery" |
-"deleteMessage", "params": { ...Bot API parameters... }}, ...]}`, at most five. What the relay does with each status:
+The answer is `200` with `{"actions": [{"method": "sendMessage" | "editMessageText" | "answerCallbackQuery",
+"params": { ...Bot API parameters... }}, ...]}`, at most five. There is no `deleteMessage`: the site never uses it, and a
+relay that can delete messages is one more thing a taken-over site could do. The parameters are whitelisted too (rule 4
+below): `sendMessage` takes `chat_id`, `text`, `parse_mode` (only `HTML`), `reply_markup` (an inline keyboard) and
+`link_preview_options` (only `is_disabled`); `editMessageText` the same plus `message_id`; `answerCallbackQuery`
+`callback_query_id`, `text` and `show_alert`. What the relay does with each status:
 
 | The site answers | The relay |
 |---|---|
@@ -56,8 +60,8 @@ given `{ fetch, api, kv, cache, BotApiError }` by `lib/sdk.js`, so Node can run 
 | 1. Forward only updates from a **private chat** and not from a bot; a `message` only with a string `text`; ignore everything else, silently (no log, no counter) | `minimise` (`person`, `isPrivate`) | `relay.test.js`, "updates that are ignored silently" (a table of cases, including a "group" with a person's id) |
 | 2. **Minimise**: send only the fields above; the username only when there is one; text cut at 4096, button data at 64 | `minimise` | "minimising an update" |
 | 3. **Flood control** before the site is called: `cache.incr('flood:' + from.id, 1, {ttl: 60})`, over 40 a minute is dropped silently. It **fails open** (a counter that cannot be read lets the update through, because the site has its own limit) | `withinFloodLimit` | "flood control" |
-| 4. **Defence in depth** on what the site asks: only the four methods; `params` an object; `chat_id` of `sendMessage`, `editMessageText` and `deleteMessage` **equal to the chat the update came from** (a number: a string is refused) and no `inline_message_id`; `answerCallbackQuery.callback_query_id` equal to this update's; at most five actions (the first five are looked at, the rest are refused); a `BotApiError` (or any error) on one action is logged as a code and the rest still run | `validateActions`, `runActions` | "the actions the site asks for" |
-| 5. **Configuration is not in the repository**: `kv` key `gateway` holds `{url, secret}`, stored by the `configure` task, which validates (an `https://` address ending in `/api/telegram/gateway`; a secret of 32 to 512 visible characters) and never logs the secret. The relay checks it again and does nothing (one log line) when it is missing or invalid | `config.js` (`gatewayProblem`, `saveGateway`), `readGateway` | `configure.test.js`; "configuration" |
+| 4. **Defence in depth** on what the site asks. A taken-over site (or a bug in it) can still only talk to the person who just wrote, with a short list of things it may say: **methods** `sendMessage`, `editMessageText`, `answerCallbackQuery` only; **parameters** whitelisted per method (above), any other key refuses the **whole action**: `text` a string (a message must have one), `parse_mode` only `"HTML"`, `link_preview_options` only `{is_disabled: boolean}`, `show_alert` a boolean, an edit's `message_id` a positive safe integer; **chat**: `chat_id` of a message or an edit **equal to the chat the update came from** (a number: a string is refused; `inline_message_id` is not a key at all); `answerCallbackQuery.callback_query_id` equal to this update's; **buttons**: `reply_markup` only `{inline_keyboard: [[button, ...], ...]}`, at most 20 rows of 8, each button exactly `text` plus **one** of `callback_data` (a string, at most 64 characters) or `url`, and a `url` must be **the gateway's own origin** (`originOf(config.url)`, `https://host[:port]`) either alone or followed by `/...`, so `web_app`, `login_url`, `switch_inline_query`, another host, a look-alike such as `https://<site>.evil.example/x` and `http://` are all refused; at most five actions (the first five are looked at, the rest are refused). A refused action never stops the others. A `BotApiError` (or any error) on one action is logged as a code and the rest still run | `validateActions` (`validParams`, `validMarkup`, `validButton`, `originOf`), `runActions` | "the actions the site asks for": "parameters", "buttons", `originOf()`, "links, end to end" |
+| 5. **Configuration is not in the repository**: `kv` key `gateway` holds `{url, secret}`, stored by the `configure` task, which validates (an `https://` address ending in `/api/telegram/gateway`; a secret of 32 to 512 visible characters) and never logs the secret. **The placeholder is refused**: Terraform fills the site's empty secret with the public text `placeholder-not-a-secret-add-the-real-value-...`, and the site reads any secret that *starts* `placeholder-not-a-secret` as "not set" (`backend/config/settings.py`); `gatewayProblem` refuses the same prefix with a fixed reason that does not echo the value (a real secret that merely contains the words is fine). The relay checks the stored value again and does nothing (one log line) when it is missing or invalid, so a stored placeholder is "not configured" | `config.js` (`gatewayProblem`, `saveGateway`), `readGateway` | `configure.test.js` ("the deployment placeholder"); "configuration" |
 | 6. **Never log** a message's text, a name, the secret or the header: `console.error` gets short codes and status numbers only (`relay: gateway status 404`, `relay: action failed sendMessage BotApiError 403`) | all of it; `describe` turns a failure into a class name and a code | "what is written to the log" |
 | 7. **One `fetch` per update**: no retries | `forward` | "the request to the site" |
 | 8. **Never throws**: a failure is logged as a short code and the update is let go (the site de-duplicates by `update_id`, but whether the platform runs a throwing handler again is unknown) | `relay` | "relay() never throws" |
@@ -66,6 +70,27 @@ Where the brief was silent, these were decided (change them only with the reason
 reaches a person who pressed a button as well as one who wrote, and never a block (`my_chat_member`); a flood counter
 that fails lets the update through; the two notices are separate kinds; `my_chat_member` is flooded-checked and
 forwarded like the others; a sender without `is_bot` is treated as a person.
+
+**What rule 4 does not cover** (known limits, not bugs): a link in the **text** of a message. Plain URLs in text are made
+clickable by Telegram whatever the relay does, and `parse_mode: "HTML"` also allows `<a href="...">`, which can hide where a
+link goes; only buttons are restricted to the site's origin. `callback_data` is limited to 64 **characters** here and to 64
+**bytes** by Telegram: a longer multi-byte value passes the relay and is refused by Telegram (a `BotApiError`, logged as a code,
+and that message is not delivered; the site's own `btn` counts bytes, so it does not send one). A link button leads to the origin of the **stored gateway address**, so that address must be
+the site's public one (Terraform's `telegram_gateway_url`, built from `PUBLIC_BASE_URL`): configured with another host (say the
+`run.app` address while the site is on its own domain) every reply that carries a "View" button is refused whole, with only
+`relay: actions refused <n>` in a log nobody may be able to read (below).
+
+**Checked by mutation.** Rules 4 and 5 were checked with 48 deliberate breaks to `relay.js` and `config.js` (a `web_app`,
+`login_url` or `switch_inline_query` button allowed; the origin check skipped, empty, or a prefix match without the `/`; the bare
+origin refused; extra keys allowed on a button, a markup or an action; each parameter check dropped in turn (`text`, `parse_mode`,
+`link_preview_options` and its keys, `message_id`, `show_alert`); the 64-character, 20-row and 8-button limits widened;
+`deleteMessage` re-added; `forward` passing no origin, or `originOf` returning the whole address or accepting `http`; the placeholder
+check dropped, exact-only, anywhere-in-the-secret, case-insensitive, a shorter or a longer prefix, or echoed in the reason).
+Each fails the suite except one **equivalent** mutant: removing the explicit `'inline_message_id' in params` test in
+`validateActions`, which the parameter whitelist makes unreachable (`inline_message_id` is not a key of any method, so it
+refuses the action first). Two survived on the first run and were closed with tests: a row that is a string or `null` (it
+made the check throw and so lose the whole answer instead of refusing one action), and a placeholder prefix cut short. The
+runner is not kept in the repository; to repeat it, break a line, run `npm test`, and put the line back.
 
 ## Layout
 
@@ -114,7 +139,8 @@ CI (`.github/workflows/ci.yml`, job `bot`): `npm ci --ignore-scripts` (proves th
 - A module's `export default` is what the platform calls: a handler gets `(payload, ctx)` with `ctx.update` the raw
   `Update`; a task gets `(input, ctx)`. `handlers/`, `tasks/` are flat; `lib/` may nest; `schema.js` is one file.
 - No timers, `require`, `process`, `Buffer`, `URL`, `crypto` and no other Node or web global that the documentation does not
-  list for the runtime. That is why the gateway address is checked with a regular expression and not `new URL`.
+  list for the runtime. That is why the gateway address is checked with a regular expression and not `new URL`, and why
+  `originOf` cuts the origin out of it with one too (it is only ever given an address `gatewayProblem` has accepted).
 - A "plain object" check is `typeof x === 'object' && x !== null && !Array.isArray(x)`, not a prototype comparison: it is not
   known whether objects given to a module come from the same realm.
 - Style: plain modern JavaScript, ES modules, small functions, British English in comments and docs. Keep these files
@@ -137,7 +163,9 @@ and `webhook` were never run): the time limit of a handler; how long `fetch` wai
 chat run one at a time; whether the platform runs a handler that throws again; whether `crypto.subtle` or `URL` exist; where
 the output of `console.error` goes for a live update; whether `import { ... } from 'sdk'` of `fetch`, `api`, `kv`, `cache`
 and `BotApiError` together behaves as the documentation's examples (it should: each is documented); whether `ctx.update`
-carries every field of a real update; that `my_chat_member` is delivered (the webhook's `allowed_updates` should include it
+carries every field of a real update; whether `api.sendMessage` and `api.editMessageText` take the nested `reply_markup` and
+`link_preview_options` objects as the site sends them (the Bot API takes them as JSON and the documentation says any method
+and its parameters work, but it shows nested objects only for files); that `my_chat_member` is delivered (the webhook's `allowed_updates` should include it
 once the handler is deployed: `npx tgcloud webhook` shows it). The first real deployment should be watched, and this file
 and `docs/verification.md` updated with what was seen.
 

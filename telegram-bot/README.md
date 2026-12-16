@@ -3,7 +3,7 @@
 The bot's code, which runs on [Telegram Serverless](https://core.telegram.org/bots/serverless): JavaScript that Telegram
 itself hosts, so there is no server to run for the bot. It is a **relay**. It sends what people write to the bot in
 a private chat to the Logistics Tracker's gateway (`POST /api/telegram/gateway`) and does the few things the site
-answers with (send a message, edit one, delete one, answer a button press). Every rule, permission and reply is on the
+answers with (send a message, edit one, answer a button press: nothing else, and only in that chat). Every rule, permission and reply is on the
 site (`backend/apps/telegram/`); the bot keeps no data of its own and has no secret in this repository.
 
 This guide is for whoever sets the bot up and keeps it running. The code and its rules are in
@@ -51,7 +51,9 @@ overrides a saved one). See "Deploying from GitHub Actions", below.
 
 The bot reads these two settings from its own key-value store (`kv`, key `gateway`) on every update. Nothing is in the
 repository or in GitHub: an operator stores them once with the `configure` task. It checks them (an `https://` address
-that ends in `/api/telegram/gateway`; a secret of 32 to 512 visible characters) and refuses anything else.
+that ends in `/api/telegram/gateway`; a secret of 32 to 512 visible characters, **and not Terraform's placeholder**, see
+step 2) and refuses anything else. The relay checks what it reads back the same way, so a placeholder that got in anyway
+is treated as "not configured".
 
 1. **Make the secret.** Letters, digits, `-` and `_` only keep the quoting below simple:
 
@@ -61,7 +63,13 @@ that ends in `/api/telegram/gateway`; a secret of 32 to 512 visible characters) 
 
 2. **Put it on the site first** (`TELEGRAM_GATEWAY_SECRET`; on Google Cloud, a new version of the Secret Manager secret
    `NAME-telegram-gateway-secret`, then a deploy so that the service reads it; see `deploy/gcp/README.md`, "Telegram
-   bot"). The address is Terraform's output `telegram_gateway_url`.
+   bot"). Until someone does, the Secret Manager secret holds a **public placeholder** that Terraform put there so that
+   the service can start (`placeholder-not-a-secret-add-the-real-value-...`), and the site reads anything that starts
+   that way as "not set". `configure` refuses it too: a bot that sent a secret everyone can read in the repository would
+   protect nothing. The address is Terraform's output `telegram_gateway_url`, built from the site's public address
+   (`PUBLIC_BASE_URL`). Use exactly that one: **a link button in a reply may only lead to the origin of this stored
+   address**, so with another host (say the `run.app` address while the site has its own domain) every reply that has a
+   "View on the site" button would be refused whole and nobody would see it.
 
 3. **Store both in the bot.** Put the secret in a shell variable, not in the command, so that it does not end up in your
    shell history. Run the CLI **directly** (not through `npx`): npm 12 prints the full command line of `npx` as a
@@ -158,9 +166,12 @@ Work down the list.
    operator can fix a wrong secret; the bot logs `relay: gateway status 401`.
 2. **The bot's settings:** the bot logs `relay: gateway is not configured` and says nothing when the `gateway` key is
    missing or invalid. Run `configure` (step 3).
-3. **The webhook:** `npx tgcloud webhook` must say "in sync" and show no last error. `webhook sync` repairs it.
-4. **The deployment:** `npx tgcloud fetch` then `npx tgcloud status` shows whether what is deployed is what is in Git.
-5. **The bot's own log.** The documentation shows console output only for `tgcloud run` and for a test run in @BotFather. It
+3. **Some replies arrive and some do not:** the relay refuses a reply whole when it has anything outside its whitelist
+   (`relay: actions refused <n>`). The usual cause is a link button ("View on the site") whose address is not the origin
+   of the stored gateway address: store the site's public address (step 3.2). The rules are in `AGENTS.md`, rule 4.
+4. **The webhook:** `npx tgcloud webhook` must say "in sync" and show no last error. `webhook sync` repairs it.
+5. **The deployment:** `npx tgcloud fetch` then `npx tgcloud status` shows whether what is deployed is what is in Git.
+6. **The bot's own log.** The documentation shows console output only for `tgcloud run` and for a test run in @BotFather. It
    does not say where the output of live updates goes, so whether `relay: ...` lines can be read in production is
    **unknown** (below).
 
@@ -180,6 +191,9 @@ that the Telegram CLI's source says what this guide relies on. Specifically **un
 - The platform's limits: how long a handler may run, how long `fetch` waits for the site, how many updates run at once
   for a chat (the site de-duplicates by `update_id`, and a person's messages are counted per minute, but the order of
   two quick messages is not known), and whether a handler that throws is run again (the relay never throws, on purpose).
+- Whether `api.sendMessage` and `api.editMessageText` accept the nested `reply_markup` (the keyboards) and
+  `link_preview_options` as the site sends them. The Bot API takes both as JSON and the documentation says every method works,
+  but it shows nested objects only for files. If a keyboard does not appear, look here first.
 - Whether `crypto.subtle` exists. The relay does not need it (the site authenticates with the shared secret, and the
   sandbox documents no secret store).
 - Where the output of `console.error` goes for a live update, and for how long it is kept.

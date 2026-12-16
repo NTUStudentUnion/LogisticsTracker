@@ -21,9 +21,22 @@ export const MAX_DATA = 64; // ... and for a button's data
 export const OFF_TEXT = 'The Logistics Tracker bot is switched off at the moment.';
 export const ERROR_TEXT = 'Sorry, something went wrong. Please try again in a moment.';
 
-// The only Bot API methods the site may ask for. These three act on a chat; the fourth on a button press.
-const CHAT_METHODS = new Set(['sendMessage', 'editMessageText', 'deleteMessage']);
+// The only Bot API methods the site may ask for. The first two act on a chat, the third on a button press.
+// There is no deleteMessage: the site never needs it, and a relay that can delete messages is one more
+// thing a taken-over site could do.
+const CHAT_METHODS = new Set(['sendMessage', 'editMessageText']);
 const METHODS = new Set([...CHAT_METHODS, 'answerCallbackQuery']);
+
+// ... and the only parameters of each. Anything else (a web_app or login_url button, reply_to_message_id,
+// entities, protect_content, a second chat) is refused with the whole action.
+const SEND_KEYS = ['chat_id', 'text', 'parse_mode', 'reply_markup', 'link_preview_options'];
+const PARAM_KEYS = {
+  sendMessage: new Set(SEND_KEYS),
+  editMessageText: new Set([...SEND_KEYS, 'message_id']),
+  answerCallbackQuery: new Set(['callback_query_id', 'text', 'show_alert']),
+};
+const MAX_BUTTON_ROWS = 20;
+const MAX_BUTTONS_PER_ROW = 8;
 
 // ---- Reading an update -------------------------------------------------------------------------------
 
@@ -131,19 +144,67 @@ export function minimise(update) {
 
 // ---- Checking what the site asks for -----------------------------------------------------------------
 
+// https://host[:port] of the gateway address: the one place a link button may lead to, because the site's
+// own pages are the only thing a button needs to open. Empty when the address does not look like one.
+export function originOf(url) {
+  const match = typeof url === 'string' ? /^(https:\/\/[^/?#]+)/.exec(url) : null;
+  return match ? match[1] : '';
+}
+
+// A button is its text and exactly one of callback_data (a request back to the site) or url (a page of
+// the site itself). A web_app, a login_url, a switch_inline_query, a link to anywhere else is not one.
+function validButton(button, origin) {
+  if (!isRecord(button) || typeof button.text !== 'string' || Object.keys(button).length !== 2) return false;
+  if (typeof button.callback_data === 'string') return button.callback_data.length <= MAX_DATA;
+  if (typeof button.url === 'string') {
+    return origin !== '' && (button.url === origin || button.url.startsWith(origin + '/'));
+  }
+  return false;
+}
+
+function validMarkup(markup, origin) {
+  if (markup === undefined) return true;
+  if (!isRecord(markup) || Object.keys(markup).some((key) => key !== 'inline_keyboard')) return false;
+  const rows = markup.inline_keyboard;
+  return (
+    Array.isArray(rows) &&
+    rows.length <= MAX_BUTTON_ROWS &&
+    rows.every(
+      (row) => Array.isArray(row) && row.length <= MAX_BUTTONS_PER_ROW && row.every((b) => validButton(b, origin)),
+    )
+  );
+}
+
+// The parameters of one action: only the keys of its method, each of the right kind.
+function validParams(method, params, origin) {
+  if (Object.keys(params).some((key) => !PARAM_KEYS[method].has(key))) return false;
+  if ('text' in params && typeof params.text !== 'string') return false;
+  if (method === 'answerCallbackQuery') return !('show_alert' in params) || typeof params.show_alert === 'boolean';
+  if ('parse_mode' in params && params.parse_mode !== 'HTML') return false;
+  if (method === 'editMessageText' && !isId(params.message_id)) return false;
+  if (typeof params.text !== 'string') return false; // a message says something
+  if ('link_preview_options' in params) {
+    const options = params.link_preview_options;
+    if (!isRecord(options) || Object.keys(options).some((key) => key !== 'is_disabled')) return false;
+    if ('is_disabled' in options && typeof options.is_disabled !== 'boolean') return false;
+  }
+  return validMarkup(params.reply_markup, origin);
+}
+
 // The actions that may run, and how many were refused. Everything the site sent is checked again here, so
 // that a site that was taken over (or a bug in it) can still only talk to the person who just wrote:
 //   - at most MAX_ACTIONS actions, whatever else they are;
-//   - only the four whitelisted methods, with `params` a plain object;
-//   - sendMessage, editMessageText and deleteMessage must name this very chat (chat_id), and no inline message;
+//   - only the three whitelisted methods, with `params` a plain object holding only that method's keys;
+//   - sendMessage and editMessageText must name this very chat (chat_id), and no inline message; their
+//     buttons are callback buttons or links to the site's own address, nothing else;
 //   - answerCallbackQuery must answer this very button press.
-export function validateActions(actions, { chatId, callbackQueryId }) {
+export function validateActions(actions, { chatId, callbackQueryId, origin = '' }) {
   if (!Array.isArray(actions)) return { safe: [], dropped: 0 };
   const safe = [];
   for (const action of actions.slice(0, MAX_ACTIONS)) {
     if (!isRecord(action) || typeof action.method !== 'string' || !METHODS.has(action.method)) continue;
     const { method, params } = action;
-    if (!isRecord(params)) continue;
+    if (!isRecord(params) || !validParams(method, params, origin)) continue;
     if (method === 'answerCallbackQuery') {
       if (callbackQueryId === null || params.callback_query_id !== callbackQueryId) continue;
     } else if (CHAT_METHODS.has(method)) {
@@ -267,7 +328,7 @@ async function forward(sdk, found) {
     return;
   }
 
-  const { safe, dropped } = validateActions(answer.actions, found);
+  const { safe, dropped } = validateActions(answer.actions, { ...found, origin: originOf(config.url) });
   if (dropped > 0) console.error('relay: actions refused', dropped);
   await runActions(sdk, safe);
 }

@@ -14,6 +14,9 @@ const GATEWAY_URL =
 // Authorization header.
 const SECRET = /^[\x21-\x7e]{32,512}$/;
 
+// What backend/config/settings.py (`_SECRET_PLACEHOLDER`) treats as "not set".
+const PLACEHOLDER = 'placeholder-not-a-secret';
+
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -30,6 +33,12 @@ export function gatewayProblem(value) {
   }
   if (typeof value.secret !== 'string' || !SECRET.test(value.secret)) {
     return 'secret must be 32 to 512 visible characters without spaces';
+  }
+  // Terraform fills the site's empty secret with a public placeholder so that a Cloud Run revision can start,
+  // and the site reads anything starting like that as "not set". Storing it here would make the bot send a
+  // secret every sender can read in the repository.
+  if (value.secret.startsWith(PLACEHOLDER)) {
+    return 'secret is the deployment placeholder, not a secret: use the value generated for the site';
   }
   return null;
 }

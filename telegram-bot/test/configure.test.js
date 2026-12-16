@@ -92,6 +92,68 @@ describe('the gateway settings', () => {
     assert.equal(gatewayProblem({ url: GATEWAY_URL, secret: SECRET, token: 'x' }), 'only url and secret are accepted');
   });
 
+  // Terraform fills the site's empty secret with this public text so that a revision can start; the site reads
+  // anything that starts with it as "not set". Stored in the bot, it would be a secret every reader of the
+  // repository knows.
+  describe('the deployment placeholder', () => {
+    const EXACT = 'placeholder-not-a-secret-add-the-real-value-with-gcloud-secrets-versions-add';
+    const PLACEHOLDER_REASON = 'secret is the deployment placeholder, not a secret: use the value generated for the site';
+
+    test('is refused exactly as Terraform writes it', () => {
+      assert.equal(gatewayProblem({ url: GATEWAY_URL, secret: EXACT }), PLACEHOLDER_REASON);
+    });
+
+    for (const secret of [
+      'placeholder-not-a-secret' + '-' + 'x'.repeat(8), // 33 characters: long enough to be a secret otherwise
+      'placeholder-not-a-secret' + 'x'.repeat(40),
+      'placeholder-not-a-secret-' + 'Ab3'.repeat(20),
+      EXACT + '-and-more',
+    ]) {
+      test(`is refused with anything after it: ${secret.slice(0, 40)}... (${secret.length} characters)`, () => {
+        assert.equal(gatewayProblem({ url: GATEWAY_URL, secret }), PLACEHOLDER_REASON);
+      });
+    }
+
+    test('is refused when it is all that is given, too short to be a secret anyway', () => {
+      assert.ok(gatewayProblem({ url: GATEWAY_URL, secret: 'placeholder-not-a-secret' }));
+    });
+
+    test('is refused without being repeated, by the reason or by the error', async () => {
+      assert.ok(!gatewayProblem({ url: GATEWAY_URL, secret: EXACT }).includes('placeholder-not-a-secret-'));
+      const sdk = makeSdk({ config: undefined });
+      await assert.rejects(saveGateway(sdk.kv, { url: GATEWAY_URL, secret: EXACT }), (error) => {
+        assert.match(error.message, /^Invalid gateway settings: secret is the deployment placeholder/);
+        assert.ok(!error.message.includes(EXACT) && !error.message.includes('gcloud'));
+        return true;
+      });
+      assert.equal(sdk.kvData.size, 0, 'and nothing is stored');
+    });
+
+    test('does not refuse a real secret that merely contains the words', () => {
+      for (const secret of [
+        'Zq8-placeholder-not-a-secret-Rt4vLp0mXw2n', // in the middle
+        'Rt4vLp0mXw2nZq8Jk5Hs1Bd9Fg3Tc7Yu-placeholder-not-a-secret', // at the end
+        'laceholder-not-a-secret-' + 'x'.repeat(30), // the start of the word cut off
+        'placeholder-not-a-secre-' + 'x'.repeat(30), // the end of it cut off: not what the site calls "not set"
+        'xplaceholder-not-a-secret-' + 'x'.repeat(30),
+        'Placeholder-Not-A-Secret-' + 'x'.repeat(30), // the site's check is case-sensitive
+      ]) {
+        assert.equal(gatewayProblem({ url: GATEWAY_URL, secret }), null, secret);
+      }
+    });
+
+    test('does not refuse a real 48-character secret', () => {
+      const secret = 'Kq3vXm9Lp0RtZw2nJk5HsBd8FgTc7YuA-1eQ4oNx6WiS_aVb';
+      assert.equal(secret.length, 48);
+      assert.equal(gatewayProblem({ url: GATEWAY_URL, secret }), null);
+    });
+
+    test('is checked after the shape of the secret and of the address, so those reasons come first', () => {
+      assert.match(gatewayProblem({ url: 'http://x', secret: EXACT }), /^url must be /);
+      assert.match(gatewayProblem({ url: GATEWAY_URL, secret: EXACT + ' ' }), /^secret must be /);
+    });
+  });
+
   test('never repeat the value in the reason', () => {
     const reasons = [
       gatewayProblem({ url: GATEWAY_URL, secret: 'short-secret' }),

@@ -5,6 +5,7 @@ import {
   relay,
   minimise,
   validateActions,
+  originOf,
   FLOOD_LIMIT,
   MAX_ACTIONS,
   OFF_TEXT,
@@ -27,7 +28,29 @@ import {
 const CHAT = PRIVATE_CHAT.id; // 4242
 const CALLBACK_ID = callbackUpdate().callback_query.id;
 
+const ORIGIN = 'https://tracker.example.org'; // the origin of GATEWAY_URL: where a link button may lead
+// The public text Terraform stores in an empty secret (backend/config/settings.py reads it as "not set").
+const PLACEHOLDER = 'placeholder-not-a-secret-add-the-real-value-with-gcloud-secrets-versions-add';
+
 const say = (chat_id, text = 'hello') => ({ method: 'sendMessage', params: { chat_id, text } });
+
+// One action of each method with the parameters the site really sends, and room to change them.
+const send = (params = {}) => ({ method: 'sendMessage', params: { chat_id: CHAT, text: 'hello', ...params } });
+const edit = (params = {}) => ({
+  method: 'editMessageText',
+  params: { chat_id: CHAT, message_id: 91, text: 'hello', ...params },
+});
+const answer = (params = {}) => ({
+  method: 'answerCallbackQuery',
+  params: { callback_query_id: CALLBACK_ID, ...params },
+});
+const keyboard = (...rows) => ({ inline_keyboard: rows });
+const callbackButton = (data = 'ok:123') => ({ text: 'Confirm', callback_data: data });
+const linkButton = (url) => ({ text: 'View', url });
+
+// Would validateActions let this one action through (for a button press in CHAT, at the site's origin)?
+const context = { chatId: CHAT, callbackQueryId: CALLBACK_ID, origin: ORIGIN };
+const accepted = (action, over = {}) => validateActions([action], { ...context, ...over }).safe.length === 1;
 
 // Runs one update through the relay with a gateway that answers `status` and `body`.
 async function run(sdk, update, status = 200, body = { actions: [] }) {
@@ -311,6 +334,12 @@ describe('configuration', () => {
     'a missing secret': { url: GATEWAY_URL },
     'a string instead of an object': SECRET,
     'an array': [GATEWAY_URL, SECRET],
+    // A stored placeholder would make the bot send a secret that anyone can read in the repository.
+    'the placeholder Terraform puts in an empty secret': { url: GATEWAY_URL, secret: PLACEHOLDER },
+    'a secret that only starts like the placeholder': {
+      url: GATEWAY_URL,
+      secret: 'placeholder-not-a-secret-' + 'x'.repeat(30),
+    },
   };
   for (const [name, config] of Object.entries(unusable)) {
     test(`refuses to use ${name}`, async (t) => {
@@ -322,6 +351,15 @@ describe('configuration', () => {
       assert.equal(output(), 'relay: gateway is not configured');
     });
   }
+
+  test('a secret that merely contains the words of the placeholder is a secret like any other', async (t) => {
+    recordConsole(t);
+    const secret = 'Zq8-placeholder-not-a-secret-Rt4vLp0mXw2n';
+    const sdk = makeSdk({ config: { url: GATEWAY_URL, secret } });
+    await run(sdk, messageUpdate());
+    assert.equal(sdk.fetchCalls.length, 1);
+    assert.equal(sdk.fetchCalls[0].options.headers.Authorization, 'Bearer ' + secret);
+  });
 
   test('an unreadable kv ends quietly with a short code', async (t) => {
     const output = recordConsole(t);
@@ -374,17 +412,31 @@ describe('the request to the site', () => {
 // ---- 6. Running what the site asks ---------------------------------------------------------------------
 
 describe('the actions the site asks for', () => {
-  test('all four whitelisted methods run, in order, with the params the site gave', async (t) => {
-    recordConsole(t);
+  test('all three whitelisted methods run, in order, with the params the site gave', async (t) => {
+    const output = recordConsole(t);
     const sdk = makeSdk();
     const actions = [
-      { method: 'answerCallbackQuery', params: { callback_query_id: CALLBACK_ID, text: 'Done' } },
-      { method: 'editMessageText', params: { chat_id: CHAT, message_id: 91, text: 'Confirmed', reply_markup: { inline_keyboard: [] } } },
-      { method: 'sendMessage', params: { chat_id: CHAT, text: 'Your request is in.', parse_mode: 'HTML' } },
-      { method: 'deleteMessage', params: { chat_id: CHAT, message_id: 91 } },
+      answer({ text: 'Done', show_alert: false }),
+      edit({
+        text: 'Confirmed',
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: keyboard([callbackButton('p:l:2:all'), linkButton(ORIGIN + '/loans/12')]),
+      }),
+      send({ text: 'Your request is in.', parse_mode: 'HTML', reply_markup: keyboard([callbackButton()]) }),
     ];
     await run(sdk, callbackUpdate(), 200, { actions });
     assert.deepEqual(sdk.apiCalls, actions);
+    assert.equal(output(), '', 'and nothing was refused');
+  });
+
+  test('deleteMessage is not a method of the relay any more, even for this chat and a message of its own', async (t) => {
+    const output = recordConsole(t);
+    const sdk = makeSdk();
+    const params = { chat_id: CHAT, message_id: 91 }; // exactly what a delete would carry
+    await run(sdk, callbackUpdate(), 200, { actions: [{ method: 'deleteMessage', params }, say(CHAT, 'still here')] });
+    assert.deepEqual(sdk.apiCalls, [say(CHAT, 'still here')]);
+    assert.equal(output(), 'relay: actions refused 1');
   });
 
   test('no actions, no Bot API calls', async (t) => {
@@ -396,9 +448,10 @@ describe('the actions the site asks for', () => {
 
   describe('the whitelist', () => {
     const forbidden = [
-      'banChatMember', 'sendDocument', 'sendPhoto', 'getMe', 'forwardMessage', 'copyMessage', 'setWebhook',
-      'deleteWebhook', 'leaveChat', 'getUpdates', 'SendMessage', ' sendMessage', 'sendMessage ', 'sendMessage\n',
-      'constructor', '__proto__', 'toString', 'hasOwnProperty', '',
+      'deleteMessage', 'deleteMessages', 'banChatMember', 'sendDocument', 'sendPhoto', 'getMe', 'forwardMessage',
+      'copyMessage', 'setWebhook', 'deleteWebhook', 'leaveChat', 'getUpdates', 'editMessageReplyMarkup',
+      'editMessageCaption', 'SendMessage', ' sendMessage', 'sendMessage ', 'sendMessage\n', 'constructor',
+      '__proto__', 'toString', 'hasOwnProperty', '',
     ];
     for (const method of forbidden) {
       test(`drops ${JSON.stringify(method)}`, async (t) => {
@@ -449,7 +502,8 @@ describe('the actions the site asks for', () => {
   });
 
   describe('the chat', () => {
-    for (const method of ['sendMessage', 'editMessageText', 'deleteMessage']) {
+    // Each method with every other parameter in order, so that only the chat can be what refuses it.
+    for (const [method, build] of [['sendMessage', send], ['editMessageText', edit]]) {
       for (const [label, chat_id] of [
         ['another person', 9999],
         ['a group', -100123],
@@ -463,7 +517,7 @@ describe('the actions the site asks for', () => {
         test(`drops ${method} for ${label}`, async (t) => {
           const output = recordConsole(t);
           const sdk = makeSdk();
-          await run(sdk, messageUpdate(), 200, { actions: [{ method, params: { chat_id, message_id: 1, text: 'x' } }] });
+          await run(sdk, messageUpdate(), 200, { actions: [build({ chat_id })] });
           assert.deepEqual(sdk.apiCalls, []);
           assert.equal(output(), 'relay: actions refused 1');
         });
@@ -472,7 +526,7 @@ describe('the actions the site asks for', () => {
       test(`runs ${method} for the chat the update came from`, async (t) => {
         recordConsole(t);
         const sdk = makeSdk();
-        const action = { method, params: { chat_id: CHAT, message_id: 1, text: 'x' } };
+        const action = build();
         await run(sdk, messageUpdate(), 200, { actions: [action] });
         assert.deepEqual(sdk.apiCalls, [action]);
       });
@@ -485,12 +539,12 @@ describe('the actions the site asks for', () => {
       assert.deepEqual(sdk.apiCalls, [say(CHAT, 'fine')]);
     });
 
+    // The parameter whitelist refuses inline_message_id before the chat check is reached, so this holds
+    // either way; it is here because an edit of someone else's inline message is the case that matters.
     test('drops an edit of an inline message, whatever chat it names', async (t) => {
       recordConsole(t);
       const sdk = makeSdk();
-      await run(sdk, messageUpdate(), 200, {
-        actions: [{ method: 'editMessageText', params: { chat_id: CHAT, inline_message_id: 'abc', text: 'x' } }],
-      });
+      await run(sdk, messageUpdate(), 200, { actions: [edit({ inline_message_id: 'abc' })] });
       assert.deepEqual(sdk.apiCalls, []);
     });
 
@@ -540,6 +594,238 @@ describe('the actions the site asks for', () => {
       const ok = { method: 'answerCallbackQuery', params: { callback_query_id: CALLBACK_ID } };
       await run(sdk, callbackUpdate(), 200, { actions: [ok] });
       assert.deepEqual(sdk.apiCalls, [ok]);
+    });
+  });
+
+  // Only the parameters each method needs, each of the right kind. Every case first checks that the same
+  // action without the fault is let through, so that it is the fault that refuses it.
+  describe('parameters', () => {
+    const refused = (build, change) => {
+      assert.ok(accepted(build()), 'the control action must be accepted');
+      const action = build();
+      change(action.params);
+      assert.equal(accepted(action), false);
+    };
+
+    describe('a key the method does not take refuses the whole action', () => {
+      const extra = {
+        sendMessage: [send, [
+          'message_id', 'inline_message_id', 'reply_to_message_id', 'reply_parameters', 'entities',
+          'protect_content', 'disable_notification', 'disable_web_page_preview', 'message_thread_id',
+          'business_connection_id', 'allow_sending_without_reply', 'message_effect_id', 'chat', 'method', 'url',
+        ]],
+        editMessageText: [edit, [
+          'inline_message_id', 'entities', 'reply_to_message_id', 'disable_web_page_preview',
+          'business_connection_id', 'chat', 'callback_query_id',
+        ]],
+        answerCallbackQuery: [answer, ['url', 'cache_time', 'chat_id', 'message_id', 'parse_mode', 'inline_message_id']],
+      };
+      for (const [method, [build, keys]] of Object.entries(extra)) {
+        for (const key of keys) {
+          test(`${method} with ${key}`, () => refused(build, (params) => { params[key] = 'x'; }));
+        }
+        test(`${method} with a key called __proto__ of its own`, () => {
+          assert.ok(accepted(build()));
+          const action = build();
+          action.params = JSON.parse(JSON.stringify(action.params).replace(/^\{/, '{"__proto__":{},'));
+          assert.ok(Object.hasOwn(action.params, '__proto__'), 'the test must really have that key');
+          assert.equal(accepted(action), false);
+        });
+      }
+
+      test('and the rest of the answer still runs', async (t) => {
+        const output = recordConsole(t);
+        const sdk = makeSdk();
+        await run(sdk, callbackUpdate(), 200, {
+          actions: [send({ reply_to_message_id: 7 }), answer({ cache_time: 0 }), say(CHAT, 'fine')],
+        });
+        assert.deepEqual(sdk.apiCalls, [say(CHAT, 'fine')]);
+        assert.equal(output(), 'relay: actions refused 2');
+      });
+    });
+
+    describe('text', () => {
+      for (const [method, build] of [['sendMessage', send], ['editMessageText', edit]]) {
+        test(`${method} must have one`, () => refused(build, (params) => { delete params.text; }));
+        for (const text of [5, null, undefined, ['x'], { text: 'x' }, true]) {
+          test(`${method} refuses text that is ${JSON.stringify(text) ?? 'undefined'}`, () =>
+            refused(build, (params) => { params.text = text; }));
+        }
+      }
+      test('answerCallbackQuery may have none, but not one that is not a string', () => {
+        assert.ok(accepted(answer()));
+        assert.ok(accepted(answer({ text: 'Done' })));
+        for (const text of [5, null, ['x'], { text: 'x' }, true]) {
+          assert.equal(accepted(answer({ text })), false, JSON.stringify(text));
+        }
+      });
+    });
+
+    describe('parse_mode', () => {
+      for (const [method, build] of [['sendMessage', send], ['editMessageText', edit]]) {
+        test(`${method} takes HTML`, () => assert.ok(accepted(build({ parse_mode: 'HTML' }))));
+        for (const mode of ['Markdown', 'MarkdownV2', 'html', 'HTML ', '', null, undefined, ['HTML'], true]) {
+          test(`${method} refuses ${JSON.stringify(mode) ?? 'undefined'}`, () =>
+            refused(build, (params) => { params.parse_mode = mode; }));
+        }
+      }
+    });
+
+    describe('link_preview_options', () => {
+      for (const [method, build] of [['sendMessage', send], ['editMessageText', edit]]) {
+        for (const options of [{ is_disabled: true }, { is_disabled: false }, {}]) {
+          test(`${method} takes ${JSON.stringify(options)}`, () =>
+            assert.ok(accepted(build({ link_preview_options: options }))));
+        }
+        for (const options of [
+          { url: ORIGIN }, { show_above_text: true }, { prefer_large_media: true }, { is_disabled: true, url: 'https://evil.example' },
+          { is_disabled: 'yes' }, { is_disabled: 1 }, { is_disabled: null }, null, 'disabled', true, [],
+        ]) {
+          test(`${method} refuses ${JSON.stringify(options)}`, () =>
+            refused(build, (params) => { params.link_preview_options = options; }));
+        }
+      }
+    });
+
+    describe('message_id of an edit', () => {
+      test('is the id of a message: a positive safe integer', () => {
+        assert.ok(accepted(edit({ message_id: 1 })));
+        assert.ok(accepted(edit({ message_id: Number.MAX_SAFE_INTEGER })));
+      });
+      for (const id of [undefined, 0, -1, 1.5, '91', null, [91], NaN, Number.MAX_SAFE_INTEGER + 1]) {
+        test(`refuses ${String(id)}`, () => refused(edit, (params) => { params.message_id = id; }));
+      }
+      test('refuses an edit with none', () => refused(edit, (params) => { delete params.message_id; }));
+    });
+
+    describe('show_alert', () => {
+      test('is a boolean', () => {
+        assert.ok(accepted(answer({ text: 'Done', show_alert: true })));
+        assert.ok(accepted(answer({ text: 'Done', show_alert: false })));
+        for (const value of ['true', 1, 0, null, [true]]) {
+          assert.equal(accepted(answer({ text: 'Done', show_alert: value })), false, JSON.stringify(value));
+        }
+      });
+    });
+
+    describe('reply_markup is only an inline keyboard', () => {
+      for (const [method, build] of [['sendMessage', send], ['editMessageText', edit]]) {
+        for (const [label, markup] of [
+          ['a reply keyboard', { keyboard: [[{ text: 'a' }]] }],
+          ['a request to remove the keyboard', { remove_keyboard: true }],
+          ['a forced reply', { force_reply: true }],
+          ['an inline keyboard with another key beside it', { inline_keyboard: [], keyboard: [] }],
+          ['null', null],
+          ['a string', 'inline_keyboard'],
+          ['a list', [[callbackButton()]]],
+          ['an empty object', {}],
+        ]) {
+          test(`${method} refuses ${label}`, () => refused(build, (params) => { params.reply_markup = markup; }));
+        }
+      }
+    });
+  });
+
+  // A button is its text and exactly one of callback_data or a link to the site's own address.
+  describe('buttons', () => {
+    const withButtons = (...rows) => send({ reply_markup: keyboard(...rows) });
+
+    describe('the shapes that are let through', () => {
+      const good = {
+        'a callback button': [[callbackButton()]],
+        'a callback button of exactly 64 characters': [[callbackButton('d'.repeat(64))]],
+        'a link to a page of the site': [[linkButton(ORIGIN + '/loans/12')]],
+        'a link to the site itself': [[linkButton(ORIGIN)]],
+        'a link to the front page': [[linkButton(ORIGIN + '/')]],
+        'a link with a query and a fragment': [[linkButton(ORIGIN + '/loans?status=on_loan&page=2#top')]],
+        'a callback button and a link in one row': [[callbackButton(), linkButton(ORIGIN + '/loans/12')]],
+        'several rows': [[callbackButton('a:l:1:approve'), callbackButton('a:l:1:reject')], [linkButton(ORIGIN + '/loans/1')]],
+        'no rows': [],
+        'twenty rows': Array.from({ length: 20 }, () => [callbackButton()]),
+        'eight buttons in a row': [Array.from({ length: 8 }, () => callbackButton())],
+      };
+      for (const [name, rows] of Object.entries(good)) {
+        test(`${name}, in a message and in an edit`, () => {
+          assert.ok(accepted(send({ reply_markup: keyboard(...rows) })));
+          assert.ok(accepted(edit({ reply_markup: keyboard(...rows) })));
+        });
+      }
+
+      test('a site with a port: only links to that port', () => {
+        const origin = 'https://tracker.example.org:8443';
+        assert.ok(accepted(withButtons([linkButton(origin + '/loans')]), { origin }));
+        assert.equal(accepted(withButtons([linkButton(ORIGIN + '/loans')]), { origin }), false);
+        assert.equal(accepted(withButtons([linkButton(origin + '/loans')])), false, 'and not the other way about');
+      });
+    });
+
+    describe('the shapes that refuse the whole action', () => {
+      const bad = {
+        'a web_app button': [[{ text: 'Open', web_app: { url: ORIGIN + '/app' } }]],
+        'a login_url button': [[{ text: 'Log in', login_url: { url: ORIGIN + '/login' } }]],
+        'a switch_inline_query button': [[{ text: 'Share', switch_inline_query: 'x' }]],
+        'a switch_inline_query_current_chat button': [[{ text: 'Share', switch_inline_query_current_chat: 'x' }]],
+        'a pay button': [[{ text: 'Pay', pay: true }]],
+        'a callback_game button': [[{ text: 'Play', callback_game: {} }]],
+        'a copy_text button': [[{ text: 'Copy', copy_text: { text: 'x' } }]],
+        'a button with both callback_data and url': [[{ text: 'Both', callback_data: 'ok:1', url: ORIGIN + '/loans' }]],
+        'a callback button with another key beside it': [[{ text: 'View', callback_data: 'ok:1', pay: true }]],
+        'a link with another key beside it': [[{ text: 'View', url: ORIGIN + '/loans', web_app: { url: ORIGIN } }]],
+        'a button with only a text': [[{ text: 'Nothing' }]],
+        'a button without a text': [[{ callback_data: 'ok:1' }]],
+        'a button without a text but two other keys': [[{ callback_data: 'ok:1', url: ORIGIN + '/loans' }]],
+        'a button whose text is not a string': [[{ text: 5, callback_data: 'ok:1' }]],
+        'a callback_data that is not a string': [[{ text: 'View', callback_data: 5 }]],
+        'a callback_data over 64 characters': [[callbackButton('d'.repeat(65))]],
+        'a url that is not a string': [[{ text: 'View', url: 5 }]],
+        'a link to another host': [[linkButton('https://evil.example/loans/12')]],
+        'a link to a look-alike host (the site as a prefix)': [[linkButton('https://tracker.example.org.evil.example/x')]],
+        'a link to a look-alike host with no dot': [[linkButton('https://tracker.example.orgevil/x')]],
+        'a link whose user info is the site': [[linkButton('https://tracker.example.org@evil.example/x')]],
+        'a link whose user info follows the site': [[linkButton('https://tracker.example.org:443@evil.example/x')]],
+        'a link that only mentions the site': [[linkButton('https://evil.example/?next=https://tracker.example.org/')]],
+        'a link on another port': [[linkButton('https://tracker.example.org:8443/x')]],
+        'a link with http instead of https': [[linkButton('http://tracker.example.org/loans/12')]],
+        'a link with the scheme in capitals': [[linkButton('HTTPS://tracker.example.org/loans/12')]],
+        'a tg:// link': [[linkButton('tg://resolve?domain=someone')]],
+        'a javascript: link': [[linkButton('javascript:alert(1)')]],
+        'a relative link': [[linkButton('/loans/12')]],
+        'an empty link': [[linkButton('')]],
+        // (a value that is not a list of rows is the whole reply_markup, not the rows of one)
+        'a keyboard that is a string': { inline_keyboard: 'rows' },
+        'a keyboard that is an object': { inline_keyboard: { 0: [callbackButton()] } },
+        'a keyboard that is missing': {},
+        'a row that is not a list': { inline_keyboard: [callbackButton()] },
+        'a row that is a string': { inline_keyboard: ['ok:1'] },
+        'a row that is a number': { inline_keyboard: [5] },
+        'a row that is null': { inline_keyboard: [null] },
+        'a button that is not an object': [[null]],
+        'a button that is a string': [['ok:1']],
+        'twenty-one rows': Array.from({ length: 21 }, () => [callbackButton()]),
+        'nine buttons in a row': [Array.from({ length: 9 }, () => callbackButton())],
+        'a bad button after good ones': [[callbackButton(), callbackButton()], [callbackButton(), { text: 'x', web_app: {} }]],
+      };
+      for (const [name, rows] of Object.entries(bad)) {
+        test(`${name}, in a message and in an edit`, () => {
+          const markup = Array.isArray(rows) ? keyboard(...rows) : rows;
+          assert.equal(accepted(send({ reply_markup: markup })), false);
+          assert.equal(accepted(edit({ reply_markup: markup })), false);
+          // ... and the same action with a good keyboard is fine, so it is the keyboard that refused it
+          assert.ok(accepted(send({ reply_markup: keyboard([callbackButton()]) })));
+        });
+      }
+
+      test('a link refused as the site address is a link that is not given when no address is known', () => {
+        const link = withButtons([linkButton(ORIGIN + '/loans/12')]);
+        assert.ok(accepted(link), 'with the address');
+        assert.equal(accepted(link, { origin: '' }), false, 'with an empty one');
+        assert.equal(validateActions([link], { chatId: CHAT, callbackQueryId: CALLBACK_ID }).safe.length, 0, 'with none');
+        assert.ok(accepted(withButtons([callbackButton()]), { origin: '' }), 'a callback button needs no address');
+      });
+
+      test('a link is refused when the origin is empty, even for a url that is empty too', () => {
+        assert.equal(accepted(withButtons([linkButton('')]), { origin: '' }), false);
+      });
     });
   });
 
@@ -604,12 +890,37 @@ describe('the actions the site asks for', () => {
   });
 
   describe('validateActions()', () => {
-    const context = { chatId: CHAT, callbackQueryId: CALLBACK_ID };
-
     test('splits what may run from what is refused', () => {
       const good = say(CHAT);
       const result = validateActions([good, say(1), { method: 'getMe', params: {} }], context);
       assert.deepEqual(result, { safe: [good], dropped: 2 });
+    });
+
+    test('a refused action does not stop the others of the same answer', () => {
+      const keep = [send({ text: 'one' }), answer({ text: 'two' }), edit({ text: 'three', reply_markup: keyboard([callbackButton()]) })];
+      const refusedOnes = [
+        send({ reply_markup: keyboard([{ text: 'x', web_app: { url: ORIGIN } }]) }),
+        { method: 'deleteMessage', params: { chat_id: CHAT, message_id: 91 } },
+      ];
+      // The refused ones first, last and between, and every method refused somewhere.
+      const result = validateActions([refusedOnes[0], keep[0], refusedOnes[1], keep[1]], context);
+      assert.deepEqual(result, { safe: [keep[0], keep[1]], dropped: 2 });
+      const withOneMore = validateActions([keep[2], refusedOnes[0]], context);
+      assert.deepEqual(withOneMore, { safe: [keep[2]], dropped: 1 });
+    });
+
+    test('the origin defaults to none: no link button passes without it, a callback button does', () => {
+      const bare = { chatId: CHAT, callbackQueryId: CALLBACK_ID };
+      assert.equal(validateActions([send({ reply_markup: keyboard([linkButton(ORIGIN + '/x')]) })], bare).safe.length, 0);
+      assert.equal(validateActions([send({ reply_markup: keyboard([callbackButton()]) })], bare).safe.length, 1);
+    });
+
+    test('hands back the very params it was given, unchanged', () => {
+      const action = send({ parse_mode: 'HTML', reply_markup: keyboard([callbackButton(), linkButton(ORIGIN + '/x')]) });
+      const before = structuredClone(action);
+      const { safe } = validateActions([action], context);
+      assert.deepEqual(safe, [before]);
+      assert.deepEqual(action, before);
     });
 
     test('returns only method and params, nothing else the site attached', () => {
@@ -621,6 +932,110 @@ describe('the actions the site asks for', () => {
       for (const value of [undefined, null, {}, 'sendMessage', 5]) {
         assert.deepEqual(validateActions(value, context), { safe: [], dropped: 0 });
       }
+    });
+  });
+
+  describe('originOf()', () => {
+    const good = {
+      [GATEWAY_URL]: ORIGIN,
+      'https://tracker.example.org:8443/api/telegram/gateway': 'https://tracker.example.org:8443',
+      'https://tracker.example.org/prefix/api/telegram/gateway': ORIGIN,
+      'https://logistics.ntusu.org/api/telegram/gateway': 'https://logistics.ntusu.org',
+      'https://tracker-123.a.run.app/api/telegram/gateway': 'https://tracker-123.a.run.app',
+      'https://localhost/api/telegram/gateway': 'https://localhost',
+    };
+    for (const [url, origin] of Object.entries(good)) {
+      test(`${url} is ${origin}`, () => assert.equal(originOf(url), origin));
+    }
+
+    for (const [name, value] of Object.entries({
+      'plain http': 'http://tracker.example.org/api/telegram/gateway',
+      'a capital scheme': 'HTTPS://tracker.example.org/api/telegram/gateway',
+      'no scheme': 'tracker.example.org/api/telegram/gateway',
+      'a path only': '/api/telegram/gateway',
+      'another scheme': 'ftp://tracker.example.org/api/telegram/gateway',
+      'https with no host': 'https:///api/telegram/gateway',
+      'nothing but https://': 'https://',
+      'an empty string': '',
+      'undefined': undefined,
+      'null': null,
+      'a number': 5,
+      'an object': { url: GATEWAY_URL },
+      'a list': [GATEWAY_URL],
+    })) {
+      test(`is empty for ${name}`, () => assert.equal(originOf(value), ''));
+    }
+  });
+
+  // Through relay(): the origin is the stored gateway address's, not a setting of its own.
+  describe('links, end to end', () => {
+    const page = (path = '/loans/12') => linkButton(ORIGIN + path);
+
+    test('a message with a button that opens a page of the site is sent as it is', async (t) => {
+      const output = recordConsole(t);
+      const sdk = makeSdk();
+      const action = send({ text: 'LN-00012', parse_mode: 'HTML', reply_markup: keyboard([callbackButton('p:l:2:all'), page()]) });
+      await run(sdk, messageUpdate(), 200, { actions: [action] });
+      assert.deepEqual(sdk.apiCalls, [action]);
+      assert.equal(output(), '');
+    });
+
+    test('a button that opens another site is not, and the refusal is counted in the log line', async (t) => {
+      const output = recordConsole(t);
+      const sdk = makeSdk();
+      const foreign = send({ text: 'Log in again', reply_markup: keyboard([linkButton('https://tracker.example.org.evil.example/login')]) });
+      const fine = send({ text: 'Here is your loan', reply_markup: keyboard([page()]) });
+      await run(sdk, messageUpdate(), 200, { actions: [foreign, fine] });
+      assert.deepEqual(sdk.apiCalls, [fine], 'the other action of the answer still ran');
+      assert.equal(output(), 'relay: actions refused 1');
+      assert.ok(!output().includes('evil'), 'what was refused is not logged');
+    });
+
+    test('a link is judged against the address the bot was configured with', async (t) => {
+      const output = recordConsole(t);
+      const sdk = makeSdk({ config: { url: 'https://other.example.org/api/telegram/gateway', secret: SECRET } });
+      const mine = send({ reply_markup: keyboard([linkButton('https://other.example.org/loans/12')]) });
+      const yours = send({ reply_markup: keyboard([page()]) });
+      await run(sdk, messageUpdate(), 200, { actions: [yours, mine] });
+      assert.deepEqual(sdk.apiCalls, [mine]);
+      assert.equal(output(), 'relay: actions refused 1');
+    });
+
+    test('and its port is part of it', async (t) => {
+      const output = recordConsole(t);
+      const sdk = makeSdk({ config: { url: 'https://tracker.example.org:8443/api/telegram/gateway', secret: SECRET } });
+      const withPort = send({ reply_markup: keyboard([linkButton('https://tracker.example.org:8443/loans')]) });
+      const without = send({ reply_markup: keyboard([page('/loans')]) });
+      await run(sdk, messageUpdate(), 200, { actions: [without, withPort] });
+      assert.deepEqual(sdk.apiCalls, [withPort]);
+      assert.equal(output(), 'relay: actions refused 1');
+    });
+
+    // A keyboard that is not even the right kind of thing must refuse its own action and nothing more: it
+    // may not make the check throw, which would lose every other action of the answer.
+    test('a keyboard of the wrong kind refuses its own action only', async (t) => {
+      const output = recordConsole(t);
+      const sdk = makeSdk();
+      const fine = send({ text: 'fine' });
+      const actions = [
+        send({ reply_markup: { inline_keyboard: ['ok:1'] } }),
+        send({ reply_markup: { inline_keyboard: 'rows' } }),
+        send({ reply_markup: { inline_keyboard: [[null]] } }),
+        fine,
+      ];
+      await run(sdk, messageUpdate(), 200, { actions });
+      assert.deepEqual(sdk.apiCalls, [fine]);
+      assert.equal(output(), 'relay: actions refused 3', 'refused, not an "unexpected failure"');
+    });
+
+    test('an edit and a button press are judged the same way', async (t) => {
+      const output = recordConsole(t);
+      const sdk = makeSdk();
+      const fine = edit({ reply_markup: keyboard([page()]) });
+      const bad = edit({ reply_markup: keyboard([{ text: 'Open', web_app: { url: ORIGIN + '/app' } }]) });
+      await run(sdk, callbackUpdate(), 200, { actions: [bad, fine, answer({ text: 'Done' })] });
+      assert.deepEqual(sdk.apiCalls, [fine, answer({ text: 'Done' })]);
+      assert.equal(output(), 'relay: actions refused 1');
     });
   });
 });
