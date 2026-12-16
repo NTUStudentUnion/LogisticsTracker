@@ -275,8 +275,8 @@ environment). Ways to cut access, from narrow to wide:
 
 The rate limit is counted in the database and shared by every instance, see `backend/apps/mcp/AGENTS.md`. Whether a key is valid is stored in the
 database, so restoring a backup restores the keys as they were then: a key revoked after the backup was taken
-works again. `api` logs one INFO line per tool call (tool name, the key's id, write or not, failed or not) and
-never an argument, a result or a key.
+works again. `api` logs one INFO line per tool call (tool name, who ran it as a kind and an id, `AccessToken:<id>` for a key or
+`TelegramPrincipal:<id>` for the bot, write or not, failed or not) and never an argument, a result or a key.
 
 **The Telegram bot** (`deploy/gcp/README.md`, section 16, is the operator's guide; the design is
 `backend/apps/telegram/AGENTS.md`) is two deployments. The **site's side** (the gateway `POST /api/telegram/gateway`,

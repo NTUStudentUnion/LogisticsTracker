@@ -1163,7 +1163,9 @@ does not show that a leaked key read nothing: it could have listed every loan wi
 phone numbers. Revoke a key you doubt, and treat what its owner could see as exposed.
 
 The service's log has one line for every tool call, such as `INFO apps.mcp.server: MCP tool call: tool=whoami
-token=35 write=False error=False` (the number is the key's id), and never an argument, a result or a key. gunicorn's
+principal=AccessToken:35 write=False error=False` (the number is the key's id; a call made by the Telegram bot reads
+`principal=TelegramPrincipal:12`, the number being the linked Telegram account's id), and never an argument, a result
+or a key. gunicorn's
 access log leaves the query string out, so a key put in a URL by mistake is not recorded there either; **Cloud Run's
 own request log does record the full URL**, so such a key is readable by whoever may read the project's logs, and
 the remedy is the same as for any leaked key: revoke it.

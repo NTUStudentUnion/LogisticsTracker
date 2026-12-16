@@ -97,9 +97,11 @@ JSON, `application/json` always, **never `text/event-stream`, whatever `Accept` 
 unpaired surrogate such as `"\ud800"`, which is valid JSON and may be echoed in an `id` or a method name)
 is written as `\u` escapes instead of failing the request. A bug anywhere is a JSON `500` with `-32603`
 "Internal error." and no detail; the traceback goes to the `apps.mcp` logger and the request's
-transaction is rolled back. What is logged is the tool name, the key's id, whether it was a write and
-whether it failed: **never a body, an argument, a result or a key** (a test feeds a request through and
-greps the log).
+transaction is rolled back. What is logged is the tool name, who ran it (`principal=AccessToken:<id>` for a
+key or an assistant's OAuth token, `principal=TelegramPrincipal:<id>` for a linked Telegram account: the kind
+and the row's id, because the two are numbered separately and the id alone could be either), whether it was a
+write and whether it failed: **never a body, an argument, a result, a key, a key's name or a Telegram id** (a
+test feeds a request through and greps the log).
 
 **Settings** (`config/settings.py`, from the environment; the dev Compose file passes them through and
 `.env.example` documents them): `MCP_ENABLED` (default `true`; `true/false/1/0/yes/no/on/off`) and
@@ -295,8 +297,8 @@ OSC staff can do is everything staff can: and nothing in the endpoint limits it 
   instance). A steered staff key can approve, reject or hand over every
   open record, with their emails, in a minute or two. There is no separate, lower budget for writes (see
   `docs/decisions.md`).
-- **No trace of reads.** Read tools write nothing to the audit log (only the tool name, key id, write
-  flag and error flag reach the process log), and a refused or failed change is rolled back with its
+- **No trace of reads.** Read tools write nothing to the audit log (only the tool name, the kind and id of
+  who ran it, the write flag and the error flag reach the process log), and a refused or failed change is rolled back with its
   audit entry. A clean audit log does not prove a leaked key read nothing, so revoke on suspicion.
 
 **Gotchas (registry and server).**
