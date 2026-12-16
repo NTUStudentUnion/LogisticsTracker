@@ -98,8 +98,19 @@ jobs:
             fi
           done
 
-          # Wait for the deploy job to reach the environment gate (it may first queue behind a running deploy),
-          # then approve it. Stop if the job ends without ever waiting (cancelled by a newer push, or skipped).
+          # Wait for the deploy job to reach the environment gate, then approve it. Stop if the job ends without
+          # ever waiting (cancelled by a newer push, or skipped).
+          #
+          # The deploy job may first queue behind an earlier run's deploy in the deploy-production concurrency
+          # group; while one is ahead of it, keep waiting (up to the job's timeout). With nothing ahead, the gate
+          # shows up within seconds, so if it still is not there after GRACE seconds, stop with a warning instead
+          # of polling until the timeout: GitHub sometimes shows the run as waiting for review on its page while
+          # the pending-deployments API returns nothing, and then there is nothing this job can approve.
+          GRACE=600
+          workflow_id=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .workflow_id || true)
+          workflow_id=${workflow_id:-deploy.yml}
+          idle_since=$(date +%s)
+          polls=0
           while :; do
             env_id=$(gh api "repos/$REPO/actions/runs/$RUN_ID/pending_deployments" \
               --jq '[.[] | select(.environment.name == "production" and .current_user_can_approve)][0].environment.id // empty' || true)
@@ -116,6 +127,31 @@ jobs:
             if [ "$status" = "completed" ]; then
               echo "The deploy job finished without waiting for approval; nothing to approve."
               exit 0
+            fi
+
+            # Earlier runs of this workflow that are running: their deploy is ahead of this one in the
+            # concurrency group. (Not ones that are queued or waiting for a reviewer: a run stuck there would
+            # otherwise hold up every later run's auto-approval until it timed out.)
+            ahead=$(gh api "repos/$REPO/actions/workflows/$workflow_id/runs?status=in_progress&per_page=100" \
+              --jq "[.workflow_runs[] | select(.id < $RUN_ID)] | length" || true)
+            ahead=${ahead:-0}
+            now=$(date +%s)
+            if [ "$ahead" -gt 0 ]; then
+              idle_since=$now
+            elif [ $((now - idle_since)) -ge "$GRACE" ]; then
+              echo "::warning title=Auto-approve::The deploy job (status: ${status:-unknown}) never reached the production approval gate through GitHub's API, so there was nothing to approve. Approve or re-run the deploy from this run's page."
+              {
+                echo "### Deployment not approved automatically"
+                echo
+                echo "After $((GRACE / 60)) minutes the deploy job (status: \`${status:-unknown}\`) still had no pending deployment that GitHub's API would let this job approve, and no earlier deploy was running ahead of it."
+                echo "Approve it from this run's page, or cancel the run and re-run it."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+
+            polls=$((polls + 1))
+            if [ $((polls % 6)) -eq 1 ]; then
+              echo "Waiting for the deploy job to reach the approval gate: job ${status:-not found}, $ahead earlier run(s) ahead of it."
             fi
             sleep 10
           done
