@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { ApiError, api, call } from "@/api/client";
@@ -202,6 +202,8 @@ export function UsersPage() {
   const [editing, setEditing] = useState<User | "new" | null>(null);
   const [addingMany, setAddingMany] = useState(false);
   const [withdrawing, setWithdrawing] = useState<User | null>(null);
+  const [unlinking, setUnlinking] = useState<User | null>(null);
+  const queryClient = useQueryClient();
 
   const users = useQuery({
     queryKey: ["users", state.q, state.role, state.show, page],
@@ -234,6 +236,20 @@ export function UsersPage() {
       toastError: false,
       success: "Invitation withdrawn.",
       onSuccess: () => setWithdrawing(null),
+    },
+  );
+
+  // For someone who lost their Telegram account. The server refuses a person this administrator may not manage,
+  // or one who is no longer linked, and says why; either way the list is fetched again so it shows the truth.
+  const unlinkTelegram = useApiMutation(
+    (user: User) =>
+      call(api.POST("/api/v1/users/{id}/unlink-telegram/", { params: { path: { id: user.id } } })),
+    {
+      invalidate: USER_KEYS,
+      toastError: false,
+      success: "Telegram unlinked.",
+      onSuccess: () => setUnlinking(null),
+      onError: () => void queryClient.invalidateQueries({ queryKey: USER_KEYS[0] }),
     },
   );
 
@@ -323,10 +339,24 @@ export function UsersPage() {
                     <Td>{user.role_name}</Td>
                     <Td className="max-w-56">{committeeNames(user)}</Td>
                     <Td className="text-[13px]">
-                      {user.phone || user.telegram ? (
+                      {user.phone || user.telegram || user.telegram_linked ? (
                         <>
                           {user.phone && <span className="block">{user.phone}</span>}
-                          {user.telegram && <span className="block">{user.telegram}</span>}
+                          {(user.telegram || user.telegram_linked) && (
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              {user.telegram ? (
+                                <span>{user.telegram}</span>
+                              ) : (
+                                <span className="text-ink-muted">Telegram</span>
+                              )}
+                              {user.telegram_linked && (
+                                <Badge tone={user.telegram_verified ? "teal" : "blue"}>
+                                  <span className="sr-only">Telegram </span>
+                                  {user.telegram_verified ? "Verified" : "Linked"}
+                                </Badge>
+                              )}
+                            </span>
+                          )}
                         </>
                       ) : (
                         <span className="text-ink-muted">–</span>
@@ -357,6 +387,19 @@ export function UsersPage() {
                       <Button variant="ghost" size="sm" onClick={() => setEditing(user)}>
                         Edit
                       </Button>
+                      {user.telegram_linked && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            unlinkTelegram.reset();
+                            setUnlinking(user);
+                          }}
+                          aria-label={`Unlink Telegram for ${user.display_name}`}
+                        >
+                          Unlink Telegram
+                        </Button>
+                      )}
                       {user.invitation_pending && user.id !== me?.id && (
                         <Button variant="ghost" size="sm" onClick={() => setWithdrawing(user)}>
                           Withdraw
@@ -387,6 +430,21 @@ export function UsersPage() {
           error={remove.error}
           onConfirm={() => remove.mutate(withdrawing)}
           onClose={() => setWithdrawing(null)}
+        />
+      )}
+      {unlinking && (
+        <ConfirmDialog
+          title="Unlink Telegram"
+          description={`${unlinking.display_name}’s Telegram account stops working with the bot straight away, and they get no more notifications there. They can link it again themselves.`}
+          confirmLabel="Unlink Telegram"
+          cancelLabel="Keep it linked"
+          loading={unlinkTelegram.isPending}
+          error={unlinkTelegram.error}
+          onConfirm={() => unlinkTelegram.mutate(unlinking)}
+          onClose={() => {
+            unlinkTelegram.reset();
+            setUnlinking(null);
+          }}
         />
       )}
     </>

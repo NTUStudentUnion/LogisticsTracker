@@ -164,11 +164,16 @@ class McpServer:
         return self._finish(spec, outcome)
 
     def _finish(self, spec: registry.ToolSpec, outcome: dict[str, Any]) -> dict[str, Any]:
-        # What was done and by which key is in the audit log; this line is for operators watching
-        # the process, so it has the tool and the key but never the arguments or the result.
+        # What was done and by whom is in the audit log; this line is for operators watching the
+        # process, so it has the tool and who ran it but never the arguments or the result. Who is
+        # the kind of principal and its id (`AccessToken:35` for a key or an assistant's OAuth
+        # token, `TelegramPrincipal:12` for a linked Telegram account): the id alone was ambiguous,
+        # because a key and a Telegram account are numbered separately and can share one. The key's
+        # name is not logged (a person typed it), nor is the Telegram id (an outside identifier).
         logger.info(
-            "MCP tool call: tool=%s token=%s write=%s error=%s",
+            "MCP tool call: tool=%s principal=%s:%s write=%s error=%s",
             spec.name,
+            type(self.token).__name__,
             self.token.pk,
             spec.write,
             outcome["isError"],

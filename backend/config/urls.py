@@ -8,6 +8,8 @@ Layout:
     /api/auth/...       session and Microsoft sign-in endpoints
     /api/v1/...         the REST API (see config/api_urls.py)
     /api/mcp            the MCP endpoint for AI assistants (apps/mcp; not in the OpenAPI schema)
+    /api/telegram/gateway  the Telegram bot's endpoint (apps/telegram; not in the OpenAPI schema)
+    /api/auth/telegram/callback  the return from Telegram login (apps/telegram)
     /django-admin/      Django admin, only when ENABLE_ADMIN is on
 """
 
@@ -41,6 +43,8 @@ urlpatterns = [
     path("api/v1/", include("config.api_urls")),
     # The MCP endpoint is plain Django, not DRF, so it is not in the OpenAPI schema.
     path("", include("apps.mcp.urls")),
+    # The return from Telegram login and the bot's gateway: plain Django, not in the schema.
+    path("", include("apps.telegram.urls")),
 ]
 
 if settings.ENABLE_ADMIN:

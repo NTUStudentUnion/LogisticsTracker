@@ -130,6 +130,23 @@ export function useConnections() {
   });
 }
 
+/** Where the signed-in person's Telegram link stands: linked or not, the bot's name, the handle on the profile. */
+export const TELEGRAM_KEY = ["telegram"] as const;
+/** The categories the person wants on Telegram (email is chosen on its own, under `["notification-preferences"]`). */
+export const TELEGRAM_PREFERENCES_KEY = ["telegram-notification-preferences"] as const;
+
+/**
+ * The person's Telegram status. Not fetched again on a timer: it changes when they link, unlink or choose, all
+ * of which refetch it, and the app-wide default fetches again when the window regains focus (which is when
+ * they come back from Telegram, so "the bot cannot message you yet" clears once they have pressed Start).
+ */
+export function useTelegramStatus() {
+  return useQuery({
+    queryKey: TELEGRAM_KEY,
+    queryFn: () => call(api.GET("/api/v1/me/telegram/")),
+  });
+}
+
 /** One item with its photos in order. `enabled` is false for an id that is not a number. */
 export function useItem(id: number) {
   return useQuery({

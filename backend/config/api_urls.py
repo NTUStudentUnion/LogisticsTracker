@@ -19,6 +19,7 @@ from apps.inventory.api import ItemImageViewSet, ItemViewSet
 from apps.loans.api import LoanViewSet
 from apps.notifications.api import EmailMessageViewSet, NotificationPreferencesView
 from apps.storage.api import StorageEntryViewSet, StoredItemsView
+from apps.telegram import api as telegram_api
 
 router = DefaultRouter()
 router.include_root_view = False
@@ -40,6 +41,29 @@ router.register("me/connections", OAuthConnectionViewSet, basename="my-connectio
 urlpatterns = [
     path("me/", ProfileView.as_view(), name="profile"),
     path("me/notifications/", NotificationPreferencesView.as_view(), name="my-notifications"),
+    path(
+        "me/notifications/telegram/",
+        telegram_api.TelegramNotificationsView.as_view(),
+        name="my-telegram-notifications",
+    ),
+    path("me/telegram/", telegram_api.TelegramStatusView.as_view(), name="my-telegram"),
+    path("me/telegram/link/", telegram_api.TelegramLinkView.as_view(), name="my-telegram-link"),
+    path(
+        "me/telegram/link/verify/",
+        telegram_api.TelegramVerifyView.as_view(),
+        name="my-telegram-verify",
+    ),
+    path(
+        "me/telegram/link/confirm/",
+        telegram_api.TelegramConfirmView.as_view(),
+        name="my-telegram-confirm",
+    ),
+    path(
+        "me/telegram/handle/", telegram_api.TelegramHandleView.as_view(), name="my-telegram-handle"
+    ),
+    path(
+        "me/telegram/oidc/", telegram_api.TelegramOidcStartView.as_view(), name="my-telegram-oidc"
+    ),
     path("oauth/authorization/", OAuthAuthorizationView.as_view(), name="oauth-authorization"),
     path("permissions/", PermissionCatalogueView.as_view(), name="permissions"),
     path("settings/", SiteSettingsView.as_view(), name="settings"),

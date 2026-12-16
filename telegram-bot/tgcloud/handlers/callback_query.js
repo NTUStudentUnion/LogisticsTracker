@@ -1,0 +1,7 @@
+import { sdk } from '../lib/sdk.js';
+import { relay } from '../lib/relay.js';
+
+// A button was pressed. The whole handler: every rule is in lib/relay.js.
+export default async function (_payload, ctx) {
+  await relay(sdk, ctx.update);
+}

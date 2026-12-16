@@ -15,7 +15,9 @@ name: Deploy
 # side exists keeps main green.
 #
 # A push that only touches the paths below starts nothing at all (no CI either: a pull request that changed
-# them already ran CI). Terraform and everything else, including deploy/gcp/**, do deploy.
+# them already ran CI). Terraform and everything else, including deploy/gcp/**, do deploy. telegram-bot/**
+# is ignored because the bot does not run on Cloud Run: deploy-bot.yml deploys it to Telegram (and runs on
+# those paths only, so each workflow starts only for its own changes; a push that touches both starts both).
 on:
   push:
     branches: [main]
@@ -23,6 +25,7 @@ on:
       - "**.md"
       - "docs/**"
       - ".github/dependabot.yml"
+      - "telegram-bot/**"
   workflow_dispatch:
 
 permissions:

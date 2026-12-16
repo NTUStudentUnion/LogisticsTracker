@@ -52,6 +52,13 @@ locals {
       MCP_ENABLED               = tostring(var.mcp_enabled)
       MCP_RATE_LIMIT_PER_MINUTE = tostring(var.mcp_rate_limit_per_minute)
 
+      # The Telegram bot's plain settings, for every workload (the secrets are in secrets.tf, each given to
+      # one kind of workload). TELEGRAM_ENABLED is always passed, so that "off" is stated and not assumed.
+      TELEGRAM_ENABLED               = tostring(var.telegram_enabled)
+      TELEGRAM_BOT_USERNAME          = var.telegram_bot_username
+      TELEGRAM_OIDC_CLIENT_ID        = var.telegram_oidc_client_id
+      TELEGRAM_RATE_LIMIT_PER_MINUTE = tostring(var.telegram_rate_limit_per_minute)
+
       MEDIA_BACKEND  = "gcs"
       GS_BUCKET_NAME = google_storage_bucket.photos.name
 
@@ -83,7 +90,10 @@ locals {
 # gap is refused ("Permission denied on secret"), which fails the very first apply and leaves a
 # half-built service to clean up. A one-time pause after the web and jobs accounts' grants is cheaper. The
 # service and both jobs depend on it (a `depends_on` cannot read a local, so each names the same list), on
-# the secret versions their revisions read, and on the APIs being enabled.
+# the secret versions their revisions read, and on the APIs being enabled. (The four Telegram placeholder
+# versions are one resource, so the service and the worker each wait for all four, not only the ones they
+# read: an ordering that costs nothing. The secrets' grants are covered by the two accessor resources below,
+# which are for_each over the same lists.)
 resource "time_sleep" "runtime_iam_propagation" {
   create_duration = "60s"
 
@@ -245,7 +255,7 @@ resource "google_cloud_run_v2_service" "app" {
     }
   }
 
-  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_certificate_placeholder]
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.microsoft_client_certificate_placeholder, google_secret_manager_secret_version.telegram_placeholder]
 }
 
 # A private service is a legitimate choice (an organization policy that restricts sharing to your own
@@ -445,5 +455,5 @@ resource "google_cloud_run_v2_job" "worker" {
     ]
   }
 
-  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.smtp_password_placeholder]
+  depends_on = [google_project_service.enabled, time_sleep.runtime_iam_propagation, google_secret_manager_secret_version.secret_key, google_secret_manager_secret_version.database_password, google_secret_manager_secret_version.smtp_password_placeholder, google_secret_manager_secret_version.telegram_placeholder]
 }

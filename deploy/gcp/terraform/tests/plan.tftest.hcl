@@ -345,18 +345,18 @@ run "each_workload_gets_only_the_secrets_it_uses" {
   command = plan
 
   assert {
-    condition     = toset([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE"])
-    error_message = "The web service gets SECRET_KEY, DB_PASSWORD and the Microsoft sign-in certificate as secret references, and not the SMTP password: it queues mail and never sends it."
+    condition     = toset([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE", "TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS", "TELEGRAM_OIDC_CLIENT_SECRET"])
+    error_message = "The web service gets SECRET_KEY, DB_PASSWORD, the Microsoft sign-in certificate and the Telegram gateway, previous gateway and login secrets as secret references, and neither the SMTP password nor the Telegram bot token: it queues mail and Telegram messages and never sends them."
   }
 
   assert {
     condition     = toset([for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD"])
-    error_message = "The migrate job gets SECRET_KEY and DB_PASSWORD only: it migrates and seeds, signs nobody in and sends nothing."
+    error_message = "The migrate job gets SECRET_KEY and DB_PASSWORD only: it migrates and seeds, signs nobody in, sends nothing and answers no bot."
   }
 
   assert {
-    condition     = toset([for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD"])
-    error_message = "The worker job gets SECRET_KEY, DB_PASSWORD and the SMTP password, and not the Microsoft sign-in certificate: it sends mail and signs nobody in."
+    condition     = toset([for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD", "TELEGRAM_BOT_TOKEN"])
+    error_message = "The worker job gets SECRET_KEY, DB_PASSWORD, the SMTP password and the Telegram bot token, and neither the Microsoft sign-in certificate nor the Telegram gateway and login secrets: it sends mail and Telegram messages, signs nobody in and answers no bot."
   }
 
   # No secret is also given as a plain value, by any workload.
@@ -371,13 +371,13 @@ run "each_workload_gets_only_the_secrets_it_uses" {
   }
 
   assert {
-    condition     = toset(keys(google_secret_manager_secret_iam_member.runtime_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE"]) && toset([for m in google_secret_manager_secret_iam_member.runtime_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-run@demo-project.iam.gserviceaccount.com"])
-    error_message = "The web service's account may read exactly its three secrets, and not the SMTP password."
+    condition     = toset(keys(google_secret_manager_secret_iam_member.runtime_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE", "TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS", "TELEGRAM_OIDC_CLIENT_SECRET"]) && toset([for m in google_secret_manager_secret_iam_member.runtime_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-run@demo-project.iam.gserviceaccount.com"])
+    error_message = "The web service's account may read exactly its six secrets, and neither the SMTP password nor the Telegram bot token."
   }
 
   assert {
-    condition     = toset(keys(google_secret_manager_secret_iam_member.jobs_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD"]) && toset([for m in google_secret_manager_secret_iam_member.jobs_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"])
-    error_message = "The jobs' account may read exactly its three secrets, and not the Microsoft sign-in certificate."
+    condition     = toset(keys(google_secret_manager_secret_iam_member.jobs_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD", "TELEGRAM_BOT_TOKEN"]) && toset([for m in google_secret_manager_secret_iam_member.jobs_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"])
+    error_message = "The jobs' account may read exactly its four secrets, and neither the Microsoft sign-in certificate nor the Telegram gateway and login secrets."
   }
 
   assert {
@@ -634,6 +634,373 @@ run "repository_id_and_branch_only" {
       && !contains(keys(google_iam_workload_identity_pool_provider.github.attribute_mapping), "attribute.environment")
     )
     error_message = "attribute.repository_id should be mapped, attribute.environment should not."
+  }
+}
+
+# --- The Telegram bot ---------------------------------------------------------------------------------
+# Four plain settings for every workload, and four secrets that are empty containers, each given to one
+# kind of workload only (which workload gets which is also asserted, as sets, in
+# each_workload_gets_only_the_secrets_it_uses above).
+
+run "the_telegram_bot_is_off_by_default_in_every_workload" {
+  command = plan
+
+  assert {
+    condition = (
+      local.plain_env.TELEGRAM_ENABLED == "false"
+      && local.web_env.TELEGRAM_ENABLED == "false"
+      && local.plain_env.TELEGRAM_RATE_LIMIT_PER_MINUTE == "30"
+      && !contains(keys(local.plain_env), "TELEGRAM_BOT_USERNAME")
+      && !contains(keys(local.plain_env), "TELEGRAM_OIDC_CLIENT_ID")
+    )
+    error_message = "By default the bot is off (TELEGRAM_ENABLED is stated as false, not left to the application's default), the limit is 30 a minute, and a blank username and client ID are left out."
+  }
+
+  assert {
+    condition = (
+      [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value if e.name == "TELEGRAM_ENABLED"] == ["false"]
+      && [for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.value if e.name == "TELEGRAM_ENABLED"] == ["false"]
+      && [for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.value if e.name == "TELEGRAM_ENABLED"] == ["false"]
+    )
+    error_message = "The web service and both jobs carry TELEGRAM_ENABLED=false: the worker must not queue or send Telegram messages either."
+  }
+}
+
+run "the_telegram_secrets_are_empty_containers_that_start_with_a_public_placeholder" {
+  command = plan
+
+  assert {
+    condition = (
+      google_secret_manager_secret.telegram_gateway_secret.secret_id == "logistics-tracker-telegram-gateway-secret"
+      && google_secret_manager_secret.telegram_gateway_secret_previous.secret_id == "logistics-tracker-telegram-gateway-secret-previous"
+      && google_secret_manager_secret.telegram_oidc_client_secret.secret_id == "logistics-tracker-telegram-oidc-client-secret"
+      && google_secret_manager_secret.telegram_bot_token.secret_id == "logistics-tracker-telegram-bot-token"
+    )
+    error_message = "The four Telegram secrets are called NAME-telegram-gateway-secret, ...-gateway-secret-previous, ...-oidc-client-secret and ...-bot-token."
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_secret_manager_secret_version.telegram_placeholder)) == toset(["TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS", "TELEGRAM_OIDC_CLIENT_SECRET", "TELEGRAM_BOT_TOKEN"])
+      && alltrue([for v in values(google_secret_manager_secret_version.telegram_placeholder) : nonsensitive(v.secret_data) == "placeholder-not-a-secret-add-the-real-value-with-gcloud-secrets-versions-add"])
+    )
+    error_message = "Each of the four gets one placeholder version, the exact public text the application reads as not set (backend/config/settings.py, _SECRET_PLACEHOLDER), so that a revision can start before the real values exist."
+  }
+
+  # Abandoned, not deleted, when the switch is turned off: some of the four never get a real value, and a
+  # secret with no version stops the service starting.
+  assert {
+    condition     = alltrue([for v in values(google_secret_manager_secret_version.telegram_placeholder) : v.deletion_policy == "ABANDON"])
+    error_message = "The Telegram placeholders must be ABANDONED, not deleted, when telegram_secret_placeholder is turned off: the login client secret and the previous gateway secret may never hold anything else."
+  }
+
+  assert {
+    condition     = !contains(keys(local.plain_env), "TELEGRAM_GATEWAY_SECRET") && !contains(keys(local.plain_env), "TELEGRAM_BOT_TOKEN") && !contains(keys(local.plain_env), "TELEGRAM_OIDC_CLIENT_SECRET") && !contains(keys(local.plain_env), "TELEGRAM_GATEWAY_SECRET_PREVIOUS")
+    error_message = "A Telegram secret is only ever a secret reference, never a plain value."
+  }
+}
+
+run "the_telegram_placeholders_are_left_alone_when_the_switch_is_off" {
+  command = plan
+
+  variables {
+    telegram_secret_placeholder = false
+  }
+
+  assert {
+    condition     = length(google_secret_manager_secret_version.telegram_placeholder) == 0
+    error_message = "telegram_secret_placeholder = false should stop Terraform managing the placeholder versions (it abandons them: it never deletes one)."
+  }
+
+  assert {
+    condition     = length(google_secret_manager_secret.telegram_bot_token.secret_id) > 0 && length(local.telegram_secrets) == 4
+    error_message = "The four containers stay when the switch is off."
+  }
+}
+
+run "the_telegram_settings_reach_all_three_workloads" {
+  command = plan
+
+  variables {
+    telegram_enabled               = true
+    telegram_bot_username          = "NTUSULogisticsBot"
+    telegram_oidc_client_id        = "1234567890"
+    telegram_rate_limit_per_minute = 10
+  }
+
+  assert {
+    condition = (
+      local.plain_env.TELEGRAM_ENABLED == "true"
+      && local.plain_env.TELEGRAM_BOT_USERNAME == "NTUSULogisticsBot"
+      && local.plain_env.TELEGRAM_OIDC_CLIENT_ID == "1234567890"
+      && local.plain_env.TELEGRAM_RATE_LIMIT_PER_MINUTE == "10"
+    )
+    error_message = "telegram_enabled, telegram_bot_username, telegram_oidc_client_id and telegram_rate_limit_per_minute should reach the application as TELEGRAM_ENABLED, TELEGRAM_BOT_USERNAME, TELEGRAM_OIDC_CLIENT_ID and TELEGRAM_RATE_LIMIT_PER_MINUTE."
+  }
+
+  assert {
+    condition = (
+      [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value if e.name == "TELEGRAM_BOT_USERNAME"] == ["NTUSULogisticsBot"]
+      && [for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.value if e.name == "TELEGRAM_ENABLED"] == ["true"]
+      && [for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.value if e.name == "TELEGRAM_ENABLED"] == ["true"]
+      && [for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.value if e.name == "TELEGRAM_RATE_LIMIT_PER_MINUTE"] == ["10"]
+    )
+    error_message = "The plain Telegram settings are given to the web service and to both jobs (the worker decides whether to send, so it needs the switch)."
+  }
+}
+
+# Which secret reaches which workload, by name and by the secret it points at (each_workload_gets_only_the_secrets_it_uses
+# has the sets; this has the references and the grants, one secret at a time).
+run "each_telegram_secret_reaches_only_the_workload_that_uses_it" {
+  command = plan
+
+  # Gateway secret, its previous value and the login client secret: the web service, which answers the bot
+  # and runs "Log in with Telegram".
+  assert {
+    condition = (
+      [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value_source[0].secret_key_ref[0].secret if e.name == "TELEGRAM_GATEWAY_SECRET"] == ["logistics-tracker-telegram-gateway-secret"]
+      && [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value_source[0].secret_key_ref[0].secret if e.name == "TELEGRAM_GATEWAY_SECRET_PREVIOUS"] == ["logistics-tracker-telegram-gateway-secret-previous"]
+      && [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value_source[0].secret_key_ref[0].secret if e.name == "TELEGRAM_OIDC_CLIENT_SECRET"] == ["logistics-tracker-telegram-oidc-client-secret"]
+      && [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value_source[0].secret_key_ref[0].version if e.name == "TELEGRAM_GATEWAY_SECRET"] == ["latest"]
+    )
+    error_message = "The web service reads the gateway secret, its previous value and the login client secret, each at the version latest."
+  }
+
+  # The bot token: the worker, which pushes the notifications.
+  assert {
+    condition = (
+      [for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.value_source[0].secret_key_ref[0].secret if e.name == "TELEGRAM_BOT_TOKEN"] == ["logistics-tracker-telegram-bot-token"]
+      && [for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.value_source[0].secret_key_ref[0].version if e.name == "TELEGRAM_BOT_TOKEN"] == ["latest"]
+    )
+    error_message = "The worker job reads the bot token, at the version latest."
+  }
+
+  # And nobody else: the token that can send messages as the bot is never in the workload the internet reaches,
+  # and a job never holds the secret that proves an update came from Telegram.
+  assert {
+    condition = (
+      !contains([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name], "TELEGRAM_BOT_TOKEN")
+      && !contains([for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.name], "TELEGRAM_BOT_TOKEN")
+      && !contains([for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.name], "TELEGRAM_GATEWAY_SECRET")
+      && !contains([for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.name], "TELEGRAM_GATEWAY_SECRET_PREVIOUS")
+      && !contains([for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.name], "TELEGRAM_OIDC_CLIENT_SECRET")
+      && !contains([for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.name], "TELEGRAM_GATEWAY_SECRET")
+      && !contains([for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.name], "TELEGRAM_OIDC_CLIENT_SECRET")
+    )
+    error_message = "The bot token reaches the worker only (not the web service or the migrate job), and the gateway and login secrets reach the web service only."
+  }
+
+  # The grants follow, secret by secret: what a compromised container could read through the API.
+  assert {
+    condition = (
+      google_secret_manager_secret_iam_member.jobs_accessor["TELEGRAM_BOT_TOKEN"].member == "serviceAccount:logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"
+      && google_secret_manager_secret_iam_member.jobs_accessor["TELEGRAM_BOT_TOKEN"].role == "roles/secretmanager.secretAccessor"
+      && !contains(keys(google_secret_manager_secret_iam_member.runtime_accessor), "TELEGRAM_BOT_TOKEN")
+      && google_secret_manager_secret_iam_member.runtime_accessor["TELEGRAM_GATEWAY_SECRET"].member == "serviceAccount:logistics-tracker-run@demo-project.iam.gserviceaccount.com"
+      && !contains(keys(google_secret_manager_secret_iam_member.jobs_accessor), "TELEGRAM_GATEWAY_SECRET")
+      && !contains(keys(google_secret_manager_secret_iam_member.jobs_accessor), "TELEGRAM_GATEWAY_SECRET_PREVIOUS")
+      && !contains(keys(google_secret_manager_secret_iam_member.jobs_accessor), "TELEGRAM_OIDC_CLIENT_SECRET")
+    )
+    error_message = "Only the jobs' account may read the bot token, and only the web service's account the gateway, previous gateway and login secrets."
+  }
+}
+
+run "the_telegram_addresses_are_printed_for_botfather_and_the_bot" {
+  command = plan
+
+  variables {
+    custom_domain = "logistics.example.edu.sg"
+  }
+
+  assert {
+    condition     = output.telegram_login_redirect_uri == "https://logistics.example.edu.sg/api/auth/telegram/callback" && output.telegram_gateway_url == "https://logistics.example.edu.sg/api/telegram/gateway"
+    error_message = "The login callback and the gateway address follow the public address (PUBLIC_BASE_URL)."
+  }
+}
+
+run "a_bot_username_is_checked_the_way_the_application_checks_it" {
+  command = plan
+
+  variables {
+    telegram_enabled      = true
+    telegram_bot_username = "ntusu_logistics_bot"
+  }
+
+  assert {
+    condition     = local.plain_env.TELEGRAM_BOT_USERNAME == "ntusu_logistics_bot"
+    error_message = "Letters, digits and underscores, ending in bot in any capitalisation, plan."
+  }
+}
+
+run "the_shortest_and_the_longest_bot_usernames_plan" {
+  command = plan
+
+  variables {
+    telegram_bot_username = "abBOT" # 5 characters: the shortest username Telegram allows
+  }
+
+  assert {
+    condition     = local.plain_env.TELEGRAM_BOT_USERNAME == "abBOT"
+    error_message = "A 7-character username plans."
+  }
+}
+
+run "thirty_two_characters_are_the_longest_bot_username" {
+  command = plan
+
+  variables {
+    telegram_bot_username = "abcdefghijklmnopqrstuvwxyzabcbot" # 32 characters
+  }
+
+  assert {
+    condition     = length(local.plain_env.TELEGRAM_BOT_USERNAME) == 32
+    error_message = "A 32-character username plans."
+  }
+}
+
+run "refuses_a_bot_username_with_an_at_sign" {
+  command = plan
+
+  variables {
+    telegram_bot_username = "@NTUSULogisticsBot"
+  }
+
+  expect_failures = [var.telegram_bot_username]
+}
+
+run "refuses_a_bot_username_that_does_not_end_in_bot" {
+  command = plan
+
+  variables {
+    telegram_bot_username = "NTUSULogistics"
+  }
+
+  expect_failures = [var.telegram_bot_username]
+}
+
+run "refuses_a_bot_username_with_a_hyphen" {
+  command = plan
+
+  variables {
+    telegram_bot_username = "ntusu-logistics-bot"
+  }
+
+  expect_failures = [var.telegram_bot_username]
+}
+
+run "refuses_a_bot_username_that_starts_with_a_digit" {
+  command = plan
+
+  variables {
+    telegram_bot_username = "1ntusulogisticsbot"
+  }
+
+  expect_failures = [var.telegram_bot_username]
+}
+
+run "refuses_a_bot_username_of_thirty_three_characters" {
+  command = plan
+
+  variables {
+    telegram_bot_username = "abcdefghijklmnopqrstuvwxyzabcdbot" # 33 characters
+  }
+
+  expect_failures = [var.telegram_bot_username]
+}
+
+run "refuses_a_bot_username_shorter_than_the_application_accepts" {
+  command = plan
+
+  variables {
+    telegram_bot_username = "abot" # 4 characters: Telegram usernames start at 5
+  }
+
+  expect_failures = [var.telegram_bot_username]
+}
+
+run "refuses_a_bot_username_with_a_space" {
+  command = plan
+
+  variables {
+    telegram_bot_username = "NTUSU Logistics Bot"
+  }
+
+  expect_failures = [var.telegram_bot_username]
+}
+
+run "refuses_turning_the_bot_on_without_a_username" {
+  command = plan
+
+  variables {
+    telegram_enabled = true
+  }
+
+  expect_failures = [var.telegram_enabled]
+}
+
+run "a_username_without_turning_the_bot_on_plans" {
+  command = plan
+
+  variables {
+    telegram_bot_username = "NTUSULogisticsBot"
+  }
+
+  assert {
+    condition     = local.plain_env.TELEGRAM_ENABLED == "false" && local.plain_env.TELEGRAM_BOT_USERNAME == "NTUSULogisticsBot"
+    error_message = "The username alone leaves the bot off."
+  }
+}
+
+run "refuses_a_login_client_id_that_is_not_a_number" {
+  command = plan
+
+  variables {
+    telegram_oidc_client_id = "12ab"
+  }
+
+  expect_failures = [var.telegram_oidc_client_id]
+}
+
+run "refuses_a_login_client_id_with_a_space" {
+  command = plan
+
+  variables {
+    telegram_oidc_client_id = "1234 5678"
+  }
+
+  expect_failures = [var.telegram_oidc_client_id]
+}
+
+run "refuses_a_negative_telegram_rate_limit" {
+  command = plan
+
+  variables {
+    telegram_rate_limit_per_minute = -1
+  }
+
+  expect_failures = [var.telegram_rate_limit_per_minute]
+}
+
+run "refuses_a_fractional_telegram_rate_limit" {
+  command = plan
+
+  variables {
+    telegram_rate_limit_per_minute = 1.5
+  }
+
+  expect_failures = [var.telegram_rate_limit_per_minute]
+}
+
+run "a_telegram_rate_limit_of_zero_turns_the_limit_off_and_still_reaches_the_application" {
+  command = plan
+
+  variables {
+    telegram_rate_limit_per_minute = 0
+  }
+
+  assert {
+    condition     = local.plain_env.TELEGRAM_RATE_LIMIT_PER_MINUTE == "0"
+    error_message = "0 is a value (no limit), not a blank to be dropped: it must reach the application as TELEGRAM_RATE_LIMIT_PER_MINUTE=0."
   }
 }
 

@@ -13,6 +13,9 @@ replaces the old "Store Room Logistics Tracker" spreadsheet with a web app:
   and email notifications that every user can switch on and off.
 - **AI assistants**: a person can let an assistant such as Claude Code look things up and carry out
   the loan and storage steps as them, with a personal access key (see below).
+- **Telegram bot**: link your Telegram account and look things up, ask for equipment (and, if you choose,
+  approve and hand over) from Telegram, and get every notification there too. The bot runs on Telegram
+  Serverless (`telegram-bot/`); the people's guide is `docs/telegram.md`.
 
 React single-page app + Django REST API + PostgreSQL, all run from Docker.
 

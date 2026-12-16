@@ -114,6 +114,12 @@ variable "microsoft_certificate_placeholder" {
   default     = true
 }
 
+variable "telegram_secret_placeholder" {
+  description = "Put a placeholder in the first version of each of the four Telegram secrets (the gateway secret, its previous value, the Telegram login client secret and the bot token), for the same reason as smtp_secret_placeholder: a revision cannot reference a secret that has no versions. The placeholder is public text that the application reads as \"not set\". Add the real values with `gcloud secrets versions add`. Unlike the other two switches, turning this off never deletes a version (the placeholders are abandoned, not destroyed), because some of these secrets legitimately never get a real value (the login client secret when Telegram login is not used, the previous gateway secret outside a rotation): it only stops Terraform managing the placeholders, which is what keeps it from ever putting one back as the newest version. So it is safe to set to false at any time after the first apply."
+  type        = bool
+  default     = true
+}
+
 # --- Cloud Run: the web service ----------------------------------------------------------------
 
 variable "allow_public_access" {
@@ -349,6 +355,53 @@ variable "mcp_rate_limit_per_minute" {
   validation {
     condition     = var.mcp_rate_limit_per_minute >= 0 && floor(var.mcp_rate_limit_per_minute) == var.mcp_rate_limit_per_minute
     error_message = "mcp_rate_limit_per_minute must be a whole number, 0 or more."
+  }
+}
+
+# The Telegram bot (apps/telegram, telegram-bot/). Its four secrets are Secret Manager containers filled by
+# hand (secrets.tf); these are the plain settings, given to all three workloads.
+
+variable "telegram_enabled" {
+  description = "The Telegram bot's master switch (TELEGRAM_ENABLED). False (the default) answers 404 at the gateway (/api/telegram/gateway) and to the Telegram login, and queues and sends nothing to Telegram; people who have linked an account stay linked and it works again when this is true. Needs telegram_bot_username. It also needs the gateway secret (and, for notifications, the bot token) to hold real values: with a secret still on its placeholder the gateway answers 503 and notifications wait in the outbox, which the log says."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.telegram_enabled || var.telegram_bot_username != ""
+    error_message = "telegram_enabled = true needs telegram_bot_username: the site builds the t.me link people start linking from with it, and shows no Telegram card without it."
+  }
+}
+
+variable "telegram_bot_username" {
+  description = "The bot's username from @BotFather, without the @ (TELEGRAM_BOT_USERNAME): it ends in \"bot\", and the site builds https://t.me/USERNAME?start=... from it. Not a secret. Blank until the bot exists. The rule is the one backend/config/settings.py enforces at start-up (an application that refuses its settings never becomes ready), so a plan refuses what it would refuse."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([A-Za-z][A-Za-z0-9_]{1,28}[Bb][Oo][Tt])?$", var.telegram_bot_username))
+    error_message = "telegram_bot_username must be the bot's username without the @: 5 to 32 letters, digits or underscores, starting with a letter and ending in \"bot\" (for example \"NTUSULogisticsBot\"), or blank. The application refuses to start with any other value."
+  }
+}
+
+variable "telegram_oidc_client_id" {
+  description = "The Client ID that @BotFather shows under Login Widget, once the site's address is registered there (TELEGRAM_OIDC_CLIENT_ID): a number. Not a secret; its Client Secret is the secret NAME-telegram-oidc-client-secret. Blank leaves \"Log in with Telegram\" off (people can still link with a code). Register the telegram_login_redirect_uri output as the allowed URL."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[0-9]*$", var.telegram_oidc_client_id))
+    error_message = "telegram_oidc_client_id must be the number @BotFather shows as the Client ID (digits only), or blank."
+  }
+}
+
+variable "telegram_rate_limit_per_minute" {
+  description = "Updates one Telegram account may send the gateway a minute (TELEGRAM_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. Counted in the database, so every instance shares it, in a fixed one-minute window (a burst of up to twice the figure is possible across a boundary): a backstop against a looping client or a stolen gateway secret, not a quota."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.telegram_rate_limit_per_minute >= 0 && floor(var.telegram_rate_limit_per_minute) == var.telegram_rate_limit_per_minute
+    error_message = "telegram_rate_limit_per_minute must be a whole number, 0 or more."
   }
 }
 

@@ -1,0 +1,18 @@
+{
+  "name": "logistics-tracker-telegram-bot",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Logistics Tracker's Telegram bot: a thin relay that runs on Telegram Serverless.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "status": "tgcloud status",
+    "deploy": "tgcloud push"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "^0.3.0"
+  }
+}

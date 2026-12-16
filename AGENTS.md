@@ -26,6 +26,8 @@ in a file beside the code it describes.
 | `backend/apps/accounts/AGENTS.md` | Access keys (personal access tokens) and the OAuth sign-in for assistants | touch access keys, OAuth or `apps/mcp/oauth_views.py` |
 | `backend/apps/mcp/AGENTS.md` | The MCP endpoint: HTTP view, protocol, tool registry, every tool, how to add one, the worst case of a stolen key | touch `apps/mcp` or an assistant tool |
 | `backend/apps/notifications/AGENTS.md` | Email categories and events, the outbox, the worker, scheduled jobs, delivery | touch email, the worker or a scheduled job |
+| `backend/apps/telegram/AGENTS.md` | The Telegram bot's side: linking (codes, Telegram login), the gateway, what the bot does and its confirmations, the Telegram copy of notifications, what a leaked secret allows | touch `apps/telegram`, linking, the bot or Telegram notifications |
+| `telegram-bot/AGENTS.md` | The Telegram Serverless relay (JavaScript, runs on Telegram's infrastructure): the contract with the gateway, its rules, tests, deployment and the runtime facts nobody has verified | touch `telegram-bot/` |
 | `backend/apps/core/AGENTS.md` | Serving the SPA from Django, where the database is, and the tests that read the whole repository | touch `apps/core`, the SPA serving, the database settings or a migration |
 | `backend/apps/inventory/AGENTS.md` | Equipment photos: processing, storage, rules, serving | touch photos or media storage |
 | `frontend/AGENTS.md` | Design system, colour tokens, dark mode, structure, conventions, pickers, photo and assistant-access screens, tests, gotchas | change anything under `frontend/` |
@@ -107,6 +109,7 @@ person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guid
   assistant name> (<prefix>)"; what it only reads is not recorded. Administrators can switch the
   endpoint, OAuth included, off (`MCP_ENABLED`) and cut a person's keys and connections off by
   deactivating them. See `backend/apps/accounts/AGENTS.md`, "OAuth sign-in", and `backend/apps/mcp/AGENTS.md`, "The MCP endpoint".
+- **Telegram bot.** Decided with the owner on 16 Dec 2026 (the reasons are in `docs/decisions.md`, "The Telegram bot"). People **link** their Telegram account (a code the bot sends after a `t.me` link started on the site, a code the bot gives for `/link` typed on the site, or "Log in with Telegram"); the typed `@handle` on the profile is **verified** only while it equals the linked account's username, is filled in when left blank, and when it differs the person chooses which to keep. The bot is hosted on **Telegram Serverless** (`telegram-bot/`, a thin relay: no rules, no data); everything it does is decided here, as the linked person, **through the MCP tools** (their current role and committees), **read only until they switch on Read and act** on their Profile page, with a **confirmation tap for every change** (audited as `via` "Telegram"). It looks things up, requests and cancels loans and storage, does the staff steps (approve, reject, hand over, record returns, complete) and has Approve/Reject buttons on new-request alerts. **Every email notification is also sent on Telegram** to people who linked it, pushed by the worker (the bot token lives only there), as a **summary without contact details or long free text**, with its own per-category choice. Someone who has not linked gets only the linking handshake and a few rate-limited words; groups are ignored. Out of scope, as for assistants: editing inventory, the catalogue, users, roles or settings. Administrators can switch it off (`TELEGRAM_ENABLED`), unlink a person, and rotate the gateway secret. The people's guide is `docs/telegram.md`; the design is in `backend/apps/telegram/AGENTS.md`.
 - **Language**: British English in UI copy, code comments and docs.
 
 ## 3. Tech stack
@@ -116,7 +119,8 @@ person* through the `mcp` module's endpoint (`POST /api/mcp`). The people's guid
 | Backend | Python, Django, Django REST Framework, drf-spectacular (OpenAPI), PostgreSQL |
 | Auth | Server-side Microsoft OAuth (`msal`), Django session cookie, same-origin SPA (no tokens in the browser). Personal access keys (SHA-256 stored) exist for one purpose only: they authenticate the MCP endpoint. So does the OAuth 2.1 server (authorisation code with PKCE, refresh tokens, dynamic client registration), which hands out tokens of the same kind |
 | AI assistants | Model Context Protocol over Streamable HTTP (JSON responses only, stateless), JSON-RPC 2.0 written by hand in plain Django (no MCP SDK), tool arguments checked with `jsonschema`, per-person rate limit counted in PostgreSQL (shared by every instance) |
-| Background work | PostgreSQL-backed email outbox plus a single `worker` process (no Redis, no Celery) |
+| Background work | PostgreSQL-backed email outbox plus a single `worker` process (no Redis, no Celery); the same worker delivers the Telegram outbox |
+| Telegram bot | **Telegram Serverless** (https://core.telegram.org/bots/serverless): a JavaScript relay in `telegram-bot/` (no npm packages at runtime, tested with `node --test`, deployed with the `@tgcloud/cli`) that forwards private-chat updates to `POST /api/telegram/gateway` and runs the reply actions it gets back; all rules in `apps/telegram` (plain Django, hand-written, no Telegram SDK), the Bot API called with `requests` only for notifications, "Log in with Telegram" as OpenID Connect through `PyJWT` |
 | Images and media | Pillow (decode, re-encode, strip metadata); Django `STORAGES` with the filesystem (default) or Google Cloud Storage (`django-storages[google]`), chosen by `MEDIA_BACKEND` |
 | Frontend | React, TypeScript, Vite, React Router, TanStack Query, Tailwind CSS (NTUSU tokens), Radix UI primitives |
 | Package managers | `uv` (backend, `uv.lock`), **Yarn classic 1.x** (frontend, `yarn.lock`) |
@@ -134,6 +138,9 @@ compose.yaml           the DEV stack, and the only Compose file (hot reload, Mai
 .env.example           every environment variable, documented
 backend/               Django project (commands in section 6, architecture in `backend/AGENTS.md`)
 frontend/              React SPA
+telegram-bot/          the Telegram bot's code, which runs on Telegram Serverless (JavaScript, a thin relay to the
+                       gateway in `backend/apps/telegram`); its own tests (`node --test`), operator guide and
+                       `tgcloud.jsonc`. Deployed to Telegram, not to Cloud Run, by `.github/workflows/deploy-bot.yml`
 deploy/                everything about running it in production, all under `deploy/gcp/`
 deploy/gcp/            Google Cloud (Cloud Run): `Dockerfile` (the one application image), `gunicorn.conf.py`,
                        `precompress.mjs` (build step), `smoke.sh` (checks a running instance), `release.sh`
@@ -147,13 +154,15 @@ deploy/gcp/terraform/  Terraform for the Google Cloud deployment (one file per c
                        outputs, who may do what)
 .dockerignore          the build context of `deploy/gcp/Dockerfile` (the repository root); backend/ and
                        frontend/ keep their own for the Compose builds
-.github/workflows/     `ci.yml` (the reusable quality gate) and `deploy.yml` (CI, then deploy to Google Cloud
-                       on every push to main)
+.github/workflows/     `ci.yml` (the reusable quality gate), `deploy.yml` (CI, then deploy to Google Cloud
+                       on every push to main) and `deploy-bot.yml` (CI, then deploy the Telegram bot's code to
+                       Telegram Serverless on every push to main that touches `telegram-bot/`)
 .github/ci-tools/      `Dockerfile` (one `FROM image:tag AS name` line per CI tool: the one place their versions
                        are written, read by Dependabot) and `image.sh` (prints a tool's image or tag for the
                        workflows and the guides); section 6, "Tool versions"
-.github/dependabot.yml weekly, grouped dependency updates: Actions, Docker, Terraform, npm (frontend), uv (backend)
+.github/dependabot.yml weekly, grouped dependency updates: Actions, Docker, Terraform, npm (frontend, telegram-bot), uv (backend)
 docs/mcp.md            the people's guide to AI assistant access (keys, clients, prompts, safety, limits)
+docs/telegram.md       the people's guide to the Telegram bot (linking, what it can do, safety, reminders)
 docs/decisions.md      decisions made while building, with their reasons (open it before reversing one)
 docs/verification.md   dated records of what was verified by hand, and what was not
 docs/reference/        git-ignored; the original spreadsheet is kept outside the repository

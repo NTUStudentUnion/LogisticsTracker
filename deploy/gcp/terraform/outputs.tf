@@ -41,6 +41,16 @@ output "microsoft_redirect_uri" {
   value       = "${local.public_base_url}/api/auth/microsoft/callback"
 }
 
+output "telegram_login_redirect_uri" {
+  description = "Register this as the Allowed URL under Login Widget in @BotFather (PUBLIC_BASE_URL plus /api/auth/telegram/callback), for \"Log in with Telegram\". Only needed when telegram_oidc_client_id is set. Register it again if public_base_url or custom_domain changes."
+  value       = "${local.public_base_url}/api/auth/telegram/callback"
+}
+
+output "telegram_gateway_url" {
+  description = "The address the Telegram Serverless bot posts every update to (PUBLIC_BASE_URL plus /api/telegram/gateway): give it to the bot's configure task (telegram-bot/README.md). Not a secret: the gateway answers only a request that carries the gateway secret. Give the bot the new address if public_base_url or custom_domain changes."
+  value       = "${local.public_base_url}/api/telegram/gateway"
+}
+
 output "allowed_hosts" {
   description = "The host names the application accepts (ALLOWED_HOSTS)."
   value       = local.allowed_hosts
@@ -110,12 +120,16 @@ output "photo_bucket" {
 }
 
 output "secret_ids" {
-  description = "The Secret Manager secrets, by what they hold. Add the Microsoft sign-in certificate (a PEM file of the key and certificate) with: gcloud secrets versions add NAME --data-file=FILE --project PROJECT_ID; the SMTP password with: printf '%s' 'VALUE' | gcloud secrets versions add NAME --data-file=- --project PROJECT_ID"
+  description = "The Secret Manager secrets, by what they hold. Add the Microsoft sign-in certificate (a PEM file of the key and certificate) with: gcloud secrets versions add NAME --data-file=FILE --project PROJECT_ID; the SMTP password and each Telegram value with: gcloud secrets versions add NAME --data-file=- --project PROJECT_ID, the value on standard input (never on a command line)."
   value = {
-    secret_key                   = google_secret_manager_secret.secret_key.secret_id
-    database_password            = google_secret_manager_secret.database_password.secret_id
-    microsoft_client_certificate = google_secret_manager_secret.microsoft_client_certificate.secret_id
-    smtp_password                = google_secret_manager_secret.smtp_password.secret_id
+    secret_key                       = google_secret_manager_secret.secret_key.secret_id
+    database_password                = google_secret_manager_secret.database_password.secret_id
+    microsoft_client_certificate     = google_secret_manager_secret.microsoft_client_certificate.secret_id
+    smtp_password                    = google_secret_manager_secret.smtp_password.secret_id
+    telegram_gateway_secret          = google_secret_manager_secret.telegram_gateway_secret.secret_id
+    telegram_gateway_secret_previous = google_secret_manager_secret.telegram_gateway_secret_previous.secret_id
+    telegram_oidc_client_secret      = google_secret_manager_secret.telegram_oidc_client_secret.secret_id
+    telegram_bot_token               = google_secret_manager_secret.telegram_bot_token.secret_id
   }
 }
 

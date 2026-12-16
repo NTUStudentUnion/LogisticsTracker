@@ -85,13 +85,13 @@ export const SEARCH_PAGES: SearchPage[] = [
   {
     to: "/settings/profile",
     label: "My profile",
-    keywords: "account appearance theme dark",
+    keywords: "account appearance theme dark telegram bot link",
     section: "Settings",
   },
   {
     to: "/settings/notifications",
     label: "Email notifications",
-    keywords: "preferences reminders",
+    keywords: "preferences reminders telegram",
     section: "Settings",
   },
   {

@@ -541,6 +541,47 @@ def test_a_call_is_logged_with_the_tool_and_key_but_never_its_arguments(
     with caplog.at_level(logging.INFO, logger="apps.mcp"):
         server.call_tool("probe_search", {"q": "confidential words"})
     assert "tool=probe_search" in caplog.text
-    assert f"token={server.token.pk}" in caplog.text
+    assert f"principal=AccessToken:{server.token.pk} " in caplog.text
     assert "confidential words" not in caplog.text
     assert member.email not in caplog.text
+
+
+def _principal_of(line: str) -> str:
+    return line.split("principal=")[1].split()[0]
+
+
+@pytest.mark.django_db
+def test_a_key_and_a_telegram_account_are_logged_apart(
+    temp_tool, make_server, member, staff, caplog
+):
+    """A key and a linked Telegram account are numbered separately, so an id alone said nothing
+    about which of them ran a call. The line names the kind as well, and never what identifies
+    either outside the log (the key's name and prefix, the Telegram id and username)."""
+    from apps.accounts.models import TokenScope
+    from apps.mcp.server import McpServer
+    from apps.telegram.models import LinkMethod, TelegramAccount
+    from apps.telegram.principal import TelegramPrincipal
+
+    temp_tool(name="probe_who")
+    server = make_server(member, name="Desk assistant")
+    account = TelegramAccount.objects.create(
+        user=staff,
+        telegram_id=987654321,
+        username="wendy_m",
+        access=TokenScope.READ,
+        method=LinkMethod.OTP_SITE,
+    )
+
+    with caplog.at_level(logging.INFO, logger="apps.mcp"):
+        assert not server.call_tool("probe_who", {})["isError"]
+        assert not McpServer(TelegramPrincipal(account)).call_tool("probe_who", {})["isError"]
+    key_line, telegram_line = [record.getMessage() for record in caplog.records]
+
+    assert _principal_of(key_line) == f"AccessToken:{server.token.pk}"
+    assert _principal_of(telegram_line) == f"TelegramPrincipal:{account.pk}"
+    for line in (key_line, telegram_line):
+        assert "tool=probe_who" in line and "write=False error=False" in line
+        for private in ("Desk assistant", server.token.prefix, "987654321", "wendy_m"):
+            assert private not in line
+    # Even with the same number, the two could not be mistaken for one another.
+    assert _principal_of(key_line).split(":")[0] != _principal_of(telegram_line).split(":")[0]
