@@ -128,6 +128,27 @@ updates:
           - minor
           - patch
 
+  # The Telegram bot's one dependency, the deploy CLI (@tgcloud/cli, a devDependency: nothing from npm runs
+  # on Telegram, whose sandbox has no npm packages). It is below 1.0, where a minor release can break the
+  # deploy, and CI does not run the CLI (the workflow that does needs the bot's token), so only patch releases
+  # are grouped and a minor or major arrives as a pull request of its own, to be read against the CLI's
+  # changelog before it is merged.
+  - package-ecosystem: npm
+    directory: /telegram-bot
+    schedule:
+      interval: weekly
+      day: monday
+      time: "07:00"
+      timezone: Asia/Singapore
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: build(deps)
+      prefix-development: build(deps-dev)
+    groups:
+      telegram-bot-npm-patch:
+        update-types:
+          - patch
+
   # The API. backend/pyproject.toml and uv.lock (Dependabot reads uv.lock and updates both).
   - package-ecosystem: uv
     directory: /backend

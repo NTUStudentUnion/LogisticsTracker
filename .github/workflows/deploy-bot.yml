@@ -1,0 +1,94 @@
+name: Deploy Telegram bot
+
+# Uploads the Telegram bot (telegram-bot/) to Telegram Serverless with the @tgcloud/cli. The bot does not run on
+# Cloud Run, so it has a workflow of its own (deploy.yml ignores telegram-bot/**, and this one runs on those
+# paths only). Every push to main that touches them is tested (the reusable CI workflow) and, when it passes,
+# deployed; so is a manual run.
+#
+# What it holds: ONE credential, the CLI access token from @BotFather (secret TGCLOUD_TOKEN, in the
+# "telegram-bot" environment, where required reviewers can be set). It can replace the bot's code and read what
+# the bot stores, so it is given to the one step that runs the CLI and to nothing else. The gateway secret is not
+# here: it is put into the bot's `kv` once by an operator (telegram-bot/README.md) and never passes through GitHub.
+#
+# Until the repository variable TELEGRAM_BOT_DEPLOY is "true" the deploy job is SKIPPED, not failed, so main stays
+# green before the bot has been set up on Telegram.
+#
+# Why `fetch` before `push`: the CLI remembers the revision it last synced with in .tgcloud/, which is git-ignored
+# and so absent from a fresh checkout, and a plain `push` from a project that "has never synced" refuses to touch
+# a bot that already has code. `fetch` records the cloud's current revision, then `push` sends the repository's
+# modules and fails (it never uses --force) if the revision changed in between. The repository is the source of
+# truth: a module that someone added or edited in @BotFather is overwritten or removed by the next deploy, and the
+# log of `push` lists it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "telegram-bot/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  # Says why nothing was deployed, instead of leaving a skipped job to be puzzled over.
+  not-configured:
+    name: Bot deployment is not set up
+    needs: ci
+    if: ${{ vars.TELEGRAM_BOT_DEPLOY != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Explain
+        run: |
+          {
+            echo "### Not deployed"
+            echo
+            echo "CI passed, but the repository variable \`TELEGRAM_BOT_DEPLOY\` is not \`true\`, so the bot was not uploaded to Telegram."
+            echo "Enable Serverless for the bot in @BotFather, create the \`telegram-bot\` environment with the secret \`TGCLOUD_TOKEN\`,"
+            echo "and set the variable (\`telegram-bot/README.md\`); the next push that touches \`telegram-bot/\` deploys."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to Telegram Serverless
+    needs: ci
+    # main only. An unset repository variable reads as an empty string.
+    if: ${{ vars.TELEGRAM_BOT_DEPLOY == 'true' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: telegram-bot
+    permissions:
+      contents: read
+    # One deploy at a time, and a running one is never cancelled half way. A newer push waits; if several wait,
+    # only the newest runs (it contains the others).
+    concurrency:
+      group: deploy-telegram-bot
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: telegram-bot/package-lock.json
+      # Exactly what package-lock.json names; --ignore-scripts so that no install script runs, with the token
+      # not yet in the environment (it is given to the step below only).
+      - name: Install the CLI
+        working-directory: telegram-bot
+        run: npm ci --ignore-scripts
+      # `--no-install`: the CLI is the one from the lock file; npx must never fetch a package of that name from
+      # the registry while this step holds the token. `webhook` only reports, so that the log shows whether
+      # Telegram delivers exactly the update types the handlers handle.
+      - name: Deploy
+        working-directory: telegram-bot
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          npx --no-install tgcloud fetch
+          npx --no-install tgcloud push
+          npx --no-install tgcloud webhook

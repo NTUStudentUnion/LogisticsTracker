@@ -96,6 +96,31 @@ jobs:
       - name: Build
         run: yarn build
 
+  # The Telegram bot (telegram-bot/, the relay that runs on Telegram Serverless). Its tests are plain
+  # `node --test` against fakes and import nothing from npm, so `npm ci` is only here to prove that
+  # package-lock.json still matches package.json (the deploy workflow installs the CLI from it).
+  # --ignore-scripts: nothing the lock file names gets to run code on the runner.
+  bot:
+    name: Telegram bot
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: telegram-bot
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: telegram-bot/package-lock.json
+      - name: The lock file matches package.json
+        run: npm ci --ignore-scripts
+      - name: Tests
+        run: npm test
+
   # The SPA's API types are generated from the backend's OpenAPI schema. This fails when the backend
   # changed an endpoint or serializer but frontend/src/api/schema.d.ts was not regenerated.
   #

@@ -18,6 +18,7 @@
 # Documentation, the original spreadsheet and Compose
 docs
 backups
+telegram-bot
 compose.yaml
 **/*.md
 deploy/gcp/terraform
