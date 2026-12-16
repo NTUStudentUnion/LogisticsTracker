@@ -13,6 +13,8 @@ from apps.core.exceptions import Conflict, DomainError
 from apps.telegram import linking
 from apps.telegram.models import LinkChallenge, TelegramAccount, TelegramMessage
 
+from .conftest import callbacks, texts
+
 pytestmark = pytest.mark.django_db
 
 
@@ -339,6 +341,46 @@ class TestAccessAndUnlinking:
         bye = TelegramMessage.objects.get(event="telegram.unlinked")
         assert bye.status == "pending" and bye.chat_id == 111
         assert AuditEntry.objects.filter(action="telegram.unlinked").exists()
+
+    def test_unlinking_with_the_bot_queues_no_note_because_the_chat_already_shows_it(
+        self, member, link
+    ):
+        account = link(member, 111)
+        waiting = TelegramMessage.objects.create(chat_id=111, event="loan.due_soon", text="x")
+        linking.unlink(account, member, via_bot=True)
+        waiting.refresh_from_db()
+        assert waiting.status == "cancelled"
+        assert not TelegramAccount.objects.exists()
+        assert not TelegramMessage.objects.filter(event="telegram.unlinked").exists()
+        entry = AuditEntry.objects.get(action="telegram.unlinked")
+        assert entry.actor == member and "in Telegram" in entry.summary
+
+    def test_send_unlink_then_confirm_gives_one_message_and_no_outbox_note(
+        self, gateway, member, link
+    ):
+        link(member, 111, "wendy_m")
+        asked = gateway.say("/unlink")
+        (confirm,) = [c for c in callbacks(asked) if c.startswith("ok:")]
+        done = gateway.tap(confirm)
+        assert texts(done) == ["Disconnected. You can link again from your Profile page."]
+        assert not TelegramAccount.objects.exists()
+        assert not TelegramMessage.objects.filter(event="telegram.unlinked").exists()
+
+    def test_unlinking_from_the_site_still_queues_the_note(self, api_client, member, link):
+        link(member, 111)
+        assert api_client(member).delete("/api/v1/me/telegram/").status_code == 204
+        note = TelegramMessage.objects.get(event="telegram.unlinked")
+        assert note.chat_id == 111 and "no longer linked" in note.text
+        assert "administrator" not in note.text
+
+    def test_an_administrator_unlinking_through_the_users_api_still_queues_the_note(
+        self, api_client, member, link, make_user
+    ):
+        link(member, 111)
+        admin = make_user("admin@example.com", role="Admin")
+        response = api_client(admin).post(f"/api/v1/users/{member.pk}/unlink-telegram/")
+        assert response.status_code == 204
+        assert "administrator" in TelegramMessage.objects.get(event="telegram.unlinked").text
 
     def test_an_administrator_ending_a_link_says_so(self, member, link, make_user):
         admin = make_user("admin@example.com", role="Admin")

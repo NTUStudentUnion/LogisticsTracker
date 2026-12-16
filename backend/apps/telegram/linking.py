@@ -486,7 +486,8 @@ def set_access(user: User, access: str) -> TelegramAccount:
 
 def unlink(account: TelegramAccount, actor: User, *, via_bot: bool = False) -> None:
     """End a link: by the person (on the site or with `/unlink`), or by an administrator. What was
-    still waiting for this chat is cancelled, but a note that it was unlinked is sent."""
+    still waiting for this chat is cancelled, and the chat is told it was unlinked, except when the
+    person did it with `/unlink` (`via_bot`): the confirmation card in that chat already says so."""
     with transaction.atomic():
         account = (
             TelegramAccount.objects.select_for_update().select_related("user").get(pk=account.pk)
@@ -508,6 +509,8 @@ def unlink(account: TelegramAccount, actor: User, *, via_bot: bool = False) -> N
             entity_id=pk,
             summary=f"Unlinked Telegram of {user.email} (by {by}{where})",
         )
+    if via_bot:
+        return
     notify(
         chat_id,
         "This Telegram account is no longer linked to Logistics Tracker."
