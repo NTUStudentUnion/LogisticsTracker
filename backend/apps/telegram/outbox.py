@@ -164,7 +164,7 @@ def deliver_pending(limit: int = 25, *, should_stop: Callable[[], bool] | None =
     bot is switched off (the messages wait). Raises `DeliveryError` at the end if any crashed."""
     if not settings.TELEGRAM_ENABLED:
         return 0
-    if not settings.TELEGRAM_BOT_TOKEN:
+    if not botapi.configured():
         # Nothing can be sent, and trying would only use up each message's attempts: leave them
         # exactly as they are until the token is set, and say so (once a pass, only if any wait).
         waiting = TelegramMessage.objects.filter(
