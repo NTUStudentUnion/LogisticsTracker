@@ -31,7 +31,7 @@
 # that runs it in `runtime` can never be different versions.
 
 # ---- web: the built single-page app -------------------------------------------------------------
-FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS web-deps
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS web-deps
 WORKDIR /web
 COPY frontend/package.json frontend/yarn.lock ./
 RUN --mount=type=cache,target=/usr/local/share/.cache/yarn \
@@ -47,10 +47,10 @@ COPY deploy/gcp/precompress.mjs /tmp/precompress.mjs
 RUN node /tmp/precompress.mjs dist
 
 # ---- python-base: the one Python that builds and runs the application --------------------------
-FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS python-base
+FROM python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc AS python-base
 
 # ---- uv: the package manager, copied into venv (not into the image that ships) ------------------
-FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17 AS uv
 
 # ---- venv: the production Python environment ----------------------------------------------------
 FROM python-base AS venv
