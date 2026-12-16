@@ -232,6 +232,11 @@ _MONTHS = {
 }
 
 
+# The furthest ahead a date in a form may be. Nothing is booked years ahead, and an answer like
+# `31/12/9999` would otherwise make the next question's buttons overflow `date`.
+MAX_AHEAD = timedelta(days=730)
+
+
 def parse_date(text: str, today: date) -> date | None:
     """A date as a person types it: `today`, `tomorrow`, `+3` (days), `2026-11-03`, `3 Nov`,
     `3 Nov 2026`, `3/11` or `3/11/2026` (day first). None if it is not one."""
@@ -251,7 +256,7 @@ def parse_date(text: str, today: date) -> date | None:
                 return _year(today, int(match.group(1)), month, match.group(3))
         if match := re.fullmatch(r"(\d{1,2})/(\d{1,2})(?:/(\d{4}))?", value):
             return _year(today, int(match.group(1)), int(match.group(2)), match.group(3))
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     return None
 
@@ -357,7 +362,7 @@ def date_field(
                 return "A date is needed."
             state["data"][key] = None
             return None
-        if kind == "d" and is_number(value.lstrip("-")):
+        if kind == "d" and re.fullmatch(r"-?[0-9]{1,4}", value):
             chosen = _today() + timedelta(days=int(value))
         elif kind == "text":
             chosen = parse_date(value, _today())
@@ -367,6 +372,9 @@ def date_field(
             return "I could not read that date. Try <code>3 Nov</code> or <code>2026-11-03</code>."
         if chosen < _today():
             return "That date has already passed."
+        if chosen > _today() + MAX_AHEAD:
+            # Also keeps the due-date buttons (days from today) far from `date.max`.
+            return "That date is too far ahead. Choose one within two years."
         state["data"][key] = chosen.isoformat()
         return None
 

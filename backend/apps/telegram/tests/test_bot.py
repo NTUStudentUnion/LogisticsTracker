@@ -477,6 +477,15 @@ class TestRequests:
         gateway.tap("w:m:go")
         assert "could not read" in texts(gateway.say("someday"))[0]
         assert "already passed" in texts(gateway.say("2001-01-01"))[0]
+        # A date years away was accepted, then its due-date buttons overflowed `date`: a 500.
+        assert "too far ahead" in texts(gateway.say("31/12/9999"))[0]
+        assert "too far ahead" in texts(gateway.say("9999-12-31"))[0]
+        for forged in ("w:d:99999999999999999999", "w:d:--5", "w:d:3000000"):
+            response = gateway.press(forged)
+            assert response.status_code == 200, forged
+        step = gateway.say("tomorrow")
+        assert "back" in texts(step)[0]
+        assert all(len(c) < 12 for c in callbacks(step) if c.startswith("w:d:"))
 
     def test_a_manager_is_asked_which_committee(self, staff_bot, make_item):
         make_item("Folding table", owned=5)
