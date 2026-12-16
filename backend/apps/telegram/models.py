@@ -50,9 +50,9 @@ class LinkChallenge(TimeStampedModel):
     `bot`: someone sent the bot `/link` (`telegram_id` set, `user` empty). The bot gives them a code
     and they type it on their Profile page, which links *that* signed-in person to *that* account.
 
-    Only keyed digests are stored (the code is six digits, so a bare hash could be reversed; the key
-    is the site's secret). A challenge is used once, expires in ten minutes and allows five wrong
-    guesses."""
+    Only keyed digests are stored (the code is eight digits, so a bare hash could be reversed; the
+    key is the site's secret). A challenge is used once, expires in ten minutes and allows five
+    wrong guesses."""
 
     class Origin(models.TextChoices):
         SITE = "site", "Started on the site"
