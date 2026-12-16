@@ -139,11 +139,31 @@ class TestDelivering:
             status=code,
             json={"ok": False, "error_code": code, "description": "Unauthorized"},
         )
-        queued()
-        outbox.deliver_pending()
-        message = TelegramMessage.objects.get()
-        assert message.status == "pending" and message.attempts == 1
-        assert message.next_attempt_at > timezone.now()
+        first, second = queued(), queued(chat_id=222)
+        assert outbox.deliver_pending() == 1  # the pass stops: the next would be refused too
+        assert len(responses.calls) == 1
+        first.refresh_from_db()
+        second.refresh_from_db()
+        assert first.status == "pending" and first.attempts == 0
+        assert first.next_attempt_at > timezone.now()
+        assert second.status == "pending" and second.attempts == 0
+
+    @responses.activate
+    def test_a_token_refused_for_hours_never_fails_the_messages(self):
+        """A token revoked over a weekend must not use up every message's six attempts."""
+        responses.add(
+            responses.POST,
+            SEND,
+            status=401,
+            json={"ok": False, "error_code": 401, "description": "Unauthorized"},
+        )
+        message = queued()
+        for _ in range(outbox.MAX_ATTEMPTS * 3):
+            TelegramMessage.objects.update(next_attempt_at=timezone.now())
+            outbox.deliver_pending()
+        message.refresh_from_db()
+        assert message.status == "pending" and message.attempts == 0
+        assert "401" in message.last_error
 
     @responses.activate
     def test_a_message_telegram_will_never_accept_is_final(self):

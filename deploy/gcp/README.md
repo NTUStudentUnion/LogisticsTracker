@@ -1361,8 +1361,8 @@ secret, and treat the gateway secret as leaked too (the list above).
 once: in @BotFather, the bot's API Token, revoke the current token (it issues a new one and the old one stops working),
 then add the new one as a new version of `NAME-telegram-bot-token`. The worker job has it at its next run (no deploy).
 Telegram answers the old token with `401`, which the outbox treats as a setup problem and not as the
-message's fault: the message stays queued on its usual retry schedule (2, 4, 8, 16 and 32 minutes, so about an hour) and the
-worker logs an ERROR naming `TELEGRAM_BOT_TOKEN`, so a new version added within the hour loses nothing. For a longer gap, switch
+message's fault: the message stays queued without spending an attempt (tried again every five minutes) and the
+worker logs an ERROR naming `TELEGRAM_BOT_TOKEN`, so a new version loses nothing. To stop those ERRORs during a longer gap, switch
 the bot off first (`telegram_enabled = false`, apply: the worker takes it at its next run and messages wait), then revoke,
 add the version and switch it on. Holders of a bot token can also, with the Bot API in general, point the bot's webhook
 at a server of their own, which would show them what people write to the bot (nothing here protects against that, and

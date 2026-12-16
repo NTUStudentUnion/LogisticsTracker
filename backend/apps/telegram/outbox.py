@@ -29,6 +29,8 @@ MAX_ATTEMPTS = 6
 MAX_TEXT = 4000
 # The longest wait Telegram's own "retry after" is allowed to impose on one message.
 MAX_RETRY_AFTER = 300
+# How long a message waits after Telegram refused the bot token, without spending an attempt.
+TOKEN_RETRY = timedelta(minutes=5)
 
 
 def queue(
@@ -110,10 +112,14 @@ def _refused(message: TelegramMessage, refusal: botapi.TelegramRefused) -> None:
         _fail(message, str(refusal), final=True)
         return
     if refusal.code in (401, 404):
-        # The token was revoked or is wrong: a setup problem the operator can fix, so the message
-        # keeps its place on the usual retry schedule instead of failing for good.
+        # The token was revoked or is wrong: a setup problem the operator can fix, not the
+        # message's fault. Like a missing token, it spends no attempt (six would be gone in about
+        # an hour), the message waits a few minutes, and the pass stops: every other message would
+        # be refused the same way.
         logger.error("Telegram refused the bot token (%s): check TELEGRAM_BOT_TOKEN", refusal.code)
-        _fail(message, str(refusal))
+        message.last_error = str(refusal)[:2000]
+        message.next_attempt_at = timezone.now() + TOKEN_RETRY
+        message.token_refused = True
         return
     if 400 <= refusal.code < 500:  # a message Telegram will never accept
         _fail(message, str(refusal), final=True)
@@ -178,10 +184,15 @@ def deliver_pending(limit: int = 25, *, should_stop: Callable[[], bool] | None =
     processed = crashes = 0
     while processed < limit and not (should_stop is not None and should_stop()):
         try:
-            if deliver_one() is None:
-                break
+            message = deliver_one()
         except DeliveryError:
             crashes += 1
+        else:
+            if message is None:
+                break
+            if getattr(message, "token_refused", False):
+                processed += 1
+                break
         processed += 1
     if crashes:
         raise DeliveryError(f"{crashes} of {processed} Telegram messages hit an unexpected error.")

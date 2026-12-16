@@ -321,8 +321,8 @@ What Terraform does for it, and what a change here must keep:
 
 Gotchas: a secret value added by hand creates no revision, so the revision that serves must have been created **after**
 it (the guide's section 6 check); a job execution reads `latest` on every run, so the bot token needs no deploy.
-Telegram answers a revoked token with `401` (or `404`), which the outbox treats as a setup problem: the message keeps its place on
-the usual retry schedule (about an hour) and the worker logs an ERROR, so a new secret version added in time loses nothing. A leaked gateway secret is rotated **without** an overlap (the old value must not be
+Telegram answers a revoked token with `401` (or `404`), which the outbox treats as a setup problem: the message waits without
+spending an attempt (tried again every five minutes) and the worker logs an ERROR, so a new secret version loses nothing. A leaked gateway secret is rotated **without** an overlap (the old value must not be
 left in `_PREVIOUS`); the overlap is for planned rotations only. All of it is untried against Telegram and Google Cloud.
 
 **One upgrade had a short window in which writes fail, and the migration rule exists so that none does again.**
