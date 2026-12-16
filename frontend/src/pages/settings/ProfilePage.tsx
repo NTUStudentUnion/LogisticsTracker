@@ -1,23 +1,36 @@
 import { useState, type FormEvent } from "react";
 import { ApiError, api, call } from "@/api/client";
-import { useApiMutation } from "@/api/hooks";
+import { TELEGRAM_KEY, useApiMutation, useTelegramStatus } from "@/api/hooks";
 import { ME_KEY, useAuth } from "@/auth/AuthContext";
 import { TelegramInput } from "@/components/TelegramInput";
 import { Badge, Button, Card, ErrorNote, Field, Input, PageHeader } from "@/components/ui";
 import { PHONE_MAX_LENGTH, TELEGRAM_EXAMPLE, normaliseTelegram } from "@/lib/profile";
+import { handleShownAsVerified } from "@/lib/telegramLink";
 import { AppearanceCard } from "./AppearanceCard";
 import { AssistantAccessCard } from "./AssistantAccessCard";
+import { TelegramCard } from "./TelegramCard";
 
 export function ProfilePage() {
   const { user } = useAuth();
   const [displayName, setDisplayName] = useState(user?.display_name ?? "");
   const [phone, setPhone] = useState(user?.phone ?? "");
   const [telegram, setTelegram] = useState(user?.telegram ?? "");
+  const telegramStatus = useTelegramStatus();
+
+  // Linking Telegram can fill the handle in, or change it, on the server: when the saved handle changes, the box
+  // follows it (an edit that is not saved yet is only replaced then, never by an unrelated refetch).
+  const savedTelegram = user?.telegram ?? "";
+  const [seenTelegram, setSeenTelegram] = useState(savedTelegram);
+  if (savedTelegram !== seenTelegram) {
+    setSeenTelegram(savedTelegram);
+    setTelegram(savedTelegram);
+  }
 
   const save = useApiMutation(
     (handle: string) =>
       call(api.PATCH("/api/v1/me/", { body: { display_name: displayName, phone, telegram: handle } })),
-    { invalidate: [ME_KEY], toastError: false, success: "Profile saved." },
+    // The handle is checked against the linked Telegram account, so what it says about it changes with the save.
+    { invalidate: [ME_KEY, TELEGRAM_KEY], toastError: false, success: "Profile saved." },
   );
   const fieldError = (name: string) => (save.error instanceof ApiError ? save.error.fields[name] : undefined);
 
@@ -65,7 +78,13 @@ export function ProfilePage() {
                 hint={`Your username. The @ is added for you, for example ${TELEGRAM_EXAMPLE}.`}
                 error={fieldError("telegram")}
               >
-                <TelegramInput value={telegram} onValueChange={setTelegram} />
+                <span className="flex items-center gap-2">
+                  <TelegramInput value={telegram} onValueChange={setTelegram} className="min-w-0 flex-1" />
+                  {/* Only while the box still holds the handle that was checked: an edit is not verified until saved. */}
+                  {handleShownAsVerified(telegramStatus.data, telegram) && (
+                    <Badge tone="teal">Verified</Badge>
+                  )}
+                </span>
               </Field>
               <Field label="Email" hint="Sign-in address. Ask the Operations Support Committee to change it.">
                 <Input value={user.email} disabled />
@@ -100,6 +119,8 @@ export function ProfilePage() {
             )}
           </div>
         </Card>
+
+        <TelegramCard />
 
         <AssistantAccessCard />
       </div>
