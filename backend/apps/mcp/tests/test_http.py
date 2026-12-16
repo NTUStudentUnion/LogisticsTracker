@@ -375,6 +375,21 @@ def test_the_read_is_bounded_even_if_the_stream_ignores_the_declared_length():
     assert views._read_body(honest) == b"x" * 10
 
 
+@pytest.mark.parametrize("digits", [11, 4300, 4301, 5000])
+def test_a_content_length_of_a_great_many_digits_is_a_413_not_a_500(mcp, secret, digits):
+    """`int()` refuses a string of more than 4300 digits (`ValueError`), which was a 500."""
+    reply = mcp(secret, raw=b"{}", CONTENT_LENGTH="9" * digits)
+    assert reply.status == 413
+    assert reply.error["data"] == {"code": "body_too_large"}
+
+
+def test_leading_zeros_do_not_make_a_small_length_too_big():
+    from types import SimpleNamespace
+
+    request = SimpleNamespace(META={"CONTENT_LENGTH": "0" * 5000 + "10"}, read=lambda n: b"x" * 10)
+    assert views._read_body(request) == b"x" * 10
+
+
 @pytest.mark.parametrize("length", ["abc", "-5", "1.5", "0x10", "١٢٣", "12 34"])
 def test_an_invalid_content_length_is_a_400(mcp, secret, length):
     reply = mcp(secret, raw=b"{}", CONTENT_LENGTH=length)

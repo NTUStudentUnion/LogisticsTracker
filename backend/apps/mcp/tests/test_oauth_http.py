@@ -262,6 +262,19 @@ class TestRegistration:
         )
         assert response.status_code == 413
 
+    @pytest.mark.parametrize(
+        "path", ["/api/oauth/register", "/api/oauth/token", "/api/oauth/revoke"]
+    )
+    @pytest.mark.parametrize("digits", [11, 4301, 5000])
+    def test_a_length_of_a_great_many_digits_is_a_413_not_a_500(self, path, digits):
+        """`int()` refuses a string of more than 4300 digits (`ValueError`): the endpoints are open
+        to anyone, so that was a 500 for an unauthenticated request."""
+        response = Client().post(
+            path, data=b"{}", content_type="application/json", CONTENT_LENGTH="9" * digits
+        )
+        assert response.status_code == 413
+        assert response.json()["error"] == "invalid_request"
+
     def test_a_body_without_a_length_is_refused(self):
         response = Client().post(
             "/api/oauth/register",
