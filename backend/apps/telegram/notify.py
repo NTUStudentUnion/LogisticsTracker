@@ -20,6 +20,7 @@ from collections.abc import Iterable
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import prefetch_related_objects
 
 from apps.accounts.models import User
 from apps.notifications.catalog import Category, category_for
@@ -153,11 +154,22 @@ def preference_map(user: User) -> dict[str, bool]:
     return {c.key: explicit.get(c.key, True) for c in categories_for(user)}
 
 
-def is_enabled(user: User, category: Category) -> bool:
-    if category.required_permission and not user.has_permission(category.required_permission):
-        return False
-    pref = user.telegram_preferences.filter(category=category.key).first()
-    return pref.enabled if pref else True
+def enabled_users(users: Iterable[User], category: Category) -> list[User]:
+    """The `users`, in the order given, who may have `category` (they hold its permission) and have
+    not switched it off for Telegram. At most two queries however many people there are: `mirror`
+    runs inside the caller's request, so an alert to thirty staff must not cost thirty."""
+    users = list(users)
+    if category.required_permission:
+        # `has_permission` reads the person's role: fetch every role not already loaded at once.
+        prefetch_related_objects(users, "role")
+        users = [u for u in users if u.has_permission(category.required_permission)]
+    # No row means on, so only the rows that say off matter.
+    off = set(
+        TelegramPreference.objects.filter(
+            user_id__in=[u.pk for u in users], category=category.key, enabled=False
+        ).values_list("user_id", flat=True)
+    )
+    return [u for u in users if u.pk not in off]
 
 
 def set_preferences(user: User, choices: dict[str, bool]) -> dict[str, bool]:
@@ -199,13 +211,15 @@ def mirror(
             if not people:
                 return 0
             queued = 0
-            accounts = TelegramAccount.objects.filter(user__in=people, can_message=True)
+            accounts = list(TelegramAccount.objects.filter(user__in=people, can_message=True))
             text = summary(content, event)
             keyboard = buttons(content, event, related)
+            # Decided for everyone together (two queries at most), not person by person.
+            wanting = {u.pk for u in enabled_users((people[a.user_id] for a in accounts), cat)}
             for account in accounts:
-                user = people[account.user_id]
-                if not is_enabled(user, cat):
+                if account.user_id not in wanting:
                     continue
+                user = people[account.user_id]
                 key = f"{dedupe_key}|tg|{user.pk}" if dedupe_key else None
                 try:
                     # One savepoint per person: a database error (two passes racing to queue the

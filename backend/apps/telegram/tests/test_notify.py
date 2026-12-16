@@ -6,7 +6,9 @@ import pytest
 import responses
 from django.core.management import call_command
 from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
+from apps.accounts.models import User
 from apps.notifications import service
 from apps.notifications.content import EmailContent
 from apps.notifications.jobs import JobsReport
@@ -134,11 +136,80 @@ class TestWhoGetsOne:
                 cursor.execute("SELECT 1 / 0")
 
         link(member, 111)
-        with mock.patch("apps.telegram.notify.is_enabled", side_effect=broken):
+        with mock.patch("apps.telegram.notify.enabled_users", side_effect=broken):
             created = send_to(member)
         # This query fails with "current transaction is aborted" if the error escaped.
         assert EmailMessage.objects.filter(to_email=member.email).count() == 1
         assert len(created) == 1 and not TelegramMessage.objects.exists()
+
+    def test_several_people_are_decided_together_each_by_their_own_rights_and_choice(
+        self, make_user, link
+    ):
+        """The permission and the choice are read for everyone at once: each person still gets
+        exactly their own answer (a mix-up between people would show here)."""
+        allowed = [make_user(f"ops{i}@example.com", role="OSC Staff") for i in range(3)]
+        opted_out = make_user("quiet@example.com", role="OSC Staff")
+        opted_in = make_user("loud@example.com", role="OSC Staff")
+        no_right = make_user("plain@example.com")  # a Committee Member: no OSC categories
+        for n, user in enumerate([*allowed, opted_out, opted_in, no_right], start=1):
+            link(user, 1000 + n)
+        TelegramPreference.objects.create(user=opted_out, category="ops_requests", enabled=False)
+        TelegramPreference.objects.create(user=opted_in, category="ops_requests", enabled=True)
+        # Someone else's choice for another category, and for the same one, must not leak across.
+        TelegramPreference.objects.create(user=allowed[0], category="loan_updates", enabled=False)
+        everyone = [*allowed, opted_out, opted_in, no_right]
+
+        queued = notify.mirror(
+            "ops_requests",
+            service.recipients_for(*everyone),
+            content(),
+            event="loan.requested",
+        )
+
+        got = set(TelegramMessage.objects.values_list("user__email", flat=True))
+        assert queued == 4
+        assert got == {u.email for u in [*allowed, opted_in]}
+
+
+class TestTheQueryCountDoesNotGrowWithTheRecipients:
+    """`mirror` runs inside the caller's request transaction. Deciding who gets a copy used to
+    cost a role and a preference query per person: thirty staff added sixty to the request."""
+
+    def mirror_reads(self, make_user, link, first_id, count):
+        """Queue the alert for `count` linked staff, a third of whom switched it off on Telegram.
+        Returns how many were queued, how many opted out, and the SELECTs `mirror` ran."""
+        users = [
+            make_user(f"staff{first_id + i}@example.com", role="OSC Staff") for i in range(count)
+        ]
+        for i, user in enumerate(users):
+            link(user, first_id + i)
+        opted_out = users[::3]
+        TelegramPreference.objects.bulk_create(
+            [TelegramPreference(user=u, category="ops_requests", enabled=False) for u in opted_out]
+        )
+        # Fresh instances, as a caller that had not loaded the roles would hand over.
+        fresh = list(User.objects.filter(pk__in=[u.pk for u in users]).order_by("pk"))
+        with CaptureQueriesContext(connection) as queries:
+            queued = notify.mirror(
+                "ops_requests",
+                service.recipients_for(*fresh),
+                content(),
+                event="loan.requested",
+                related=("loan", 7),
+            )
+        # Each queued copy costs a savepoint and an insert; the question is the reads.
+        reads = [q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("SELECT")]
+        return queued, len(opted_out), reads
+
+    def test_deciding_who_gets_a_copy_costs_the_same_for_three_people_or_twenty(
+        self, make_user, link
+    ):
+        queued3, off3, reads3 = self.mirror_reads(make_user, link, 100, 3)
+        queued20, off20, reads20 = self.mirror_reads(make_user, link, 200, 20)
+        assert (queued3, queued20) == (3 - off3, 20 - off20)
+        assert len(reads20) == len(reads3)
+        # The accounts, the roles and the choices: one read each, not one per person.
+        assert len(reads20) <= 3, reads20
 
 
 class TestWhatItSays:
