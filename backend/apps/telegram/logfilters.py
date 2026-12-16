@@ -19,7 +19,13 @@ def redact(text: str) -> str:
 
 class RedactBotTokens(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
+        try:
+            message = record.getMessage()
+        except Exception:
+            # A malformed logging call (`logger.warning("%s %s", x)`) anywhere in the process.
+            # A handler reports that as "--- Logging error ---", but it runs its filters outside
+            # that guard, so raising here would crash the caller. Leave it to the handler.
+            return True
         cleaned = redact(message)
         if cleaned != message:
             record.msg = cleaned

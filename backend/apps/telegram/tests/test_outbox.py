@@ -237,6 +237,21 @@ class TestTheTokenNeverLeaks:
         text = logging.Formatter("%(message)s").format(record)
         assert BOT_TOKEN not in text and REMOVED in text
 
+    def test_a_malformed_logging_call_is_left_to_the_handler_not_raised(self, capsys):
+        """The filter runs outside the handler's own error guard: raising there would turn a typo
+        in any log call, anywhere, into an exception for the code that logged."""
+        handler = logging.StreamHandler()
+        handler.addFilter(RedactBotTokens())
+        log = logging.getLogger("apps.telegram.tests.malformed")
+        log.addHandler(handler)
+        log.propagate = False
+        try:
+            log.warning("%s and %s", "only one argument")  # must not raise
+        finally:
+            log.removeHandler(handler)
+            log.propagate = True
+        assert "Logging error" in capsys.readouterr().err
+
     def test_the_filter_is_on_the_handlers_that_write_logs(self, settings):
         from django.conf import settings as django_settings
 
