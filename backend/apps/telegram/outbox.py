@@ -19,6 +19,7 @@ from apps.notifications import trigger
 
 from . import botapi
 from .models import TelegramAccount, TelegramMessage
+from .util import clip_html
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ def queue(
         chat_id=chat_id,
         category=category,
         event=event,
-        text=text[:MAX_TEXT],
+        text=clip_html(text, MAX_TEXT),
         buttons=buttons or [],
         related_type=related[0] if related else "",
         related_id=related[1] if related else None,
@@ -162,6 +163,17 @@ def deliver_pending(limit: int = 25, *, should_stop: Callable[[], bool] | None =
     """Deliver up to `limit` due messages and return how many were handled. Does nothing while the
     bot is switched off (the messages wait). Raises `DeliveryError` at the end if any crashed."""
     if not settings.TELEGRAM_ENABLED:
+        return 0
+    if not settings.TELEGRAM_BOT_TOKEN:
+        # Nothing can be sent, and trying would only use up each message's attempts: leave them
+        # exactly as they are until the token is set, and say so (once a pass, only if any wait).
+        waiting = TelegramMessage.objects.filter(
+            status=TelegramMessage.Status.PENDING, next_attempt_at__lte=timezone.now()
+        ).count()
+        if waiting:
+            logger.warning(
+                "%s Telegram messages are waiting and TELEGRAM_BOT_TOKEN is not set", waiting
+            )
         return 0
     processed = crashes = 0
     while processed < limit and not (should_stop is not None and should_stop()):

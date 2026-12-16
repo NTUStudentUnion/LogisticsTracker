@@ -26,6 +26,7 @@ from apps.core.models import SiteSettings
 from . import linking, principal, render
 from .models import Conversation, Pending, TelegramAccount
 from .render import Reply, btn, esc
+from .util import is_number
 
 CONFIRM_LIFETIME = timedelta(minutes=10)
 CONVERSATION_LIFETIME = timedelta(minutes=15)
@@ -58,7 +59,7 @@ def ask_confirm(
 
 
 def confirm_pressed(account: TelegramAccount, rest: str, reply: Reply, *, confirmed: bool) -> None:
-    if not rest.isdigit():
+    if not is_number(rest):
         return reply.answer("That button is out of date.")
     now = timezone.now()
     # Claimed in one statement: only one press can win, and only for the chat it was shown to.
@@ -312,7 +313,7 @@ def committee_field(manage: str) -> Field:
 
     def take(account, state, kind, value):
         choices = {c.pk: c for c in committees_for(account, manage)}
-        if kind == "c" and value.isdigit() and int(value) in choices:
+        if kind == "c" and is_number(value) and int(value) in choices:
             chosen = choices[int(value)]
         else:
             matches = [c for c in choices.values() if value.strip().lower() in c.name.lower()]
@@ -356,7 +357,7 @@ def date_field(
                 return "A date is needed."
             state["data"][key] = None
             return None
-        if kind == "d" and value.lstrip("-").isdigit():
+        if kind == "d" and is_number(value.lstrip("-")):
             chosen = _today() + timedelta(days=int(value))
         elif kind == "text":
             chosen = parse_date(value, _today())
@@ -467,7 +468,7 @@ def _lines_field() -> Field:
                 ],
             )
             return None
-        if s["step"] == "pick" and kind == "i" and value.isdigit():
+        if s["step"] == "pick" and kind == "i" and is_number(value):
             chosen = next((r for r in s["results"] if r["id"] == int(value)), None)
             if chosen is None:
                 return "Pick one of the items shown."
@@ -476,7 +477,7 @@ def _lines_field() -> Field:
             )
             return None
         if s["step"] == "qty" and kind in ("q", "text"):
-            if not value.strip().isdigit() or not 1 <= int(value) <= s["available"]:
+            if not is_number(value.strip()) or not 1 <= int(value) <= s["available"]:
                 return f"Send a number from 1 to {s['available']}."
             if len(lines) >= MAX_LINES:
                 return f"A request can hold {MAX_LINES} items."
@@ -598,7 +599,7 @@ def _qty_field() -> Field:
         ]
 
     def take(account, state, kind, value):
-        if kind not in ("q", "text") or not value.strip().isdigit():
+        if kind not in ("q", "text") or not is_number(value.strip()):
             return "Send a whole number, at least 1."
         if not 1 <= int(value) <= 10_000:
             return "Send a whole number, at least 1."
@@ -617,7 +618,7 @@ def _location_field() -> Field:
 
     def take(account, state, kind, value):
         known = {x.pk: x for x in locations()}
-        chosen = known.get(int(value)) if kind == "l" and value.isdigit() else None
+        chosen = known.get(int(value)) if kind == "l" and is_number(value) else None
         if chosen is None:
             return "Pick one of the places shown."
         state["data"]["location_id"] = chosen.pk
@@ -859,7 +860,7 @@ def take_return(
 ) -> None:
     state = conversation.state
     step = state["step"]
-    if step == "line" and code == "r" and value.isdigit():
+    if step == "line" and code == "r" and is_number(value):
         if any(x["id"] == int(value) for x in state["lines"]):
             state.update(step="qty", line=int(value))
     elif step == "line" and code == "z":
@@ -885,11 +886,11 @@ def take_return(
             + "\n\nA damaged or lost condition changes the stock and tells the Operations "
             "Support Committee.",
         )
-    elif step == "qty" and code == "q" and value.isdigit():
+    elif step == "qty" and code == "q" and is_number(value):
         line = next(x for x in state["lines"] if x["id"] == state["line"])
         if 1 <= int(value) <= line["out"]:
             state.update(step="condition", qty=int(value))
-    elif step == "condition" and code == "k" and value.isdigit():
+    elif step == "condition" and code == "k" and is_number(value):
         condition = next((c for c in _conditions() if c.pk == int(value)), None)
         if condition is not None:
             line = next(x for x in state["lines"] if x["id"] == state["line"])
@@ -912,7 +913,7 @@ def on_return_text(
     account: TelegramAccount, conversation: Conversation, text: str, reply: Reply
 ) -> bool:
     """A typed quantity while recording a return."""
-    if conversation.state["step"] == "qty" and text.strip().isdigit():
+    if conversation.state["step"] == "qty" and is_number(text.strip()):
         take_return(account, conversation, "q", text.strip(), reply)
         return True
     reply.send("Please use the buttons, or send /cancel.")

@@ -402,10 +402,20 @@ class TestStaffActions:
             "",
         ],
     )
-    def test_nonsense_buttons_are_harmless(self, staff_bot, data):
+    def test_nonsense_buttons_are_harmless(self, staff_bot, data, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        before = (Pending.objects.count(), Loan.objects.count(), loan.status)
         response = staff_bot.press(data, uid=STAFF, username="osc_staff")
-        assert response.status_code in (200, 400)
-        assert not Pending.objects.filter(consumed_at__isnull=False).exists() or True
+        # Never a 500, whatever the button says (an empty one is not an update at all: a 400).
+        assert response.status_code == (400 if data == "" else 200)
+        loan.refresh_from_db()
+        assert (Pending.objects.count(), Loan.objects.count(), loan.status) == before
+        assert not Pending.objects.filter(consumed_at__isnull=False).exists()
+        assert (
+            not AuditEntry.objects.filter(action__startswith="loan.")
+            .exclude(action="loan.requested")
+            .exists()
+        )
 
 
 class TestRequests:

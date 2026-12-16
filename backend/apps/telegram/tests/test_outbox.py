@@ -44,7 +44,8 @@ class TestQueueing:
         assert TelegramMessage.objects.count() == 1
 
     def test_a_very_long_text_is_cut_to_what_telegram_accepts(self):
-        assert len(queued(text="x" * 9000).text) == outbox.MAX_TEXT
+        cut = queued(text="x" * 9000).text
+        assert outbox.MAX_TEXT < len(cut) <= 4096 and cut.endswith("…")
 
 
 class TestDelivering:
@@ -204,12 +205,17 @@ class TestDelivering:
         assert first.attempts == 1 and "ValueError" in first.last_error
         assert BOT_TOKEN not in first.last_error
 
-    def test_without_a_token_the_message_waits_and_says_why(self, settings):
+    def test_without_a_token_messages_wait_untouched_and_the_log_says_why(self, settings, caplog):
+        """No attempt is spent while nothing can be sent: a message queued before the token was
+        added is still fresh when it is."""
         settings.TELEGRAM_BOT_TOKEN = ""
         queued()
-        outbox.deliver_pending()
+        with caplog.at_level(logging.WARNING):
+            for _ in range(10):
+                assert outbox.deliver_pending() == 0
         message = TelegramMessage.objects.get()
-        assert message.status == "pending" and "TELEGRAM_BOT_TOKEN" in message.last_error
+        assert message.status == "pending" and message.attempts == 0
+        assert "TELEGRAM_BOT_TOKEN is not set" in caplog.text
 
 
 class TestTheTokenNeverLeaks:

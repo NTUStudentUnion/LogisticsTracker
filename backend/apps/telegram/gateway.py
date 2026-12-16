@@ -27,6 +27,8 @@ import hashlib
 import hmac
 import json
 import logging
+import pathlib
+import traceback
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -35,6 +37,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from . import dispatch, limits, updates
 from .models import SeenUpdate
+from .util import is_number
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +88,7 @@ def telegram_gateway(request):
         return _json({"error": "unauthorized"}, 401)
 
     length = request.META.get("CONTENT_LENGTH", "")
-    if not length.isdigit():
+    if not is_number(length):
         return _json({"error": "length_required"}, 411)
     if int(length) > MAX_BODY_BYTES:
         return _json({"error": "too_large"}, 413)
@@ -112,11 +115,15 @@ def telegram_gateway(request):
                 return _json({"actions": []})  # already handled
             reply = dispatch.handle(incoming)
     except Exception as exc:  # a bug: nothing is shown, the update is not marked as seen
+        # Where it failed, never what it said: an exception's text can hold what the person typed
+        # (`invalid literal for int(): '...'`), and nothing a person wrote goes in the log.
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
         logger.error(
-            "Telegram gateway failed handling a %s update: %s",
+            "Telegram gateway failed handling a %s update: %s at %s:%s",
             incoming.kind,
             type(exc).__name__,
-            exc_info=True,
+            pathlib.PurePath(frame.filename).name,
+            frame.lineno,
         )
         return _json({"error": "internal"}, 500)
     logger.info("Telegram update handled: kind=%s actions=%s", incoming.kind, len(reply.actions))

@@ -148,7 +148,10 @@ class TestWhatItSays:
 
     def test_everything_is_escaped(self):
         text = notify.summary(
-            content(subject="<script>x</script> & co", paragraphs=["a < b"], notes=["Reason:\n<i>"])
+            content(
+                subject="<script>x</script> & co", paragraphs=["a < b"], notes=["Reason:\n<i>"]
+            ),
+            "loan.due_soon",
         )
         assert "<script>" not in text and "&lt;script&gt;" in text and "a &lt; b" in text
         assert "<i>" not in text
@@ -157,8 +160,31 @@ class TestWhatItSays:
         text = notify.summary(content(notes=["Reason:\n" + "word " * 200]))
         assert "<b>Reason:</b>" in text and text.count("word") < 60 and text.endswith("…")
 
+    def test_a_new_request_sends_no_paragraph_because_it_names_the_contact(self):
+        text = notify.summary(
+            content(paragraphs=["Alice Tan (call 9123 4567) from OSC has requested equipment."]),
+            "loan.requested",
+        )
+        assert "Alice" not in text and "9123" not in text
+
+    def test_an_event_nobody_has_classified_sends_no_paragraph(self):
+        assert "hello" not in notify.summary(content(paragraphs=["hello"]), "something.new")
+        assert "hello" not in notify.summary(content(paragraphs=["hello"]))
+
+    def test_the_remarks_inside_a_return_problem_row_are_left_out(self):
+        text = notify.summary(
+            content(
+                details=[
+                    ("Loan", "LN-00001"),
+                    ("Items", "Projector x 1: Damaged (dropped by John, phone 8123 0000)"),
+                ]
+            ),
+            "loan.return_problem",
+        )
+        assert "LN-00001" in text and "8123" not in text and "John" not in text
+
     def test_only_the_opening_paragraphs_are_kept(self):
-        text = notify.summary(content(paragraphs=["one", "two", "three"]))
+        text = notify.summary(content(paragraphs=["one", "two", "three"]), "loan.due_soon")
         assert "two" in text and "three" not in text
 
 

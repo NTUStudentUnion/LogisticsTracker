@@ -30,6 +30,7 @@ from . import codes, flows, limits, linking, principal, render
 from .models import Conversation, Pending, TelegramAccount
 from .render import Reply, btn, esc
 from .updates import Incoming
+from .util import is_number
 
 logger = logging.getLogger(__name__)
 
@@ -410,7 +411,7 @@ COMMANDS: dict[str, Command] = {
 # --- Buttons -------------------------------------------------------------------------------------
 def _button_view(account: TelegramAccount, rest: str, reply: Reply) -> None:
     kind, _, ident = rest.partition(":")
-    if not ident.isdigit():
+    if not is_number(ident):
         return reply.answer("That button is out of date.")
     if kind == "l":
         show_loan(account, {"id": int(ident)}, reply)
@@ -421,7 +422,7 @@ def _button_view(account: TelegramAccount, rest: str, reply: Reply) -> None:
 def _button_page(account: TelegramAccount, rest: str, reply: Reply) -> None:
     kind, _, tail = rest.partition(":")
     page_text, _, flt = tail.partition(":")
-    if not page_text.isdigit() or int(page_text) < 1:
+    if not is_number(page_text) or int(page_text) < 1:
         return reply.answer("That button is out of date.")
     page = min(int(page_text), 1000)
     if kind == "l":
@@ -433,7 +434,7 @@ def _button_page(account: TelegramAccount, rest: str, reply: Reply) -> None:
 def _button_act(account: TelegramAccount, rest: str, reply: Reply) -> None:
     kind, _, tail = rest.partition(":")
     ident, _, verb = tail.partition(":")
-    if kind not in ("l", "s") or not ident.isdigit() or not verb:
+    if kind not in ("l", "s") or not is_number(ident) or not verb:
         return reply.answer("That button is out of date.")
     flows.begin_action(account, kind, int(ident), verb, reply)
 

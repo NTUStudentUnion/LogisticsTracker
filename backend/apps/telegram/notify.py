@@ -19,7 +19,7 @@ import logging
 from collections.abc import Iterable
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from apps.accounts.models import User
 from apps.notifications.catalog import Category, category_for
@@ -62,6 +62,41 @@ VALUE_LIMIT = 300
 NOTE_LIMIT = 250
 PARAGRAPHS = 2
 
+# The events whose opening paragraphs say only what the system knows (references, committee and item
+# names, dates, counts), so they may go to Telegram. **A closed list on purpose**: an event not on
+# it sends no paragraph at all. `loan.requested` and `storage.requested` are left off because
+# their first paragraph names the contact person as the requester typed them ("Alice Tan (call
+# 9123 4567) from OSC has requested equipment"), and `test_notify_privacy.py` drives every real
+# event with sentinel contact details and free text to show none of it reaches Telegram.
+PARAGRAPH_EVENTS = frozenset(
+    {
+        "loan.request_received",
+        "loan.approved",
+        "loan.rejected",
+        "loan.cancelled",
+        "loan.cancelled_by_requester",
+        "loan.issued",
+        "loan.partly_returned",
+        "loan.returned",
+        "loan.return_problem",
+        "loan.due_soon",
+        "loan.due_today",
+        "loan.overdue",
+        "stock.low",
+        "storage.request_received",
+        "storage.approved",
+        "storage.rejected",
+        "storage.cancelled",
+        "storage.cancelled_by_requester",
+        "storage.completed",
+        "storage.removal_reminder",
+        "ops.digest",
+    }
+)
+# Rows whose label is on the whitelist but whose value, for one event, carries what a person typed:
+# `loan.return_problem` puts the remarks recorded with each return inside its `Items` row.
+ROWS_DROPPED = {"loan.return_problem": frozenset({"Items"})}
+
 
 def _clip(text: str, limit: int) -> str:
     text = text.strip()
@@ -72,14 +107,16 @@ def _safe_label(label: str) -> bool:
     return label in SAFE_LABELS or label.startswith(SAFE_PREFIXES)
 
 
-def summary(content: EmailContent) -> str:
+def summary(content: EmailContent, event: str = "") -> str:
     """The Telegram HTML for `content`: see the note at the top of this module."""
     parts = [f"<b>{html.escape(content.subject)}</b>"]
-    parts += [html.escape(_clip(p, VALUE_LIMIT)) for p in content.paragraphs[:PARAGRAPHS] if p]
+    if event in PARAGRAPH_EVENTS:
+        parts += [html.escape(_clip(p, VALUE_LIMIT)) for p in content.paragraphs[:PARAGRAPHS] if p]
+    dropped = ROWS_DROPPED.get(event, frozenset())
     rows = [
         f"<b>{html.escape(label)}:</b> {html.escape(_clip(value, VALUE_LIMIT))}"
         for label, value in content.details
-        if _safe_label(label) and value
+        if _safe_label(label) and label not in dropped and value
     ]
     if rows:
         parts.append("\n".join(rows))
@@ -156,27 +193,32 @@ def mirror(
         if not people:
             return 0
         queued = 0
-        # A savepoint: a database error here must not leave the caller's transaction aborted.
-        with transaction.atomic():
-            accounts = TelegramAccount.objects.filter(user__in=people, can_message=True)
-            text = summary(content)
-            keyboard = buttons(content, event, related)
-            for account in accounts:
-                user = people[account.user_id]
-                if not is_enabled(user, cat):
-                    continue
-                key = f"{dedupe_key}|tg|{user.pk}" if dedupe_key else None
-                message = outbox.queue(
-                    account.telegram_id,
-                    text,
-                    event=event,
-                    user=user,
-                    category=category,
-                    buttons=keyboard,
-                    related=related,
-                    dedupe_key=key,
-                )
-                queued += message is not None
+        accounts = TelegramAccount.objects.filter(user__in=people, can_message=True)
+        text = summary(content, event)
+        keyboard = buttons(content, event, related)
+        for account in accounts:
+            user = people[account.user_id]
+            if not is_enabled(user, cat):
+                continue
+            key = f"{dedupe_key}|tg|{user.pk}" if dedupe_key else None
+            try:
+                # One savepoint per person: a database error (two passes racing to queue the same
+                # reminder) must neither leave the caller's transaction aborted nor cost the
+                # others their copy.
+                with transaction.atomic():
+                    message = outbox.queue(
+                        account.telegram_id,
+                        text,
+                        event=event,
+                        user=user,
+                        category=category,
+                        buttons=keyboard,
+                        related=related,
+                        dedupe_key=key,
+                    )
+            except IntegrityError:
+                continue
+            queued += message is not None
         return queued
     except Exception:  # a failure here must never take the email, or the change, down with it
         logger.exception("Could not queue the Telegram copy of %s", event)

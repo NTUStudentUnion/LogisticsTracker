@@ -16,6 +16,8 @@ from django.conf import settings
 
 from apps.notifications.content import link
 
+from .util import clip_html
+
 MAX_ACTIONS = 5
 LINES_PER_PAGE = 8
 
@@ -232,7 +234,7 @@ class Reply:
     def send(self, text: str, keyboard: Keyboard | None = None) -> None:
         params: dict[str, Any] = {
             "chat_id": self.chat_id,
-            "text": text[:4000],
+            "text": clip_html(text, 4000),
             "parse_mode": "HTML",
         }
         if keyboard:
@@ -247,7 +249,7 @@ class Reply:
         params: dict[str, Any] = {
             "chat_id": self.chat_id,
             "message_id": self.message_id,
-            "text": text[:4000],
+            "text": clip_html(text, 4000),
             "parse_mode": "HTML",
             "link_preview_options": {"is_disabled": True},
             "reply_markup": {"inline_keyboard": [row for row in (keyboard or []) if row]},
