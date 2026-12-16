@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 # What each request body may be. These are a handful of short fields; anything bigger is not a
 # client.
 MAX_BODY_BYTES = 16 * 1024
+MAX_LENGTH_DIGITS = 10  # a `Content-Length` with more significant digits is too big, unread
 # How many assistant apps may register in a minute, all callers together: registration is open to
 # anyone, so this is the brake on a flood (and the table's own cap is the other).
 REGISTRATIONS_PER_MINUTE = 60
@@ -76,7 +77,11 @@ def _too_big(request: HttpRequest) -> HttpResponse | None:
     declared = request.META.get("CONTENT_LENGTH", "")
     if not declared.isascii() or not declared.isdigit():
         return _error("invalid_request", "Send the request with a Content-Length header.", 411)
-    if int(declared) > MAX_BODY_BYTES:
+    # `int()` raises `ValueError` for a string of more than 4300 digits, which was a 500 for anyone
+    # (these endpoints are open): a length of more digits than any allowed one has is too big
+    # whatever its value, so it is never turned into a number. Leading zeros do not count.
+    significant = declared.lstrip("0")
+    if len(significant) > MAX_LENGTH_DIGITS or int(significant or "0") > MAX_BODY_BYTES:
         return _error("invalid_request", "The request is too large.", 413)
     return None
 

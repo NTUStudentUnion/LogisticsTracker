@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 # The most a request body may be. Nothing in front of Django refuses a larger one, so this is the
 # check, and it is made before the body is read.
 MAX_BODY_BYTES = 1024 * 1024
+MAX_LENGTH_DIGITS = 10  # a `Content-Length` with more significant digits is too big, unread
 
 
 def challenge(*, invalid_token: bool) -> str:
@@ -136,7 +137,11 @@ def _read_body(request: HttpRequest) -> bytes | HttpResponse:
         return _refuse(411, "length_required", "Send the request with a Content-Length header.")
     if not declared.isascii() or not declared.isdigit():
         return _refuse(400, "bad_content_length", "The Content-Length header is not valid.")
-    if int(declared) > MAX_BODY_BYTES:
+    # `int()` raises `ValueError` for a string of more than 4300 digits, which was a 500. A length
+    # of more digits than any allowed one has is over the bound whatever its value, so it is never
+    # turned into a number. Leading zeros do not count.
+    significant = declared.lstrip("0")
+    if len(significant) > MAX_LENGTH_DIGITS or int(significant or "0") > MAX_BODY_BYTES:
         return _refuse(413, "body_too_large", "The request body is larger than 1 MB.")
     body = request.read(MAX_BODY_BYTES + 1)
     if len(body) > MAX_BODY_BYTES:

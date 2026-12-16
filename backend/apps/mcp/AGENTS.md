@@ -89,7 +89,9 @@ is a JSON-RPC error body (`id` null, `data.code` a stable slug such as `origin_n
    the daily `housekeeping-rate-limits` job.
 6. **Body.** A `Content-Length` is required (`411`; Django reads nothing from a chunked upload, which
    would look like an empty body and be reported as bad JSON). Over 1 MiB is `413` **before** anything is
-   read, and the read itself is bounded again. Unparseable JSON is `400` with `-32700`.
+   read (a length of more than ten significant digits is a `413` too and is never turned into a number:
+   `int()` raises `ValueError` for more than 4300 digits, which was a `500`; the OAuth endpoints'
+   `_too_big` does the same), and the read itself is bounded again. Unparseable JSON is `400` with `-32700`.
 
 Then `protocol.handle` runs with an `McpServer` built from the key just loaded. Responses are compact UTF-8
 JSON, `application/json` always, **never `text/event-stream`, whatever `Accept` says** (`Accept` and
