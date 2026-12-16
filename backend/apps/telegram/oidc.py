@@ -13,7 +13,8 @@ has to be typed or relayed: the authorisation-code flow with PKCE, run on the se
    old, exchanges the code *from the server* with the client secret and the PKCE verifier, and
    verifies the ID token completely: signature against Telegram's published keys (RS256 or ES256
    only, never `none` or a symmetric algorithm), issuer, audience (our client id), expiry and, when
-   Telegram echoes it, the nonce. Then `linking.link_account` does the rest.
+   Telegram echoes it, the nonce (see `verify_id_token` for why a missing one is accepted). Then
+   `linking.link_account` does the rest.
 
 The numeric `id` claim is the Telegram account, not `sub` (which is Telegram's own opaque
 identifier). Nothing is trusted that did not come out of a verified token. **None of this has run
@@ -23,7 +24,9 @@ against Telegram's real service**: the tests stub its three endpoints from its d
 import base64
 import hashlib
 import hmac
+import json
 import logging
+import re
 import secrets
 import time
 from dataclasses import dataclass
@@ -52,8 +55,10 @@ ALGORITHMS = ["RS256", "ES256"]
 SESSION_KEY = "telegram_oidc"
 FLOW_LIFETIME = 600  # seconds
 TIMEOUT = 10
-MAX_RESPONSE_BYTES = 256 * 1024
+MAX_RESPONSE_BYTES = 256 * 1024  # the key set: far larger than any real one
+MAX_TOKEN_RESPONSE_BYTES = 32 * 1024  # the token answer: a token or two, a few KB at most
 KEYS_TTL = 3600
+DECLINED_CODE = "access_denied"  # RFC 6749 4.1.2.1: the one error that means the person said no
 
 
 class OidcError(Exception):
@@ -62,6 +67,19 @@ class OidcError(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def _read_bounded(response, limit: int, reason: str) -> bytes:
+    """The body of a response made with `stream=True`, read in pieces and refused with
+    `OidcError(reason)` the moment it passes `limit` bytes: an answer far larger than any real one
+    is never held."""
+    body, size = [], 0
+    for chunk in response.iter_content(8192):
+        size += len(chunk)
+        if size > limit:
+            raise OidcError(reason)
+        body.append(chunk)
+    return b"".join(body)
 
 
 def available() -> bool:
@@ -123,13 +141,8 @@ def _fetch_keys() -> PyJWKSet:
         with requests.get(JWKS_URL, timeout=TIMEOUT, stream=True) as response:
             if response.status_code != 200:
                 raise OidcError("keys_unavailable")
-            body, size = [], 0
-            for chunk in response.iter_content(8192):
-                size += len(chunk)
-                if size > MAX_RESPONSE_BYTES:  # far larger than any key set: not Telegram's answer
-                    raise OidcError("keys_unavailable")
-                body.append(chunk)
-        keys = PyJWKSet.from_json(b"".join(body).decode("utf-8"))
+            body = _read_bounded(response, MAX_RESPONSE_BYTES, "keys_unavailable")
+        keys = PyJWKSet.from_json(body.decode("utf-8"))
     except OidcError:
         raise
     except Exception as exc:  # network, JSON, a key we cannot read: all the same to the person
@@ -174,7 +187,7 @@ def _exchange(code: str, verifier: str) -> str:
     secret = settings.TELEGRAM_OIDC_CLIENT_SECRET
     basic = base64.b64encode(f"{settings.TELEGRAM_OIDC_CLIENT_ID}:{secret}".encode()).decode()
     try:
-        response = requests.post(
+        with requests.post(
             TOKEN_URL,
             data={
                 "grant_type": "authorization_code",
@@ -185,12 +198,16 @@ def _exchange(code: str, verifier: str) -> str:
             },
             headers={"Authorization": f"Basic {basic}"},
             timeout=TIMEOUT,
-        )
-        body = response.json()
-    except (requests.RequestException, ValueError):
+            stream=True,
+        ) as response:
+            if response.status_code != 200:
+                raise OidcError("exchange_failed")
+            raw = _read_bounded(response, MAX_TOKEN_RESPONSE_BYTES, "exchange_failed")
+        body = json.loads(raw.decode("utf-8"))
+    except (requests.RequestException, ValueError):  # not JSON, not UTF-8, or the connection broke
         raise OidcError("exchange_failed") from None
     token = body.get("id_token") if isinstance(body, dict) else None
-    if response.status_code != 200 or not isinstance(token, str):
+    if not isinstance(token, str):
         raise OidcError("exchange_failed")
     return token
 
@@ -210,8 +227,18 @@ def verify_id_token(token: str, nonce: str) -> Identity:
         )
     except jwt.PyJWTError:
         raise OidcError("bad_token") from None
+    # OpenID Connect Core 3.1.3.7 makes the nonce mandatory in the ID token once one was sent, and
+    # `start` sends one. This check is nevertheless lenient on purpose: Telegram's documentation
+    # (https://core.telegram.org/bots/telegram-login, read 17 Dec 2026) describes a nonce only as
+    # an option of its JavaScript library ("to be included in the resulting id_token"); the
+    # authorisation request parameters of the redirect flow this module runs, and its example ID
+    # token, list no nonce. Nothing has run against Telegram, and a strict check could refuse every
+    # login if it does not echo one. So a token with NO nonce claim is accepted and one with a
+    # WRONG nonce is refused. The state, the PKCE verifier and the single-use code already stop a
+    # replayed redirect. Once a real login shows Telegram echoing it, make a missing one a failure
+    # (`echoed is None` -> `bad_token`).
     echoed = claims.get("nonce")
-    if echoed is not None and not hmac.compare_digest(str(echoed), nonce):
+    if echoed is not None and not _same(echoed, nonce):
         raise OidcError("bad_token")
     telegram_id = claims.get("id")
     if isinstance(telegram_id, bool) or not isinstance(telegram_id, int) or telegram_id <= 0:
@@ -220,6 +247,22 @@ def verify_id_token(token: str, nonce: str) -> Identity:
     return Identity(
         telegram_id, linking.clean_username(username if isinstance(username, str) else "")
     )
+
+
+def _same(a, b) -> bool:
+    """Whether two values are equal as text, in constant time. Compared as UTF-8 bytes:
+    `hmac.compare_digest` raises `TypeError` for a `str` with a non-ASCII character, which a
+    callback address such as `?state=%C3%A9` would turn into a 500 instead of a refusal."""
+    return hmac.compare_digest(
+        str(a).encode("utf-8", "surrogatepass"), str(b).encode("utf-8", "surrogatepass")
+    )
+
+
+def _error_code(value) -> str:
+    """A provider's `error` code made safe to log: lower-case letters, digits and underscores, at
+    most forty of them (RFC 6749 codes are short words), so nothing a visitor typed can shape a log
+    line."""
+    return re.sub(r"[^a-z0-9_]", "", str(value).lower())[:40] or "unknown"
 
 
 def finish(request, params) -> linking.Linked:
@@ -234,10 +277,17 @@ def finish(request, params) -> linking.Linked:
         or time.time() - int(flow.get("started", 0)) > FLOW_LIFETIME
     ):
         raise OidcError("expired")
-    if params.get("error"):
-        raise OidcError("declined")
+    error = params.get("error")
+    if error:
+        if error == DECLINED_CODE:
+            raise OidcError("declined")
+        # Anything else (invalid_request, unauthorized_client, server_error ...) is not the person's
+        # choice: a client id or redirect address that Telegram does not know looks just like this.
+        # Log only the short code, cut to what a code can hold, never its description.
+        logger.warning("Telegram refused the login: error=%s", _error_code(error))
+        raise OidcError("provider_error")
     state, code = params.get("state", ""), params.get("code", "")
-    if not state or not code or not hmac.compare_digest(str(state), str(flow["state"])):
+    if not state or not code or not _same(state, flow["state"]):
         raise OidcError("bad_state")
     identity = verify_id_token(_exchange(code, flow["verifier"]), flow["nonce"])
     try:

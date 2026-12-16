@@ -3,6 +3,7 @@ its documentation: **this has not run against the real service**."""
 
 import base64
 import json
+import logging
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -172,6 +173,16 @@ class TestTheReturn:
         assert return_to_site(client, query)["Location"].endswith("?telegram=linked")
         assert TelegramAccount.objects.get().username == ""
 
+    @responses.activate
+    def test_a_token_that_does_not_echo_the_nonce_is_accepted_for_now(self, member):
+        """Telegram's documentation lists no nonce for the redirect flow (the reason is written in
+        `verify_id_token`), so a missing claim is accepted. A wrong or empty one is refused: see
+        `test_a_token_with_a_bad_claim_is_refused`. Make this a refusal once a login echoes it."""
+        client = session_client(member)
+        query, _ = begin(client)
+        stub_telegram(id_token(nonce=None))
+        assert return_to_site(client, query)["Location"].endswith("?telegram=linked")
+
     def assert_refused(self, response, reason, *, already=0):
         assert response.status_code == 302
         assert response["Location"].endswith(f"?telegram=error&reason={reason}")
@@ -185,6 +196,23 @@ class TestTheReturn:
         wrong = client.get(CALLBACK, {"code": "c", "state": "not-the-state"})
         self.assert_refused(wrong, "bad_state")
         assert not [c for c in responses.calls if c.request.url.startswith(oidc.TOKEN_URL)]
+
+    @responses.activate
+    @pytest.mark.parametrize("state", ["é", "😀", "\u0661\u0662"])
+    def test_a_state_with_non_ascii_characters_is_refused_not_a_500(self, member, state):
+        """`hmac.compare_digest` raises `TypeError` for a `str` that is not ASCII, so a callback
+        address with `?state=%C3%A9` was a 500 for a signed-in person with a live flow."""
+        client = session_client(member)
+        begin(client)
+        wrong = client.get(CALLBACK, {"code": "c", "state": state})
+        self.assert_refused(wrong, "bad_state")
+
+    @responses.activate
+    def test_a_nonce_claim_with_non_ascii_characters_is_refused_not_a_500(self, member):
+        client = session_client(member)
+        query, _ = begin(client)
+        stub_telegram(id_token(nonce="é" + query["nonce"]))
+        self.assert_refused(return_to_site(client, query), "bad_token")
 
     @responses.activate
     def test_the_flow_is_single_use(self, member):
@@ -232,11 +260,91 @@ class TestTheReturn:
             client.get(CALLBACK, {"error": "access_denied", "state": query["state"]}), "declined"
         )
 
+    def test_another_provider_error_is_not_reported_as_the_person_declining(self, member, caplog):
+        client = session_client(member)
+        query, _ = begin(client)
+        with caplog.at_level(logging.DEBUG, logger="apps"):
+            done = client.get(
+                CALLBACK,
+                {
+                    "error": "invalid_request",
+                    "error_description": "Unknown redirect URI for bot 987654321",
+                    "state": query["state"],
+                    "code": "the-code",
+                },
+            )
+        self.assert_refused(done, "provider_error")
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert [r.getMessage() for r in warnings] == [
+            "Telegram refused the login: error=invalid_request"
+        ]
+        # only the short code: never the description, the state or the code
+        for secret in ("Unknown redirect", "987654321", query["state"], "the-code"):
+            assert secret not in caplog.text
+
+    def test_the_person_saying_no_is_not_a_warning(self, member, caplog):
+        client = session_client(member)
+        query, _ = begin(client)
+        with caplog.at_level(logging.DEBUG, logger="apps"):
+            done = client.get(CALLBACK, {"error": "access_denied", "state": query["state"]})
+        self.assert_refused(done, "declined")
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    @pytest.mark.parametrize(
+        ("sent", "logged"),
+        [
+            ("Server_Error", "server_error"),
+            ("bad code\nINJECTED error=access_denied", "badcodeinjectederroraccess_denied"),
+            ("x" * 100, "x" * 40),
+            ("!!!", "unknown"),
+        ],
+    )
+    def test_the_logged_error_code_is_cut_down_to_a_short_safe_word(
+        self, member, caplog, sent, logged
+    ):
+        client = session_client(member)
+        query, _ = begin(client)
+        with caplog.at_level(logging.DEBUG, logger="apps"):
+            done = client.get(CALLBACK, {"error": sent, "state": query["state"]})
+        self.assert_refused(done, "provider_error")
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert [r.getMessage() for r in warnings] == [f"Telegram refused the login: error={logged}"]
+
     @responses.activate
     def test_the_token_endpoint_refusing_the_code(self, member):
         client = session_client(member)
         query, _ = begin(client)
         stub_telegram("", status=400)
+        self.assert_refused(return_to_site(client, query), "exchange_failed")
+
+    @responses.activate
+    def test_an_enormous_token_answer_is_refused_even_with_a_good_token_in_it(self, member):
+        client = session_client(member)
+        query, _ = begin(client)
+        stub_telegram(id_token(nonce=query["nonce"]))
+        responses.replace(
+            responses.POST,
+            oidc.TOKEN_URL,
+            json={
+                "id_token": id_token(nonce=query["nonce"]),
+                "padding": "x" * oidc.MAX_TOKEN_RESPONSE_BYTES,
+            },
+        )
+        self.assert_refused(return_to_site(client, query), "exchange_failed")
+
+    @responses.activate
+    @pytest.mark.parametrize("body", [b"<html>not json</html>", b"\xff\xfe\x00", b"[]", b'"x"'])
+    def test_a_token_answer_that_is_not_a_json_object_is_refused(self, member, body):
+        client = session_client(member)
+        query, _ = begin(client)
+        responses.add(responses.POST, oidc.TOKEN_URL, body=body)
+        self.assert_refused(return_to_site(client, query), "exchange_failed")
+
+    @responses.activate
+    def test_a_token_answer_without_an_id_token_is_refused(self, member):
+        client = session_client(member)
+        query, _ = begin(client)
+        responses.add(responses.POST, oidc.TOKEN_URL, json={"access_token": "a"})
         self.assert_refused(return_to_site(client, query), "exchange_failed")
 
     def run_with_token(self, member, token_for_nonce, **stub):
@@ -259,6 +367,7 @@ class TestTheReturn:
             {"iss": "https://evil.example.com"},
             {"exp": int(time.time()) - 3600, "iat": int(time.time()) - 7200},
             {"nonce": "not-ours"},
+            {"nonce": ""},
             {"id": None},
             {"id": "424242"},
             {"id": -5},
