@@ -188,38 +188,44 @@ def mirror(
     if not settings.TELEGRAM_ENABLED or not category:
         return 0
     try:
-        cat = category_for(category)
-        people = {r.user.pk: r.user for r in recipients if r.user is not None and r.user.is_active}
-        if not people:
-            return 0
-        queued = 0
-        accounts = TelegramAccount.objects.filter(user__in=people, can_message=True)
-        text = summary(content, event)
-        keyboard = buttons(content, event, related)
-        for account in accounts:
-            user = people[account.user_id]
-            if not is_enabled(user, cat):
-                continue
-            key = f"{dedupe_key}|tg|{user.pk}" if dedupe_key else None
-            try:
-                # One savepoint per person: a database error (two passes racing to queue the same
-                # reminder) must neither leave the caller's transaction aborted nor cost the
-                # others their copy.
-                with transaction.atomic():
-                    message = outbox.queue(
-                        account.telegram_id,
-                        text,
-                        event=event,
-                        user=user,
-                        category=category,
-                        buttons=keyboard,
-                        related=related,
-                        dedupe_key=key,
-                    )
-            except IntegrityError:
-                continue
-            queued += message is not None
-        return queued
+        # The whole of it runs in a savepoint: a database error anywhere here (reading the
+        # accounts or a preference, not only queueing) would otherwise leave the caller's
+        # transaction aborted, and the person's change and its email would be rolled back with it.
+        with transaction.atomic():
+            cat = category_for(category)
+            people = {
+                r.user.pk: r.user for r in recipients if r.user is not None and r.user.is_active
+            }
+            if not people:
+                return 0
+            queued = 0
+            accounts = TelegramAccount.objects.filter(user__in=people, can_message=True)
+            text = summary(content, event)
+            keyboard = buttons(content, event, related)
+            for account in accounts:
+                user = people[account.user_id]
+                if not is_enabled(user, cat):
+                    continue
+                key = f"{dedupe_key}|tg|{user.pk}" if dedupe_key else None
+                try:
+                    # One savepoint per person: a database error (two passes racing to queue the
+                    # same reminder) must neither leave the caller's transaction aborted nor cost
+                    # the others their copy.
+                    with transaction.atomic():
+                        message = outbox.queue(
+                            account.telegram_id,
+                            text,
+                            event=event,
+                            user=user,
+                            category=category,
+                            buttons=keyboard,
+                            related=related,
+                            dedupe_key=key,
+                        )
+                except IntegrityError:
+                    continue
+                queued += message is not None
+            return queued
     except Exception:  # a failure here must never take the email, or the change, down with it
         logger.exception("Could not queue the Telegram copy of %s", event)
         return 0

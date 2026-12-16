@@ -5,6 +5,7 @@ from unittest import mock
 import pytest
 import responses
 from django.core.management import call_command
+from django.db import connection
 
 from apps.notifications import service
 from apps.notifications.content import EmailContent
@@ -120,6 +121,23 @@ class TestWhoGetsOne:
         link(member, 111)
         with mock.patch("apps.telegram.notify.summary", side_effect=RuntimeError("boom")):
             created = send_to(member)
+        assert len(created) == 1 and not TelegramMessage.objects.exists()
+
+    def test_a_database_error_while_mirroring_leaves_the_callers_transaction_usable(
+        self, member, link
+    ):
+        """A real database error (not a Python one) while reading who gets a copy would abort
+        the caller's transaction, rolling back the change and its email, unless it is contained."""
+
+        def broken(*args, **kwargs):
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1 / 0")
+
+        link(member, 111)
+        with mock.patch("apps.telegram.notify.is_enabled", side_effect=broken):
+            created = send_to(member)
+        # This query fails with "current transaction is aborted" if the error escaped.
+        assert EmailMessage.objects.filter(to_email=member.email).count() == 1
         assert len(created) == 1 and not TelegramMessage.objects.exists()
 
 
