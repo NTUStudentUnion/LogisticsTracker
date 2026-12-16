@@ -3,7 +3,7 @@
 import pytest
 
 from apps.telegram import linking
-from apps.telegram.models import LinkChallenge, TelegramAccount
+from apps.telegram.models import LinkChallenge, TelegramAccount, TelegramPreference
 
 pytestmark = pytest.mark.django_db
 
@@ -204,3 +204,5 @@ class TestNotificationChoices:
             self.URL, {"preferences": {"ops_requests": True}}, format="json"
         )
         assert refused.status_code == 400
+        assert refused.json()["preferences"] == "Unknown or unavailable categories: ops_requests"
+        assert not TelegramPreference.objects.filter(user=member).exists()

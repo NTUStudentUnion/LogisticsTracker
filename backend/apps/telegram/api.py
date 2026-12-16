@@ -22,7 +22,11 @@ from apps.accounts.authentication import SessionAuthentication401
 from apps.core.exceptions import DomainError
 from apps.core.permissions import RolePermission
 from apps.notifications.api import PreferenceSerializer, PreferenceUpdateSerializer
-from apps.notifications.service import categories_for
+from apps.notifications.service import (
+    categories_for,
+    unavailable_categories,
+    unavailable_categories_message,
+)
 
 from . import linking, notify, oidc
 from .models import TelegramAccount
@@ -245,9 +249,14 @@ class TelegramNotificationsView(TelegramBase):
     def put(self, request):
         body = PreferenceUpdateSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        try:
-            with transaction.atomic():
-                notify.set_preferences(request.user, body.validated_data["preferences"])
-        except ValueError as exc:
-            raise serializers.ValidationError({"preferences": str(exc)}) from None
+        choices = body.validated_data["preferences"]
+        # Checked here, before saving, as the email choices are: the error people see is built
+        # from their own keys and never from an exception's text.
+        unknown = unavailable_categories(request.user, choices)
+        if unknown:
+            raise serializers.ValidationError(
+                {"preferences": unavailable_categories_message(unknown)}
+            )
+        with transaction.atomic():
+            notify.set_preferences(request.user, choices)
         return Response(self._payload(request.user))
