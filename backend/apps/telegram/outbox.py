@@ -108,6 +108,12 @@ def _refused(message: TelegramMessage, refusal: botapi.TelegramRefused) -> None:
         TelegramAccount.objects.filter(telegram_id=message.chat_id).update(can_message=False)
         _fail(message, str(refusal), final=True)
         return
+    if refusal.code in (401, 404):
+        # The token was revoked or is wrong: a setup problem the operator can fix, so the message
+        # keeps its place on the usual retry schedule instead of failing for good.
+        logger.error("Telegram refused the bot token (%s): check TELEGRAM_BOT_TOKEN", refusal.code)
+        _fail(message, str(refusal))
+        return
     if 400 <= refusal.code < 500:  # a message Telegram will never accept
         _fail(message, str(refusal), final=True)
         return

@@ -130,6 +130,21 @@ class TestDelivering:
         assert timedelta(seconds=40) < wait < timedelta(seconds=50)
 
     @responses.activate
+    @pytest.mark.parametrize("code", [401, 404])
+    def test_a_refused_token_is_a_setup_problem_so_messages_wait_instead_of_failing(self, code):
+        responses.add(
+            responses.POST,
+            SEND,
+            status=code,
+            json={"ok": False, "error_code": code, "description": "Unauthorized"},
+        )
+        queued()
+        outbox.deliver_pending()
+        message = TelegramMessage.objects.get()
+        assert message.status == "pending" and message.attempts == 1
+        assert message.next_attempt_at > timezone.now()
+
+    @responses.activate
     def test_a_message_telegram_will_never_accept_is_final(self):
         responses.add(
             responses.POST,
