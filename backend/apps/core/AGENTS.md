@@ -181,8 +181,11 @@ worker of eight threads with a pool of two, `pool_settings.py` and `pool_urls.py
   paths are ones `HealthCheckMiddleware` answers for any `Host`, and the liveness probe is the one that does not
   ask the database; (4) each workload is given only the secrets it uses (`secrets.tf`'s `web_`, `migrate_` and
   `worker_secret_names`: the Microsoft sign-in certificate reaches only the web service, because `apps/accounts/microsoft.py`
-  is its one reader, and the SMTP password only the worker, because only `run_worker` calls delivery), and the
-  service and the jobs run as the accounts those lists assume. Checked by mutation (the liveness default back to `/`, a workflow reading an unprinted
+  is its one reader, and the SMTP password only the worker, because only `run_worker` calls delivery; likewise the Telegram
+  bot token only the worker (`apps/telegram/botapi.py` is read only through the outbox, which only `run_worker` calls) and
+  the Telegram gateway and login secrets only the web service, read by the `_telegram_secret("NAME", n)` helper pattern in
+  `settings.py`), and the service and the jobs run as the accounts those lists assume, and (5) the bot-username rule in
+  `variables.tf` is `_TELEGRAM_USERNAME` in `settings.py` word for word. Checked by mutation (the liveness default back to `/`, a workflow reading an unprinted
   variable, Terraform setting a name nothing reads, the code reading a new variable nobody provides: each fails).
   It cannot show that Google accepts any of it, only that the hand-written parts have not drifted apart.
 - The Terraform module's inputs (`apps/core/tests/test_terraform_inputs_documented.py`, no database; skipped in the dev

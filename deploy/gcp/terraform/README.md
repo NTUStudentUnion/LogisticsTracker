@@ -21,7 +21,7 @@ apply will find anything that is wrong; "What has not been verified" lists what 
 | `artifact_registry.tf` | The Docker repository for the application image, with cleanup policies (keep the newest 5 versions, delete untagged ones after 7 days and anything after 90). |
 | `database.tf` | The Cloud SQL for PostgreSQL 18 instance, its database and user, and the plan-time checks on its settings. |
 | `storage.tf` | The private photo bucket and the web service's and the jobs' role on it. |
-| `secrets.tf` | The four secrets (`SECRET_KEY`, the database password, the Microsoft sign-in certificate, the SMTP password), which workload is given which, and who may read them. |
+| `secrets.tf` | The eight secrets (`SECRET_KEY`, the database password, the Microsoft sign-in certificate, the SMTP password, and the four of the Telegram bot: the gateway secret, its previous value, the Telegram login client secret and the bot token), which workload is given which, and who may read them. |
 | `service_accounts.tf`, `iam.tf` | The web service's account (`NAME-run`), the jobs' account (`NAME-jobs`) and the scheduler account, the deployer account, and the deployer's roles. |
 | `workload_identity.tf` | The Workload Identity pool and the GitHub Actions provider, with the attribute condition. |
 | `cloud_run.tf` | The web service, the `migrate` job and the `worker` job, the settings they are given, and the public-access grant. |
@@ -133,6 +133,19 @@ the real value is added as version 2, set `microsoft_certificate_placeholder = f
 removes the placeholder and can never put it back as the newest version. **Do not set it to false before the
 real value exists**: the secret would have no version and new instances would not start.
 
+### The Telegram secrets
+
+The Telegram bot has four secrets, all empty containers filled by hand, so none of their values is ever in
+Terraform's variables or state: the gateway secret (`NAME-telegram-gateway-secret`, web service), the previous
+gateway secret kept during a rotation (`NAME-telegram-gateway-secret-previous`, web service), the Telegram login
+client secret (`NAME-telegram-oidc-client-secret`, web service) and the bot token (`NAME-telegram-bot-token`, **the
+worker job only**). Each holds a public **placeholder** as version 1 (`telegram_secret_placeholder`, one switch), which the
+application reads as "not set". The placeholder differs from the Microsoft and SMTP ones in one way: turning the switch
+off abandons the version instead of deleting it, so it can be turned off at any time without leaving a secret with no
+version (the previous gateway secret and the login client secret often never hold anything else). The addresses to give
+@BotFather and the bot are the outputs `telegram_login_redirect_uri` and `telegram_gateway_url`; `../README.md`, section
+16, has the whole set-up and the rotation steps.
+
 ## Inputs
 
 Only `project_id`, `github_repository` and `smtp_host` are required. `variables.tf` is the authority: each variable has a
@@ -177,6 +190,7 @@ line naming one in an existing `terraform.tfvars` is ignored with a warning (`Va
 | `photo_bucket_name` | `string` | `null` | The name of the photo bucket. |
 | `smtp_secret_placeholder` | `bool` | `true` | The same for the SMTP password secret (`NAME-smtp-password`): a placeholder first version so Cloud Run can start; add the real value, then set this to false (refused without `smtp_username`). |
 | `microsoft_certificate_placeholder` | `bool` | `true` | Put a placeholder in the first version of the Microsoft sign-in certificate, so that Cloud Run can start before you have added the real value (a revision cannot reference a secret that has no versions). |
+| `telegram_secret_placeholder` | `bool` | `true` | The same for the four Telegram secrets (`NAME-telegram-gateway-secret`, `NAME-telegram-gateway-secret-previous`, `NAME-telegram-oidc-client-secret`, `NAME-telegram-bot-token`), with **one** switch. Unlike the two above, turning it off never deletes a version (the placeholders are abandoned, so Terraform just stops managing them), because some of the four legitimately never get a real value: it is safe to set to false at any time. |
 
 ### Cloud Run service
 
@@ -216,6 +230,19 @@ line naming one in an existing `terraform.tfvars` is ignored with a warning (`Va
 | `alert_email` | `string` | `""` | Where alerts go. Blank creates no monitoring. Set it **after the first deploy has worked**: before that the placeholder worker image fails every scheduled run, and a custom domain may not have its certificate yet. |
 | `uptime_check_host` | `string` | `null` | The host the uptime check asks. Null is the public address. Set it to the run.app host while a custom domain's certificate is still being issued, then back to null. |
 
+### Telegram bot
+
+The bot is off until `telegram_enabled` is true. All four are plain settings (none is a secret) given to the web
+service and both jobs; the bot's four secrets are Secret Manager containers filled by hand (`telegram_secret_placeholder`,
+above), and `../README.md`, section 16, has the order of the set-up.
+
+| Variable | Type | Default | What it is |
+|---|---|---|---|
+| `telegram_enabled` | `bool` | `false` | The bot's master switch (TELEGRAM_ENABLED). False answers `404` at the gateway and to Telegram login and queues and sends nothing to Telegram; linked accounts stay linked. Needs `telegram_bot_username`. |
+| `telegram_bot_username` | `string` | `""` | The bot's username from @BotFather, without the `@` (TELEGRAM_BOT_USERNAME): 5 to 32 letters, digits or underscores, starting with a letter and ending in `bot`, the rule `backend/config/settings.py` enforces at start-up (a plan refuses what it would refuse). |
+| `telegram_oidc_client_id` | `string` | `""` | The Client ID @BotFather shows under Login Widget (TELEGRAM_OIDC_CLIENT_ID): digits. Its Client Secret is the secret `NAME-telegram-oidc-client-secret`. Blank leaves "Log in with Telegram" off (the code ways of linking stay). |
+| `telegram_rate_limit_per_minute` | `number` | `30` | Updates one Telegram account may send the gateway a minute (TELEGRAM_RATE_LIMIT_PER_MINUTE); 0 turns the limit off. Counted in the database and shared by every instance, in a fixed one-minute window. |
+
 ### Jobs and the worker schedule
 
 | Variable | Type | Default | What it is |
@@ -239,13 +266,15 @@ line naming one in an existing `terraform.tfvars` is ignored with a warning (`Va
 |---|---|
 | `github_repository_variables` | The block to paste into the repository's Actions variables: `GCP_PROJECT_ID`, `GCP_REGION`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `GCP_ARTIFACT_REPOSITORY`, `GCP_SERVICE`, `GCP_MIGRATE_JOB`, `GCP_WORKER_JOB` and `GCP_CANDIDATE_TAG`. Print it with `terraform output -raw github_repository_variables`. |
 | `microsoft_redirect_uri` | `PUBLIC_BASE_URL/api/auth/microsoft/callback`: register it on the Entra app registration. |
+| `telegram_login_redirect_uri` | `PUBLIC_BASE_URL/api/auth/telegram/callback`: register it as the Allowed URL under Login Widget in @BotFather (only needed for "Log in with Telegram"). |
+| `telegram_gateway_url` | `PUBLIC_BASE_URL/api/telegram/gateway`: the address the Telegram Serverless bot posts updates to; it is given to the bot's configure task (`telegram-bot/README.md`). Not a secret. |
 | `service_url`, `public_base_url`, `allowed_hosts` | Cloud Run's address for the service, the address the application is told is its own, and the host names it accepts. |
 | `artifact_registry_path` | `REGION-docker.pkg.dev/PROJECT_ID/REPOSITORY`: where images are pushed (append `/IMAGE:TAG`). |
 | `runtime_service_account`, `jobs_service_account`, `deployer_service_account`, `scheduler_service_account` | The four accounts: the web service's, the jobs', the pipeline's and the scheduler's. |
 | `workload_identity_provider`, `workload_identity_attribute_condition` | The provider's full name, and the condition a token must satisfy (read it once and check it says what you expect). |
 | `database_instance_connection_name`, `database_name`, `database_user`, `database_max_connections` | For the Cloud SQL Auth Proxy, and the connection budget as the plan checked it. |
 | `photo_bucket` | The bucket's name. |
-| `secret_ids` | The three Secret Manager secret names. |
+| `secret_ids` | The eight Secret Manager secret names, by what they hold. |
 | `worker_schedule` | The Scheduler job's name, region, cron, whether it is running, and whether the web service also starts the worker itself (`on_demand`). |
 | `dns_records` | The records to create for a custom domain mapping (empty unless `create_domain_mapping`). |
 
@@ -259,16 +288,17 @@ image path from `GCP_REGION`, `GCP_PROJECT_ID` and it, as `REGION-docker.pkg.dev
 Four service accounts, none with an owner, editor or admin role. Every role is granted on the resource it
 protects where Google allows that, not on the project. The web service and the two jobs run as **different**
 accounts, so that each can read only the secrets it uses: the web service (the one workload the internet can
-reach) never sends mail, so it cannot read the SMTP password, and the jobs never sign anyone in, so they cannot
-read the Microsoft sign-in certificate. (`secrets.tf` says why each workload needs what it does.)
+reach) never sends mail or a Telegram message, so it cannot read the SMTP password or the Telegram bot token, and
+the jobs never sign anyone in or answer the Telegram bot, so they cannot read the Microsoft sign-in certificate or
+the Telegram gateway and login secrets. (`secrets.tf` says why each workload needs what it does.)
 
 | Principal | Role | On | Why |
 |---|---|---|---|
 | Web service (`NAME-run`) | `roles/cloudsql.client` | The project | Connect to Cloud SQL through the connector. Cloud SQL instances have no IAM policy of their own, so this is project-wide: it is why the project should hold only this application. |
-| | `roles/secretmanager.secretAccessor` | Three secrets: `SECRET_KEY`, `DB_PASSWORD`, `MS_CLIENT_CERTIFICATE` | Read the secrets Cloud Run passes the service as environment variables. Not the SMTP password: the service queues mail and never sends it. Cloud Run checks this when a revision is created and when an instance starts. |
+| | `roles/secretmanager.secretAccessor` | Six secrets: `SECRET_KEY`, `DB_PASSWORD`, `MS_CLIENT_CERTIFICATE`, `TELEGRAM_GATEWAY_SECRET`, `TELEGRAM_GATEWAY_SECRET_PREVIOUS`, `TELEGRAM_OIDC_CLIENT_SECRET` | Read the secrets Cloud Run passes the service as environment variables. Not the SMTP password or the Telegram bot token: the service queues mail and Telegram messages and never sends them. The gateway secret is the proof that an update came from Telegram, so only the workload that answers the bot holds it. Cloud Run checks this when a revision is created and when an instance starts. |
 | | `roles/storage.objectUser` | The photo bucket | Read, write, list and delete photo objects. No bucket settings, no IAM, no object ACLs, no other bucket. |
 | Jobs (`NAME-jobs`) | `roles/cloudsql.client` | The project | The same, for the `migrate` and `worker` jobs. |
-| | `roles/secretmanager.secretAccessor` | Three secrets: `SECRET_KEY`, `DB_PASSWORD`, `SMTP_PASSWORD` | The worker job sends the mail and both jobs use the database. Not the Microsoft sign-in certificate: nothing a job does signs anyone in. (The `migrate` job is given only the first two as variables but, running as the same account, could read the third through the API: it is not reachable from the internet, and a third account for it would buy little.) |
+| | `roles/secretmanager.secretAccessor` | Four secrets: `SECRET_KEY`, `DB_PASSWORD`, `SMTP_PASSWORD`, `TELEGRAM_BOT_TOKEN` | The worker job sends the mail and the Telegram notifications and both jobs use the database. Not the Microsoft sign-in certificate or the gateway and Telegram login secrets: nothing a job does signs anyone in or answers the bot. (The `migrate` job is given only the first two as variables but, running as the same account, could read the other two through the API: it is not reachable from the internet, and a third account for it would buy little.) |
 | | `roles/storage.objectUser` | The photo bucket | One-off management commands are executions of the worker job, and `prune_item_images` lists and deletes photo files. The scheduled worker pass never touches a photo. |
 | Deployer (`NAME-deploy`) | `roles/iam.workloadIdentityUser` | The deployer account itself | Lets GitHub, and only a workflow of `github_repository`, become this account. This is the only way in: it has no key. |
 | | `roles/run.developer` | The service, the migrate job and the worker job | Create and update revisions, move traffic and tags, update and run the jobs. It cannot change who may call the service (no `setIamPolicy`), so the pipeline cannot make the service public or private, or grant itself anything. |
@@ -388,7 +418,7 @@ works with it. After the first successful deploy, try it: set the local to `REQU
 
 The things that cost money while nobody is using the site, so that none is a surprise: the Cloud SQL instance
 (it runs all the time; this is nearly all of it), a Cloud Run `min_instances` above 0, the photo bucket's
-storage (including the old versions it keeps, below) and the four Secret Manager secrets. Cloud Scheduler's
+storage (including the old versions it keeps, below) and the eight Secret Manager secrets. Cloud Scheduler's
 single job is normally within its free allowance (three jobs per billing account). Cloud Run at `min_instances = 0` costs nothing idle, at the price of a
 cold start of several seconds on the first request after a quiet spell. Use Google's pricing calculator for
 figures: they change, and none is written here.
@@ -413,6 +443,11 @@ database backup); the file alone is an orphan that `prune_item_images` would rem
   certificate to the app registration, add it as a new version with `gcloud secrets versions add` (above). It is
   picked up by each instance as it starts, so the running ones have to be replaced (below). Then remove the old
   certificate from the registration and disable the old version.
+- **The Telegram secrets** are added by hand like the SMTP password and never enter Terraform: the gateway secret is
+  rotated with an overlap through `NAME-telegram-gateway-secret-previous`, the bot token and the login client secret
+  by a new version after @BotFather has issued a new value. Each is picked up as an instance starts, so the running
+  ones have to be replaced (below). The steps, including what to do when one has leaked, are in `../README.md`,
+  section 16, "Rotating the secrets".
 - **`SECRET_KEY`**: `terraform apply -replace=random_password.secret_key`, then replace the running instances
   (below). Everyone is signed out (Django's sessions are tied to the key); personal access keys are not
   affected (they are stored as hashes, not signed).
@@ -428,7 +463,7 @@ update` may create no new revision (it then smoke-tests and keeps the one that i
 tried against a real project**. So after running the workflow, check that a revision created after the rotation
 exists and has the traffic (`gcloud run revisions list --service NAME --region REGION --limit 3`; `gcloud run
 services describe NAME --region REGION --format='yaml(status.traffic)'`). If there is none, push a commit that
-changes a file the workflow does not ignore (anything but Markdown, `docs/` and `.github/dependabot.yml`), which
+changes a file the workflow does not ignore (anything but Markdown, `docs/`, `telegram-bot/` and `.github/dependabot.yml`), which
 gives the next release a new image tag; do not rely on an empty commit, which changes no file. Waiting for scaling
 works only when instances go away (`min_instances = 0` and a quiet hour), so it is not a plan for a database
 password. `../README.md`, section 6, has the same steps.

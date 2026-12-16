@@ -104,7 +104,9 @@ def environment_read_by_the_code() -> set[str]:
         ROOT / "deploy" / "gcp" / "gunicorn.conf.py",
     ]
     code = "\n".join(read(path) for path in sources)
-    call = r"""(?:env(?:\.str|\.get)?|environ\.get|_number)\(\s*['"]([A-Z][A-Z0-9_]+)['"]"""
+    # (`_telegram_secret("NAME", minimum)` reads a secret from the environment by its name.)
+    reads = r"env(?:\.str|\.get)?|environ\.get|_number|_telegram_secret"
+    call = rf"""(?:{reads})\(\s*['"]([A-Z][A-Z0-9_]+)['"]"""
     names = set(re.findall(call, code))
     names |= set(re.findall(r"""^\s+([A-Z][A-Z0-9_]+)=\(""", code, re.M))  # Env(NAME=(type, x))
     names |= set(re.findall(r"""env\[['"]([A-Z][A-Z0-9_]+)['"]\]""", code))
@@ -214,6 +216,17 @@ def test_each_secret_goes_only_to_the_workloads_that_read_it():
     # Only the worker delivers mail; the web service and `migrate` never send.
     assert "SMTP_PASSWORD" in worker
     assert "SMTP_PASSWORD" not in web | migrate
+    # The Telegram bot. The gateway secret (and the previous one kept for a rotation) is the proof
+    # that an update came from Telegram, and "Log in with Telegram" runs in web requests: both are
+    # the web service's, and no job holds them. The bot token can send messages as the bot, and
+    # only the worker sends (the web service queues): it is the worker's alone.
+    for name in ("TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS"):
+        assert name in web, name
+        assert name not in migrate | worker, name
+    assert "TELEGRAM_OIDC_CLIENT_SECRET" in web
+    assert "TELEGRAM_OIDC_CLIENT_SECRET" not in migrate | worker
+    assert "TELEGRAM_BOT_TOKEN" in worker
+    assert "TELEGRAM_BOT_TOKEN" not in web | migrate
 
 
 def terraform_secrets() -> set[str]:
@@ -237,12 +250,14 @@ def test_the_smtp_password_is_read_only_where_mail_is_sent_and_only_the_worker_s
     code = backend_code()
     readers = {path for path, text in code.items() if "SMTP_PASSWORD" in text}
     assert readers == {"config/settings.py"}, readers
-    # Delivery (the only thing that opens the SMTP connection) is called by the worker alone.
+    # Delivery (the only thing that opens the SMTP connection) is called by the worker alone. (The
+    # two modules that define a `deliver_pending` of their own, the email one and the Telegram
+    # outbox's, are not callers; the Telegram one is held to the same rule in the next test.)
     callers = {
         path
         for path, text in code.items()
         if re.search(r"\b(deliver_pending|deliver_one)\(", text)
-        and path != "apps/notifications/service.py"
+        and path not in {"apps/notifications/service.py", "apps/telegram/outbox.py"}
     }
     assert callers == {"apps/notifications/management/commands/run_worker.py"}, callers
     # Nothing else sends a message (a view that mailed directly would need the password).
@@ -252,6 +267,56 @@ def test_the_smtp_password_is_read_only_where_mail_is_sent_and_only_the_worker_s
         if re.search(r"\bsend_mail\(|\bemail\.send\(\)|get_connection\(|get_mailer\(", text)
     }
     assert senders <= {"apps/notifications/transports.py"}, senders
+
+
+def test_the_telegram_bot_token_is_read_only_where_messages_are_sent_and_only_the_worker_sends():
+    """The bot token is the worker job's alone (secrets.tf): the web service never uses it."""
+    code = backend_code()
+    readers = {path for path, text in code.items() if "settings.TELEGRAM_BOT_TOKEN" in text}
+    assert readers == {"apps/telegram/botapi.py"}, readers
+    # Only the Bot API client uses the token, and only the outbox calls that client.
+    send = r"\bbotapi\.(call|send_message)\("
+    senders = {path for path, text in code.items() if re.search(send, text)}
+    assert senders == {"apps/telegram/outbox.py"}, senders
+    # Delivery is called by the worker alone (the web service queues a message and never sends it).
+    deliver = r"apps\.telegram\.outbox import deliver_pending|\boutbox\.deliver_pending\("
+    callers = {path for path, text in code.items() if re.search(deliver, text)}
+    assert callers == {"apps/notifications/management/commands/run_worker.py"}, callers
+
+
+def test_the_telegram_gateway_and_login_secrets_are_read_only_where_the_web_service_uses_them():
+    """The gateway secret and the login client secret are the web service's alone (secrets.tf)."""
+    code = backend_code()
+    gateway = {path for path, text in code.items() if "settings.TELEGRAM_GATEWAY_SECRET" in text}
+    assert gateway == {"apps/telegram/gateway.py"}, gateway
+    login = {path for path, text in code.items() if "settings.TELEGRAM_OIDC_CLIENT_SECRET" in text}
+    assert login == {"apps/telegram/oidc.py"}, login
+    # Neither module is reached from the worker: the worker's code (run_worker, the scheduled jobs)
+    # must not import the gateway or the login flow, or a job would need a secret it is not given.
+    imports = r"apps\.telegram\.(gateway|oidc)\b|from \. import .*\b(gateway|oidc)\b"
+    for path in (
+        "apps/notifications/management/commands/run_worker.py",
+        "apps/telegram/jobs.py",
+        "apps/telegram/outbox.py",
+        "apps/telegram/notify.py",
+    ):
+        assert not re.search(imports, code.get(path, "")), path
+
+
+def test_the_bot_username_rule_in_terraform_is_the_one_the_settings_enforce():
+    # A plan that accepted a username the application refuses at start-up would create a revision
+    # that never becomes ready, so the two rules are the same expression (Terraform's allows blank).
+    settings = read(ROOT / "backend" / "config" / "settings.py")
+    in_python = re.search(r'^_TELEGRAM_USERNAME = re\.compile\(r"\^(.*)\$"\)', settings, re.M)
+    in_terraform = re.search(
+        r'can\(regex\("\^\((.*)\)\?\$", var\.telegram_bot_username\)\)',
+        read(TERRAFORM / "variables.tf"),
+    )
+    assert in_python and in_terraform, "settings.py or variables.tf changed shape: update this test"
+    assert in_terraform.group(1) == in_python.group(1), (
+        "telegram_bot_username in variables.tf must accept what _TELEGRAM_USERNAME in "
+        "backend/config/settings.py accepts, and nothing else: change both together"
+    )
 
 
 def test_the_jobs_are_not_given_the_web_services_account_or_the_other_way_round():

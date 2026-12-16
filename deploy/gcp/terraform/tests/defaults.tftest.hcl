@@ -62,6 +62,31 @@ run "the_defaults_plan_on_the_smallest_database" {
   }
 }
 
+# The Telegram bot is optional: with only the required settings it is off, nothing of it is configured, and the
+# secrets it will use are empty containers with a placeholder each, so that an application that has never
+# heard of it plans, and its revision starts, exactly as before.
+run "the_telegram_bot_is_off_with_only_the_required_settings" {
+  command = plan
+
+  expect_failures = [check.database_tier_is_not_shared_core]
+
+  assert {
+    condition = (
+      var.telegram_enabled == false
+      && local.web_env.TELEGRAM_ENABLED == "false"
+      && local.web_env.TELEGRAM_RATE_LIMIT_PER_MINUTE == "30"
+      && !contains(keys(local.web_env), "TELEGRAM_BOT_USERNAME")
+      && !contains(keys(local.web_env), "TELEGRAM_OIDC_CLIENT_ID")
+    )
+    error_message = "By default the bot is off and unconfigured: TELEGRAM_ENABLED=false, 30 updates a minute, and no username or client ID."
+  }
+
+  assert {
+    condition     = var.telegram_secret_placeholder && length(google_secret_manager_secret_version.telegram_placeholder) == 4
+    error_message = "By default each of the four Telegram secrets has its placeholder version, so a revision can start."
+  }
+}
+
 # The settings that are fixed in settings.tf reach the resources as written there, so a change to one of
 # them is a change a reviewer sees here too (edit the local, edit this).
 run "the_fixed_settings_reach_the_resources" {
