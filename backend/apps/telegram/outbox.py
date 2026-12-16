@@ -103,7 +103,16 @@ def _refused(message: TelegramMessage, refusal: botapi.TelegramRefused) -> None:
         message.last_error = str(refusal)[:2000]
         message.next_attempt_at = timezone.now() + timedelta(seconds=wait)
         if message.attempts >= MAX_ATTEMPTS * 2:
+            # Rate limiting is Telegram's pacing, not the message's fault, so it gets twice the
+            # attempts; when even those run out the message is lost, and the log must say so (as
+            # `_fail` does for every other way of failing for good). Ids and counts only.
             message.status = TelegramMessage.Status.FAILED
+            logger.error(
+                "Telegram message %s failed for good after %s attempts: "
+                "gave up because Telegram kept rate limiting it",
+                message.pk,
+                message.attempts,
+            )
         return
     if refusal.code == 403 or (refusal.code == 400 and "chat not found" in text):
         # The person blocked the bot, deleted the chat, or never opened one (a login with the

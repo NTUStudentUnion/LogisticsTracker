@@ -131,6 +131,42 @@ class TestDelivering:
         assert timedelta(seconds=40) < wait < timedelta(seconds=50)
 
     @responses.activate
+    def test_a_message_rate_limited_until_its_budget_is_spent_is_failed_and_logged(self, caplog):
+        """Twice the usual attempts are allowed for flood control; when they run out the message is
+        lost, which must show in the log (naming the message and the count, never its text)."""
+        responses.add(
+            responses.POST,
+            SEND,
+            status=429,
+            json={
+                "ok": False,
+                "error_code": 429,
+                "description": "Too Many Requests",
+                "parameters": {"retry_after": 1},
+            },
+        )
+        message = queued(chat_id=987654321, text="the secret note about the loan")
+        budget = outbox.MAX_ATTEMPTS * 2
+        with caplog.at_level(logging.DEBUG):
+            for attempt in range(1, budget):
+                TelegramMessage.objects.update(next_attempt_at=timezone.now())
+                outbox.deliver_pending()
+                message.refresh_from_db()
+                assert message.status == "pending" and message.attempts == attempt
+            assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+            TelegramMessage.objects.update(next_attempt_at=timezone.now())
+            outbox.deliver_pending()
+        message.refresh_from_db()
+        assert message.status == "failed" and message.attempts == budget
+        gave_up = [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert len(gave_up) == 1
+        line = gave_up[0].getMessage()
+        assert f"message {message.pk} " in line and f"after {budget} attempts" in line
+        assert "rate limiting" in line
+        assert "secret note" not in caplog.text and "987654321" not in caplog.text
+        assert BOT_TOKEN not in caplog.text
+
+    @responses.activate
     @pytest.mark.parametrize("code", [401, 404])
     def test_a_refused_token_is_a_setup_problem_so_messages_wait_instead_of_failing(self, code):
         responses.add(
