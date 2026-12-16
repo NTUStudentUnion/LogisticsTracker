@@ -8,7 +8,9 @@ from freezegun import freeze_time
 
 from apps.accounts.models import TokenScope
 from apps.audit.models import AuditEntry
+from apps.catalog.models import Condition
 from apps.loans.models import Loan
+from apps.mcp.registry import REGISTRY
 from apps.notifications.models import EmailMessage
 from apps.storage.models import StorageEntry
 from apps.telegram import flows
@@ -51,6 +53,27 @@ def confirm_id(actions) -> str:
 def decline_id(actions) -> str:
     (found,) = [c for c in callbacks(actions) if c.startswith("no:")]
     return found
+
+
+def ask_for_contact(form, gateway):
+    """Answer a guided request, as a member with one committee, up to the contact question."""
+    if form == "loan":
+        gateway.tap("w:f:loan")
+        pick = next(c for c in callbacks(gateway.say("table")) if c.startswith("w:i:"))
+        gateway.tap(pick)
+        gateway.tap("w:q:1")
+        gateway.tap("w:m:go")
+        gateway.say("tomorrow")
+        step = gateway.say("+7")
+    else:
+        gateway.tap("w:f:storage")
+        gateway.tap("w:t:put_in")
+        gateway.say("Folding chair")
+        step = gateway.tap("w:q:5")
+        step = gateway.tap(next(c for c in callbacks(step) if c.startswith("w:l:")))
+        step = gateway.tap("w:s:")  # no date to take them out again
+    assert "contact" in texts(step)[0].lower()
+    return step
 
 
 class TestLookingThingsUp:
@@ -348,6 +371,72 @@ class TestStaffActions:
         staff_tap(staff_bot, f"w:r:{line.pk}")
         assert "Which item" not in texts(staff_say(staff_bot, "1"))[0]
 
+    def test_one_line_can_come_back_in_two_conditions(
+        self, staff_bot, member, make_item, make_loan
+    ):
+        """3 out: 2 good, then 1 damaged. The tool checks the entries for a line one after the
+        other, each against what the earlier ones left, so the form offers the line again with
+        what is left, and the whole return goes through."""
+        item = make_item("Stool", owned=10)
+        loan = make_loan(member, [(item, 3)], state="on_loan")
+        line = loan.lines.get()
+        good, damaged = Condition.objects.get(name="Good"), Condition.objects.get(name="Damaged")
+        staff_tap(staff_bot, f"a:l:{loan.pk}:return")
+        staff_tap(staff_bot, f"w:r:{line.pk}")
+        staff_tap(staff_bot, "w:q:2")
+        step = staff_tap(staff_bot, f"w:k:{good.pk}")
+        assert f"w:r:{line.pk}" in callbacks(step)  # one is still to enter
+        assert any("(out: 1)" in label for label in labels(step))
+        step = staff_tap(staff_bot, f"w:r:{line.pk}")
+        assert "Up to 1" in texts(step)[0]
+        staff_tap(staff_bot, "w:q:1")
+        step = staff_tap(staff_bot, f"w:k:{damaged.pk}")
+        assert f"w:r:{line.pk}" not in callbacks(step)  # nothing is left of it
+        assert "Stool × 2 (Good)" in texts(step)[0] and "Stool × 1 (Damaged)" in texts(step)[0]
+        asked = staff_tap(staff_bot, "w:z:")
+        done = staff_tap(staff_bot, confirm_id(asked))
+        assert "✅" in texts(done)[0]
+        loan.refresh_from_db()
+        assert loan.status == "returned" and loan.lines.get().returned_qty == 3
+        assert [(r.qty, r.condition.name) for r in line.returns.order_by("id")] == [
+            (2, "Good"),
+            (1, "Damaged"),
+        ]
+        item.refresh_from_db()
+        assert item.damaged_qty == 1
+
+    def test_a_second_entry_for_a_line_cannot_overshoot_what_is_out(
+        self, staff_bot, member, make_item, make_loan
+    ):
+        """Before, a stale or repeated button let a form hold 2 + 2 of 3 out: the tool refused
+        the whole return at Confirm, after the form had been thrown away."""
+        loan = make_loan(member, [(make_item("Stool", owned=10), 3)], state="on_loan")
+        line = loan.lines.get()
+        good = Condition.objects.get(name="Good")
+        staff_tap(staff_bot, f"a:l:{loan.pk}:return")
+        staff_tap(staff_bot, f"w:r:{line.pk}")
+        staff_tap(staff_bot, "w:q:2")
+        staff_tap(staff_bot, f"w:k:{good.pk}")
+        staff_tap(staff_bot, f"w:r:{line.pk}")
+        for overshoot in (lambda: staff_say(staff_bot, "2"), lambda: staff_tap(staff_bot, "w:q:2")):
+            refused = overshoot()
+            said = texts(refused)[0]
+            assert "Only 1 of <b>Stool</b>" in said and "2 of the 3 already entered" in said
+            assert "How many" in texts(refused)[1] and "Up to 1" in texts(refused)[1]
+            state = Conversation.objects.get().state  # the form is kept, as it was
+            assert state["step"] == "qty" and [d["qty"] for d in state["done"]] == [2]
+        staff_tap(staff_bot, "w:q:1")
+        step = staff_tap(staff_bot, f"w:k:{good.pk}")
+        # a repeated button for the line that is now all entered is refused, and nothing is added
+        stale = staff_tap(staff_bot, f"w:r:{line.pk}")
+        assert "already entered" in stale[0]["params"]["text"]
+        assert "Done" in " ".join(labels(stale)) and f"w:r:{line.pk}" not in callbacks(step)
+        assert [d["qty"] for d in Conversation.objects.get().state["done"]] == [2, 1]
+        done = staff_tap(staff_bot, confirm_id(staff_tap(staff_bot, "w:z:")))
+        assert "✅" in texts(done)[0]
+        loan.refresh_from_db()
+        assert loan.status == "returned" and loan.lines.get().returned_qty == 3
+
     def test_cancel_a_loan(self, staff_bot, member, make_item, make_loan):
         loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
         staff_tap(staff_bot, confirm_id(staff_tap(staff_bot, f"a:l:{loan.pk}:cancel")))
@@ -487,6 +576,37 @@ class TestRequests:
         assert "back" in texts(step)[0]
         assert all(len(c) < 12 for c in callbacks(step) if c.startswith("w:d:"))
 
+    @pytest.mark.parametrize("form", ["loan", "storage"])
+    def test_a_contact_name_the_tool_would_refuse_is_refused_at_the_question(
+        self, form, gateway, member, link, make_item
+    ):
+        """The tools take a contact name of at most 120 characters. The form used to take 300, so
+        a long name got as far as Confirm, where the form was already gone and the tool refused."""
+        link(member, MEMBER, "wendy_m", access=TokenScope.READ_WRITE)
+        make_item("Folding table", owned=5)
+        ask_for_contact(form, gateway)
+        refused = gateway.say("A" * 150)
+        assert "too long" in texts(refused)[0] and "120" in texts(refused)[0]
+        assert Conversation.objects.get().flow == form and not Pending.objects.exists()
+        step = gateway.say("B" * 120)  # the longest the tool takes: accepted, on to the next
+        assert "optional" in texts(step)[0]
+        summary = gateway.tap("w:s:")
+        assert f"Contact: {'B' * 120}" in texts(summary)[0]
+        done = gateway.tap(confirm_id(summary))
+        assert "✅" in texts(done)[0]
+        record = Loan.objects.get() if form == "loan" else StorageEntry.objects.get()
+        assert record.contact_name == "B" * 120
+
+    def test_a_storage_name_longer_than_the_tool_allows_is_refused_at_the_question(
+        self, gateway, member, link
+    ):
+        link(member, MEMBER, "wendy_m", access=TokenScope.READ_WRITE)
+        gateway.tap("w:f:storage")
+        gateway.tap("w:t:put_in")
+        assert "too long" in texts(gateway.say("A" * 150))[0]
+        assert Conversation.objects.get().flow == "storage"
+        assert "How many" in texts(gateway.say("A" * 120))[0]
+
     def test_a_manager_is_asked_which_committee(self, staff_bot, make_item):
         make_item("Folding table", owned=5)
         step = staff_tap(staff_bot, "w:f:loan")
@@ -554,6 +674,31 @@ class TestUnlinkingFromTelegram:
 
     def test_link_when_already_linked(self, member_bot):
         assert "already linked" in texts(member_bot.say("/link"))[0]
+
+
+class TestFormsAskNoMoreThanTheToolsTake:
+    """A form is deleted when its last answer is given, and only then does the tool check the
+    arguments, so a question that allows more than the tool does loses the person's form."""
+
+    TOOLS = {"loan": "request_loan", "storage": "request_storage_entry"}
+
+    def test_every_form_is_listed(self):
+        assert set(self.TOOLS) == set(flows.FORMS)
+
+    @pytest.mark.parametrize("form", sorted(flows.FORMS))
+    def test_a_text_question_never_allows_more_than_its_argument(self, form):
+        schema = REGISTRY[self.TOOLS[form]].input_schema["properties"]
+        asked = [field for field in flows.FORMS[form].fields if field.limit is not None]
+        assert {field.key for field in asked} >= {"contact_name"}
+        for field in asked:
+            assert field.limit <= schema[field.key]["maxLength"], field.key
+
+    def test_a_reason_never_allows_more_than_the_tool_takes(self):
+        reasons = [step for step in flows.STEPS.values() if step.reason]
+        assert reasons
+        for step in reasons:
+            schema = REGISTRY[step.tool].input_schema["properties"]
+            assert schema[step.reason]["maxLength"] >= flows.MAX_TEXT, step.tool
 
 
 class TestDates:

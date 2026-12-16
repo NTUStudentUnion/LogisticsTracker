@@ -22,6 +22,7 @@ from django.utils import timezone
 
 from apps.catalog.models import Committee, Condition, Location
 from apps.core.models import SiteSettings
+from apps.mcp.registry import REGISTRY
 
 from . import linking, principal, render
 from .models import Conversation, Pending, TelegramAccount
@@ -31,7 +32,18 @@ from .util import is_number
 CONFIRM_LIFETIME = timedelta(minutes=10)
 CONVERSATION_LIFETIME = timedelta(minutes=15)
 MAX_LINES = 10  # items in one request
-MAX_TEXT = 300
+MAX_TEXT = 300  # the longest free text a form takes (a purpose, remarks, a reason)
+
+
+def tool_limit(tool: str, argument: str) -> int:
+    """The longest text the MCP tool `tool` takes for `argument` (its schema's `maxLength`).
+
+    A form ends when its last answer is given: the conversation is deleted as the Confirm card is
+    built, and only then does the tool check the arguments. A question that allows more than the
+    tool does would send the person all the way to Confirm and lose the form there, so a question
+    asks for no more than this."""
+    return REGISTRY[tool].input_schema["properties"][argument]["maxLength"]
+
 
 NEED_ACT = "To do this from Telegram, switch on Read and act on your Profile page first."
 
@@ -208,7 +220,7 @@ def _reason(account: TelegramAccount, conversation: Conversation, text: str, rep
     state = conversation.state
     reason = " ".join(text.split())
     if len(reason) > MAX_TEXT:
-        reply.send(f"That is too long: please keep it under {MAX_TEXT} characters.")
+        reply.send(f"That is too long: please keep it to {MAX_TEXT} characters or fewer.")
         return True
     conversation.delete()
     ask_confirm(
@@ -282,6 +294,7 @@ class Field:
     ask: Callable[[TelegramAccount, dict[str, Any]], tuple[str, Keyboard]]
     take: Callable[[TelegramAccount, dict[str, Any], str, str], str | None]
     skip: Callable[[TelegramAccount, dict[str, Any]], bool] = lambda account, state: False
+    limit: int | None = None  # a text question's longest answer (a test holds it to the tool's)
 
 
 @dataclass
@@ -404,7 +417,7 @@ def text_field(
 
     def take(account, state, kind, value):
         if kind == "u" and default:
-            state["data"][key] = default(account)
+            state["data"][key] = default(account)[:limit]
             return None
         if kind == "s" and optional:
             state["data"][key] = ""
@@ -415,11 +428,11 @@ def text_field(
         if not text:
             return "Please type an answer."
         if len(text) > limit:
-            return f"That is too long: please keep it under {limit} characters."
+            return f"That is too long: please keep it to {limit} characters or fewer."
         state["data"][key] = text
         return None
 
-    return Field(key, ask, take)
+    return Field(key, ask, take, limit=limit)
 
 
 # --- The equipment lines of a loan request -------------------------------------------------------
@@ -558,7 +571,8 @@ LOAN_FORM = Form(
         text_field(
             "contact_name",
             "Who should we contact about this loan? Type a name, or use yours.",
-            default=lambda account: account.user.display_name[:120],
+            default=lambda account: account.user.display_name,
+            limit=tool_limit("request_loan", "contact_name"),
         ),
         text_field("purpose", "What is it for? (optional)", optional=True),
     ],
@@ -674,7 +688,11 @@ STORAGE_FORM = Form(
     fields=[
         committee_field("storage.manage"),
         _direction_field(),
-        text_field("name", "What are the items called? Type the name.", limit=120),
+        text_field(
+            "name",
+            "What are the items called? Type the name.",
+            limit=tool_limit("request_storage_entry", "name"),
+        ),
         _qty_field(),
         _location_field(),
         date_field(
@@ -687,7 +705,8 @@ STORAGE_FORM = Form(
         text_field(
             "contact_name",
             "Who should we contact about this? Type a name, or use yours.",
-            default=lambda account: account.user.display_name[:120],
+            default=lambda account: account.user.display_name,
+            limit=tool_limit("request_storage_entry", "contact_name"),
         ),
         text_field("remarks", "Anything we should know? (optional)", optional=True),
     ],
@@ -831,30 +850,43 @@ def _conditions() -> list[Condition]:
     return list(Condition.objects.filter(is_active=True).order_by("name")[:20])
 
 
+def _remaining(state: dict[str, Any], line: dict[str, Any]) -> int:
+    """How many of `line` the form may still take: what is out, less what it already holds for
+    the line. A line may be entered more than once, a different condition each time (2 good and
+    1 damaged of 3 out), because the tool checks the entries for one line in turn, each against
+    what is still out after the earlier ones (`loans.services.record_return`); what it refuses is
+    more in all than is out, and that would lose the form at Confirm. So each entry is held to
+    what the earlier ones left."""
+    return line["out"] - sum(d["qty"] for d in state["done"] if d["line"] == line["id"])
+
+
 def _ask_return(account: TelegramAccount, conversation: Conversation, reply: Reply) -> None:
     state = conversation.state
     got = "".join(
         f"\n• {esc(x['name'])} × {x['qty']} ({esc(x['condition'])})" for x in state["done"]
     )
     if state["step"] == "line":
-        left = [x for x in state["lines"] if x["id"] not in {d["line"] for d in state["done"]}]
-        buttons = [[btn(f"{x['name']} (out: {x['out']})"[:60], f"w:r:{x['id']}")] for x in left]
+        left = [(x, _remaining(state, x)) for x in state["lines"]]
+        buttons = [
+            [btn(f"{x['name']} (out: {more})"[:60], f"w:r:{x['id']}")] for x, more in left if more
+        ]
         head = f"Recording a return for <b>{esc(state['ref'])}</b>."
         if got:
             head += f"\nSo far:{got}"
             buttons.append([btn("Done ▶", "w:z:")])
-        reply.send(f"{head}\nWhich item came back?", buttons)
+        question = (
+            "Which item came back?"
+            if any(more for _, more in left)
+            else "Everything that was out is entered. Tap Done to review it."
+        )
+        reply.send(f"{head}\n{question}", buttons)
     elif state["step"] == "qty":
         line = next(x for x in state["lines"] if x["id"] == state["line"])
-        options = sorted({1, line["out"]})
+        more = _remaining(state, line)
+        options = sorted({1, more})
         reply.send(
-            f"How many <b>{esc(line['name'])}</b> came back? Up to {line['out']}. Tap or type.",
-            [
-                [
-                    btn(("All " if n == line["out"] and n > 1 else "") + str(n), f"w:q:{n}")
-                    for n in options
-                ]
-            ],
+            f"How many <b>{esc(line['name'])}</b> came back? Up to {more}. Tap or type.",
+            [[btn(("All " if n == more and n > 1 else "") + str(n), f"w:q:{n}") for n in options]],
         )
     else:
         buttons = [btn(c.name, f"w:k:{c.pk}") for c in _conditions()]
@@ -869,8 +901,13 @@ def take_return(
     state = conversation.state
     step = state["step"]
     if step == "line" and code == "r" and is_number(value):
-        if any(x["id"] == int(value) for x in state["lines"]):
-            state.update(step="qty", line=int(value))
+        line = next((x for x in state["lines"] if x["id"] == int(value)), None)
+        if line is None:
+            pass
+        elif _remaining(state, line) < 1:  # a stale or repeated button for a line that is all in
+            reply.answer("Everything for that item is already entered.", alert=True)
+        else:
+            state.update(step="qty", line=line["id"])
     elif step == "line" and code == "z":
         if not state["done"]:
             return reply.answer("Choose an item first.", alert=True)
@@ -896,8 +933,16 @@ def take_return(
         )
     elif step == "qty" and code == "q" and is_number(value):
         line = next(x for x in state["lines"] if x["id"] == state["line"])
-        if 1 <= int(value) <= line["out"]:
+        more = _remaining(state, line)
+        if 1 <= int(value) <= more:
             state.update(step="condition", qty=int(value))
+        else:
+            entered = line["out"] - more
+            held = f" ({entered} of the {line['out']} already entered)" if entered else ""
+            reply.send(
+                f"Only {more} of <b>{esc(line['name'])}</b> can still be entered{held}. "
+                f"Send a number from 1 to {more}."
+            )
     elif step == "condition" and code == "k" and is_number(value):
         condition = next((c for c in _conditions() if c.pk == int(value)), None)
         if condition is not None:
