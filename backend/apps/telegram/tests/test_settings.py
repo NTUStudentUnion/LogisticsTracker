@@ -81,6 +81,7 @@ def test_an_unclear_switch_stops_start_up(value):
         ("NtuLogisticsBot", "NtuLogisticsBot"),
         ("@NtuLogisticsBot", "NtuLogisticsBot"),
         ("a_b_cbot", "a_b_cbot"),
+        ("abBOT", "abBOT"),  # five characters: the shortest Telegram allows
     ],
 )
 def test_the_bot_username_is_kept_without_its_at_sign(value, kept):

@@ -315,7 +315,7 @@ WORKER_TRIGGER_JOB = _worker_trigger_job()
 # service, the worker and the migrate job share these settings but not the secrets: the gateway
 # secret and the OIDC client secret are the web service's, the bot token is the worker's, so a
 # secret that is not set where it is not needed is normal.
-_TELEGRAM_USERNAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,28}[Bb][Oo][Tt]$")
+_TELEGRAM_USERNAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,28}[Bb][Oo][Tt]$")
 _TELEGRAM_BOT_TOKEN = re.compile(r"^[0-9]{3,20}:[A-Za-z0-9_-]{20,}$")
 
 
