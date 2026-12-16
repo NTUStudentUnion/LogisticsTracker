@@ -1051,7 +1051,8 @@ describe('statuses other than 200', () => {
     assert.equal(output(), 'relay: gateway status 401');
   });
 
-  for (const status of [400, 403, 413, 429, 204, 302]) {
+  // 411 and 413 are the site refusing the request's size: with the status in the log an operator can see why.
+  for (const status of [400, 403, 411, 413, 429, 204, 302]) {
     test(`${status}: silence`, async (t) => {
       const output = recordConsole(t);
       const sdk = makeSdk();

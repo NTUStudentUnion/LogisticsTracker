@@ -308,8 +308,9 @@ async function forward(sdk, found) {
     return;
   }
   if (status !== 200) {
-    // 401 (wrong secret), 413, 429 and anything unexpected: silence, so that nobody is told about a
-    // setting only an operator can fix and a flood is not answered with more traffic.
+    // 401 (wrong secret), 411 (the site was sent neither a Content-Length nor a chunked body), 413, 429
+    // and anything unexpected: silence, so that nobody is told about a setting only an operator can fix
+    // and a flood is not answered with more traffic. The status in the log is what says which it was.
     console.error('relay: gateway status', typeof status === 'number' ? status : '?');
     return;
   }

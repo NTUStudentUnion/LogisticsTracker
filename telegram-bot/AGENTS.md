@@ -44,7 +44,7 @@ below): `sendMessage` takes `chat_id`, `text`, `parse_mode` (only `HTML`), `repl
 |---|---|
 | `200` with `actions` | runs the actions that pass the checks below, in order |
 | `200` that is not that (not JSON, no `actions` list) | treats it as the site failing (as a `5xx`) |
-| `401` (wrong secret), `413`, `429`, any other status | says nothing to the person; logs `relay: gateway status <n>` |
+| `401` (wrong secret), `411`, `413`, `429`, any other status | says nothing to the person; logs `relay: gateway status <n>` (a `411` there means the site was sent neither a `Content-Length` nor a chunked body; a `413`, a body over 64 KB) |
 | `404` (the bot is switched off on the site) | tells a message or a button press "The Logistics Tracker bot is switched off at the moment."; not a block |
 | `5xx`, no answer at all | tells a **message** "Sorry, something went wrong. Please try again in a moment."; nobody else |
 
@@ -66,7 +66,7 @@ given `{ fetch, api, kv, cache, BotApiError }` by `lib/sdk.js`, so Node can run 
 | 7. **One `fetch` per update**: no retries | `forward` | "the request to the site" |
 | 8. **Never throws**: a failure is logged as a short code and the update is let go (the site de-duplicates by `update_id`, but whether the platform runs a throwing handler again is unknown) | `relay` | "relay() never throws" |
 
-Where the brief was silent, these were decided (change them only with the reason): `413` is silent like `429`; a `404`
+Where the brief was silent, these were decided (change them only with the reason): `411` and `413` are silent like `429`; a `404`
 reaches a person who pressed a button as well as one who wrote, and never a block (`my_chat_member`); a flood counter
 that fails lets the update through; the two notices are separate kinds; `my_chat_member` is flooded-checked and
 forwarded like the others; a sender without `is_bot` is treated as a person.
@@ -160,7 +160,11 @@ never touches a database; `TGCLOUD_TOKEN` is what the CLI reads in CI.
 
 **Unknown, and this code has never run on Telegram Serverless** (there were no credentials; `tgcloud login`, `push`, `run`
 and `webhook` were never run): the time limit of a handler; how long `fetch` waits for the site; whether updates of one
-chat run one at a time; whether the platform runs a handler that throws again; whether `crypto.subtle` or `URL` exist; where
+chat run one at a time; whether the platform runs a handler that throws again; **whether `fetch` sends a `Content-Length` or
+`Transfer-Encoding: chunked` for the string body the relay gives it** (the documentation does not say; the relay sets neither
+header, because it cannot be shown that setting `Content-Length` by hand is safe in that runtime, and the gateway accepts both,
+`backend/apps/telegram/AGENTS.md`, "The gateway": only a request with neither gets a `411`, which the relay logs as
+`relay: gateway status 411`); whether `crypto.subtle` or `URL` exist; where
 the output of `console.error` goes for a live update; whether `import { ... } from 'sdk'` of `fetch`, `api`, `kv`, `cache`
 and `BotApiError` together behaves as the documentation's examples (it should: each is documented); whether `ctx.update`
 carries every field of a real update; whether `api.sendMessage` and `api.editMessageText` take the nested `reply_markup` and
