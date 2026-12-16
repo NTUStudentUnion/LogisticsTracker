@@ -279,6 +279,8 @@ export const REASON_MESSAGES: Readonly<Record<string, string>> = {
   bad_state:
     "The Telegram login could not be matched to this visit, so nothing was linked. Please start again from this page.",
   declined: "You chose not to allow access in Telegram, so nothing was linked.",
+  provider_error:
+    "Telegram reported a problem with the login. This was not something you did, so nothing was linked. Please try again, or tell the Operations Support Committee if it keeps happening.",
   exchange_failed: "Telegram did not complete the login. Please try again in a moment.",
   keys_unavailable:
     "We could not check Telegram’s reply just now, so nothing was linked. Please try again in a moment.",

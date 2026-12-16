@@ -352,6 +352,7 @@ describe("coming back from Telegram login", () => {
       "expired",
       "bad_state",
       "declined",
+      "provider_error",
       "exchange_failed",
       "keys_unavailable",
       "bad_token",
@@ -368,6 +369,15 @@ describe("coming back from Telegram login", () => {
       expect(text).toMatch(/[.]$/);
       expect(text).not.toMatch(/_/); // no slug leaks into a sentence
     }
+  });
+
+  it("does not tell the person they declined when Telegram itself reported a problem", () => {
+    const text = reasonMessage("provider_error");
+    expect(text).not.toBe(reasonMessage("declined"));
+    expect(text).not.toMatch(/you chose|declined/i);
+    expect(text).toMatch(/not something you did/);
+    expect(text).toMatch(/try again/);
+    expect(text).toMatch(/Operations Support Committee/); // the full name in a sentence, never "Operations Committee"
   });
 
   it("uses the generic sentence for a reason it does not know", () => {
