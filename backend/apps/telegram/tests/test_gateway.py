@@ -1,6 +1,7 @@
 """The gateway as the Serverless bot meets it: who is let in, what is refused, and what an update
 that is not for the bot does."""
 
+import io
 import json
 import logging
 from unittest import mock
@@ -13,6 +14,40 @@ from apps.telegram.models import SeenUpdate, TelegramAccount
 from .conftest import GATEWAY, GATEWAY_SECRET, texts
 
 pytestmark = pytest.mark.django_db
+
+BOUND = 64 * 1024  # the most the gateway reads, written out here and not imported
+
+
+def padded(size: int) -> bytes:
+    """A JSON object of exactly `size` bytes, an update the bot ignores (it holds nothing to do)."""
+    head, tail = b'{"update_id": 1, "padding": "', b'"}'
+    return head + b"x" * (size - len(head) - len(tail)) + tail
+
+
+class Stream(io.BytesIO):
+    """A request body as a WSGI server hands it over, recording how much was asked for and given."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.asked: list[int | None] = []
+        self.given = 0
+
+    def read(self, size=-1, /):
+        self.asked.append(size)
+        chunk = super().read(size)
+        self.given += len(chunk)
+        return chunk
+
+
+def chunked(stream: Stream, *, encoding="chunked", terminated=True, length=""):
+    """The keywords of a request that came in without a length: `Transfer-Encoding`, no
+    `Content-Length`, and the body in the server's input stream (not in the test client's)."""
+    return {
+        "CONTENT_LENGTH": length,
+        "HTTP_TRANSFER_ENCODING": encoding,
+        "wsgi.input": stream,
+        "wsgi.input_terminated": terminated,
+    }
 
 
 class TestWhoIsLetIn:
@@ -77,6 +112,23 @@ class TestTheBody:
         assert client.post(GATEWAY, data=big, **post).status_code == 413
         assert client.post(GATEWAY, data=b"{}", CONTENT_LENGTH="", **post).status_code == 411
 
+    @pytest.mark.parametrize("digits", [4301, 5000])
+    def test_a_content_length_of_a_great_many_digits_is_a_413_not_a_500(self, client, digits):
+        """`int()` of a string of more than 4300 digits raises, which was a 500 (after the secret).
+        The request-size middleware lets such a header through (it reads a failure as no length)."""
+        response = client.post(
+            GATEWAY,
+            data=b"{}",
+            content_type="application/json",
+            CONTENT_LENGTH="9" * digits,
+            HTTP_AUTHORIZATION=f"Bearer {GATEWAY_SECRET}",
+        )
+        assert response.status_code == 413 and response.json() == {"error": "too_large"}
+
+    @pytest.mark.parametrize(("size", "status"), [(BOUND, 200), (BOUND + 1, 413)])
+    def test_the_bound_is_exact_for_a_content_length(self, gateway, size, status):
+        assert gateway.post(padded(size)).status_code == status
+
     @pytest.mark.parametrize(
         "body",
         [
@@ -99,6 +151,101 @@ class TestTheBody:
         for update in ({"update_id": 5, "edited_message": {}}, {"update_id": 6, "poll": {}}):
             response = gateway.post(update)
             assert response.status_code == 200 and response.json() == {"actions": []}
+
+
+class TestAChunkedBody:
+    """Nobody has seen whether Telegram Serverless' `fetch` sends `Content-Length` for a string
+    body. If it sends the body chunked instead, the gateway reads it from the server's input stream
+    (Django's own request hands over nothing without a length), bounded, and after the secret."""
+
+    def stranger_says_help(self) -> bytes:
+        update = {
+            "update_id": 4001,
+            "message": {
+                "message_id": 5,
+                "date": 1,
+                "text": "/help",
+                "from": {"id": 424242, "username": "nobody"},
+                "chat": {"id": 424242, "type": "private"},
+            },
+        }
+        return json.dumps(update).encode()
+
+    @pytest.mark.parametrize("encoding", ["chunked", "Chunked", " chunked ", "gzip, chunked"])
+    def test_a_chunked_body_is_read_and_handled(self, gateway, encoding):
+        stream = Stream(self.stranger_says_help())
+        response = gateway.post(b"", **chunked(stream, encoding=encoding))
+        assert response.status_code == 200
+        assert response.json()["actions"]  # it was read, understood and answered
+        assert stream.asked == [BOUND + 1]
+
+    @pytest.mark.parametrize(("size", "status"), [(BOUND, 200), (BOUND + 1, 413)])
+    def test_the_bound_is_exact_for_a_chunked_body(self, gateway, size, status):
+        stream = Stream(padded(size))
+        assert gateway.post(b"", **chunked(stream)).status_code == status
+
+    def test_a_huge_chunked_body_is_never_read_past_the_bound_plus_one(self, gateway):
+        stream = Stream(b"x" * (BOUND * 50))
+        response = gateway.post(b"", **chunked(stream))
+        assert response.status_code == 413 and response.json() == {"error": "too_large"}
+        assert stream.asked and all(isinstance(n, int) for n in stream.asked)
+        assert stream.given == BOUND + 1
+
+    def test_a_chunked_body_that_is_not_json_is_a_400(self, gateway):
+        assert gateway.post(b"", **chunked(Stream(b"not json"))).status_code == 400
+
+    def test_a_chunked_request_with_no_body_is_a_400(self, gateway):
+        assert gateway.post(b"", **chunked(Stream(b""))).status_code == 400
+
+    @pytest.mark.parametrize("encoding", ["", "gzip", "identity", "chunked, gzip", "chunkedx"])
+    def test_without_a_length_or_chunking_it_is_a_411_and_nothing_is_read(self, gateway, encoding):
+        stream = Stream(self.stranger_says_help())
+        response = gateway.post(b"", **chunked(stream, encoding=encoding))
+        assert response.status_code == 411 and response.json() == {"error": "length_required"}
+        assert stream.asked == []
+
+    def test_no_transfer_encoding_at_all_is_a_411_and_nothing_is_read(self, gateway):
+        stream = Stream(self.stranger_says_help())
+        extra = chunked(stream)
+        del extra["HTTP_TRANSFER_ENCODING"]
+        assert gateway.post(b"", **extra).status_code == 411
+        assert stream.asked == []
+
+    def test_a_server_that_does_not_de_chunk_is_a_411_and_nothing_is_read(self, gateway):
+        """Django's `runserver` hands over the chunk framing and waits for the client to hang up;
+        only a server that says its input ends where the body does (gunicorn) is read."""
+        stream = Stream(self.stranger_says_help())
+        assert gateway.post(b"", **chunked(stream, terminated=False)).status_code == 411
+        assert stream.asked == []
+
+    def test_a_content_length_is_used_when_there_is_one_as_well(self, gateway):
+        body = self.stranger_says_help()
+        stream = Stream(body + b"-- not part of the body")
+        response = gateway.post(b"", **chunked(stream, length=str(len(body))))
+        assert response.status_code == 200 and response.json()["actions"]
+
+    def test_a_content_length_that_is_not_a_number_is_not_rescued_by_chunking(self, gateway):
+        stream = Stream(self.stranger_says_help())
+        assert gateway.post(b"", **chunked(stream, length="²")).status_code == 411
+        assert stream.asked == []
+
+    @pytest.mark.parametrize("secret", [None, "", "wrong", GATEWAY_SECRET + "x"])
+    def test_the_secret_is_checked_before_the_body_is_read(self, gateway, secret):
+        stream = Stream(self.stranger_says_help())
+        assert gateway.post(b"", secret=secret, **chunked(stream)).status_code == 401
+        assert stream.asked == []
+
+    def test_with_no_secret_configured_the_body_is_not_read_either(self, gateway, settings):
+        settings.TELEGRAM_GATEWAY_SECRET = settings.TELEGRAM_GATEWAY_SECRET_PREVIOUS = ""
+        stream = Stream(self.stranger_says_help())
+        assert gateway.post(b"", **chunked(stream)).status_code == 503
+        assert stream.asked == []
+
+    def test_switched_off_the_body_is_not_read_either(self, gateway, settings):
+        settings.TELEGRAM_ENABLED = False
+        stream = Stream(self.stranger_says_help())
+        assert gateway.post(b"", **chunked(stream)).status_code == 404
+        assert stream.asked == []
 
 
 class TestWhatIsIgnored:

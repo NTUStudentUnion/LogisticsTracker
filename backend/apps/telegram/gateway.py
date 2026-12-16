@@ -10,8 +10,9 @@ same order: cheapest and least informative first.
 3. **The gateway secret.** `Authorization: Bearer <secret>`, compared in constant time with the
    current secret and the previous one (rotation). Nothing set is a `503` and an error logged: the
    gateway fails closed. A wrong or missing secret is one identical `401`.
-4. **Body.** A `Content-Length` is required (`411`), at most 64 KB (`413`, before it is read), a
-   JSON object (`400`).
+4. **Body.** A `Content-Length` (`413` over 64 KB, before it is read), or else a body the server
+   has de-chunked (`Transfer-Encoding: chunked`, read up to the bound plus one byte: `413` if more
+   comes); neither is a `411`. A JSON object (`400`).
 5. **The update** is parsed strictly (`updates.parse`): malformed is a `400`; anything that is not
    a private chat with a person is acknowledged and ignored.
 6. **Rate limit** per Telegram account (`TELEGRAM_RATE_LIMIT_PER_MINUTE`, counted in PostgreSQL,
@@ -42,6 +43,10 @@ from .util import is_number
 logger = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 64 * 1024
+# A `Content-Length` of more digits than this is over the bound whatever it says, and is refused
+# before `int()` sees it: Python raises `ValueError` for a string of thousands of digits, which
+# was a 500 instead of a 413.
+MAX_LENGTH_DIGITS = 10
 
 
 def _json(body: dict, status: int = 200) -> JsonResponse:
@@ -71,6 +76,42 @@ def _authorised(request) -> bool | None:
     return scheme.lower() == "bearer" and any(matches)
 
 
+def _is_chunked(request) -> bool:
+    """Whether the body arrives chunked and the server hands it over already de-chunked.
+
+    Both have to hold. `Transfer-Encoding` must end in `chunked` (a request has no `Content-Length`
+    then), and the WSGI server must say that its input stream ends where the body does
+    (`wsgi.input_terminated`: gunicorn sets it, Django's `runserver` does not). Without the second,
+    a read would take the chunk framing for the body or wait for bytes that never come.
+    """
+    codings = request.META.get("HTTP_TRANSFER_ENCODING", "").split(",")
+    return codings[-1].strip().lower() == "chunked" and bool(
+        request.META.get("wsgi.input_terminated")
+    )
+
+
+def _read_body(request) -> bytes | JsonResponse:
+    """The body, at most `MAX_BODY_BYTES` of it, or the response that refuses it.
+
+    A `Content-Length` decides when there is one, chunked or not. Without one, the body is read from
+    the server's own input stream, and only when the request is chunked: Django's request stops at
+    `CONTENT_LENGTH`, so with none it would give an empty body, and reading the stream of a request
+    that says neither how long it is nor that it is chunked could wait for ever. The chunked read
+    asks for one byte more than the bound, to tell a longer body from one of exactly that size.
+    """
+    length = request.META.get("CONTENT_LENGTH", "")
+    if is_number(length):
+        if len(length) > MAX_LENGTH_DIGITS or int(length) > MAX_BODY_BYTES:
+            return _json({"error": "too_large"}, 413)
+        return request.read(MAX_BODY_BYTES)
+    if length == "" and _is_chunked(request):
+        body = request.META["wsgi.input"].read(MAX_BODY_BYTES + 1)
+        if len(body) > MAX_BODY_BYTES:
+            return _json({"error": "too_large"}, 413)
+        return body
+    return _json({"error": "length_required"}, 411)
+
+
 @csrf_exempt
 @transaction.non_atomic_requests
 def telegram_gateway(request):
@@ -87,13 +128,11 @@ def telegram_gateway(request):
     if not authorised:
         return _json({"error": "unauthorized"}, 401)
 
-    length = request.META.get("CONTENT_LENGTH", "")
-    if not is_number(length):
-        return _json({"error": "length_required"}, 411)
-    if int(length) > MAX_BODY_BYTES:
-        return _json({"error": "too_large"}, 413)
+    body = _read_body(request)
+    if isinstance(body, HttpResponse):
+        return body
     try:
-        payload = json.loads(request.read(MAX_BODY_BYTES + 1)[:MAX_BODY_BYTES].decode("utf-8"))
+        payload = json.loads(body.decode("utf-8"))
         incoming = updates.parse(payload)
     except (ValueError, RecursionError):  # bad JSON, bad UTF-8, or a body that is not an update
         return _json({"error": "bad_request"}, 400)
