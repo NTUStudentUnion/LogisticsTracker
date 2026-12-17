@@ -273,7 +273,7 @@ def _loan_list(account: TelegramAccount, flt: str, page: int, reply: Reply, *, e
     if not rows:
         text = f"<b>{title}</b>\nNothing here."
         return reply.edit(text) if edit else reply.send(text)
-    keyboard = [[btn(render.loan_line(r)[:60], f"v:l:{r['id']}")] for r in rows]
+    keyboard = [[btn(render.loan_button_label(r), f"v:l:{r['id']}")] for r in rows]
     keyboard.append(render.pager("l", page, outcome.data["has_more"], flt))
     text = f"<b>{title}</b> ({outcome.data['total']})"
     reply.edit(text, keyboard) if edit else reply.send(text, keyboard)
@@ -371,6 +371,8 @@ def cmd_unlink(account: TelegramAccount, argument: str, reply: Reply) -> None:
         payload={},
         text="Disconnect this Telegram account from Logistics Tracker? I will stop answering it "
         "and stop sending it notifications. You can link again from your Profile page.",
+        yes="✅ Yes, disconnect",
+        no="✖ No, stay linked",
     )
 
 

@@ -13,7 +13,7 @@ from apps.loans.models import Loan
 from apps.mcp.registry import REGISTRY
 from apps.notifications.models import EmailMessage
 from apps.storage.models import StorageEntry
-from apps.telegram import flows
+from apps.telegram import flows, render
 from apps.telegram.models import Conversation, Pending, TelegramAccount
 
 from .conftest import callbacks, labels, texts
@@ -719,3 +719,60 @@ class TestDates:
             assert flows.parse_date(text, today) == expected, text
         for bad in ["", "soon", "31 Feb", "99/99", "2026-13-01", "+x", "3 Foo"]:
             assert flows.parse_date(bad, today) is None, bad
+
+
+class TestPlainWords:
+    """Buttons and confirmations say what they do, in the words the people use."""
+
+    @staticmethod
+    def loan(committee, **extra):
+        row = {
+            "reference": "LN-00001",
+            "committee_name": committee,
+            "status": "on_loan",
+            "is_overdue": False,
+            "days_overdue": 0,
+            "due_date": "2026-12-03",
+        }
+        return row | extra
+
+    def test_an_overdue_loan_keeps_how_late_it_is_on_its_button(self):
+        label = render.loan_button_label(
+            self.loan("Chinese Debating Society", is_overdue=True, days_overdue=12)
+        )
+        assert label.startswith("LN-00001 · ") and label.endswith("· 12 days late")
+        assert len(label) <= render.BUTTON_LIMIT
+
+    def test_a_short_committee_name_is_kept_whole(self):
+        assert render.loan_button_label(self.loan("Media Committee")) == (
+            "LN-00001 · Media Committee · On loan"
+        )
+
+    def test_a_long_committee_name_is_shortened_and_the_status_is_not(self):
+        label = render.loan_button_label(self.loan("Chinese Debating Society " * 4))
+        assert "…" in label and label.endswith("· On loan")
+        assert len(label) <= render.BUTTON_LIMIT
+
+    def test_every_label_fits_however_long_the_names_are(self):
+        for committee in ["x" * 300, "", "Ab"]:
+            for extra in ({}, {"is_overdue": True, "days_overdue": 1234}):
+                label = render.loan_button_label(self.loan(committee, **extra))
+                assert 0 < len(label) <= render.BUTTON_LIMIT
+
+    def test_approving_shows_the_loan_and_names_the_buttons(
+        self, staff_bot, member, make_item, make_loan
+    ):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)], committee="WIC")
+        actions = staff_tap(staff_bot, f"a:l:{loan.pk}:approve")
+        text = texts(actions)[0]
+        assert "• Stool × 1" in text and "Borrower:" in text
+        assert "✅ Yes, approve" in labels(actions) and "✖ No, go back" in labels(actions)
+
+    def test_cancelling_a_loan_is_named_as_cancelling_the_loan(
+        self, staff_bot, member, make_item, make_loan
+    ):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)], committee="WIC")
+        card = staff_say(staff_bot, f"/loan {loan.reference}")
+        assert "🚫 Cancel loan" in labels(card)
+        confirm = staff_tap(staff_bot, f"a:l:{loan.pk}:cancel")
+        assert "✅ Yes, cancel loan" in labels(confirm)

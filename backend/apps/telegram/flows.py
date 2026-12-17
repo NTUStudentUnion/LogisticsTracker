@@ -50,9 +50,17 @@ NEED_ACT = "To do this from Telegram, switch on Read and act on your Profile pag
 
 # --- Confirming ----------------------------------------------------------------------------------
 def ask_confirm(
-    account: TelegramAccount, reply: Reply, *, kind: str, payload: dict[str, Any], text: str
+    account: TelegramAccount,
+    reply: Reply,
+    *,
+    kind: str,
+    payload: dict[str, Any],
+    text: str,
+    yes: str = "✅ Yes, do it",
+    no: str = "✖ No, go back",
 ) -> None:
-    """Show `text` with Confirm and Cancel. Any confirmation still waiting for this chat is
+    """Show `text` with two buttons, `yes` and `no` (the words say what each does, so the person
+    never has to guess what Cancel means here). Any confirmation still waiting for this chat is
     withdrawn, so the only button that works is the one on screen."""
     now = timezone.now()
     Pending.objects.filter(telegram_id=account.telegram_id, consumed_at__isnull=True).update(
@@ -66,7 +74,7 @@ def ask_confirm(
     )
     reply.send(
         f"{text}\n\n<i>Confirm within 10 minutes.</i>",
-        [[btn("✅ Confirm", f"ok:{pending.pk}"), btn("✖ Cancel", f"no:{pending.pk}")]],
+        [[btn(yes, f"ok:{pending.pk}"), btn(no, f"no:{pending.pk}")]],
     )
 
 
@@ -136,7 +144,7 @@ STEPS: dict[tuple[str, str], Step] = {
         reason="reason",
     ),
     ("l", "issue"): Step("issue_loan", "Hand over", "The equipment leaves the store room today."),
-    ("l", "cancel"): Step("cancel_loan", "Cancel", "The people on the loan are told."),
+    ("l", "cancel"): Step("cancel_loan", "Cancel loan", "The people on the loan are told."),
     ("s", "approve"): Step("approve_storage_entry", "Approve", "The requester is emailed."),
     ("s", "reject"): Step(
         "reject_storage_entry",
@@ -149,7 +157,9 @@ STEPS: dict[tuple[str, str], Step] = {
         "Mark as done",
         "This records that the items really went in or out, and changes what is stored.",
     ),
-    ("s", "cancel"): Step("cancel_storage_entry", "Cancel", "The people on the request are told."),
+    ("s", "cancel"): Step(
+        "cancel_storage_entry", "Cancel request", "The people on the request are told."
+    ),
 }
 ACTION_FLAG = {"return": "record_return"}
 
@@ -187,12 +197,16 @@ def begin_action(account: TelegramAccount, kind: str, ident: int, verb: str, rep
             f"{esc(step.effect)}\n\nSend /cancel to stop."
         )
         return
+    # The person sees what they are about to change (borrower, items, dates), not only its number.
+    card = render.loan_card(record) if kind == "l" else render.entry_card(record)
     ask_confirm(
         account,
         reply,
         kind="tool",
         payload={"tool": step.tool, "args": {"id": ident}},
-        text=f"{step.label} <b>{esc(reference)}</b>? {esc(step.effect)}",
+        text=f"{step.label} <b>{esc(reference)}</b>? {esc(step.effect)}\n\n{card}",
+        yes=f"✅ Yes, {step.label.lower()}",
+        no="✖ No, go back",
     )
 
 
@@ -231,6 +245,8 @@ def _reason(account: TelegramAccount, conversation: Conversation, text: str, rep
         text=(
             f"{esc(state['label'])} <b>{esc(state['ref'])}</b> with this reason?\n\n“{esc(reason)}”"
         ),
+        yes=f"✅ Yes, {state['label'].lower()}",
+        no="✖ No, go back",
     )
     return True
 

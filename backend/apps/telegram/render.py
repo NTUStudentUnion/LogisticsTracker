@@ -69,12 +69,25 @@ ENTRY_STATUS = {
 }
 
 
-def loan_line(row: dict[str, Any]) -> str:
-    """One loan on one line, for a list."""
-    late = f" ({plural(row['days_overdue'], 'day')} late)" if row.get("is_overdue") else ""
-    due = f" · due {day(row['due_date'])}{late}" if row.get("due_date") else ""
-    status = LOAN_STATUS.get(row["status"], row["status"])
-    return f"{row['reference']} · {row['committee_name']} · {status}{due}"
+BUTTON_LIMIT = 60  # Telegram's longest button text, in characters
+
+
+def loan_button_label(row: dict[str, Any]) -> str:
+    """One loan as a button's text. The reference and the late or status part are kept whole: a
+    long committee name is shortened instead, so an overdue loan still says so on its button."""
+    head = f"{row['reference']} · "
+    tail = (
+        f"{plural(row['days_overdue'], 'day')} late"
+        if row.get("is_overdue")
+        else LOAN_STATUS.get(row["status"], row["status"])
+    )
+    room = BUTTON_LIMIT - len(head) - len(" · ") - len(tail)
+    committee = " ".join(str(row["committee_name"]).split())
+    if room < 2:
+        return f"{head}{tail}"[:BUTTON_LIMIT]
+    if len(committee) > room:
+        committee = committee[: room - 1].rstrip() + "…"
+    return f"{head}{committee} · {tail}"
 
 
 def loan_card(loan: dict[str, Any]) -> str:
@@ -180,7 +193,7 @@ def loan_buttons(loan: dict[str, Any]) -> Keyboard:
     if actions.get("record_return"):
         second.append(btn("↩ Record return", f"a:l:{loan['id']}:return"))
     if actions.get("cancel"):
-        second.append(btn("🚫 Cancel", f"a:l:{loan['id']}:cancel"))
+        second.append(btn("🚫 Cancel loan", f"a:l:{loan['id']}:cancel"))
     rows += [row for row in (first, second) if row]
     rows.append(url_button("Open on the site", f"/loans/{loan['id']}"))
     return rows
@@ -194,14 +207,14 @@ def entry_buttons(entry: dict[str, Any]) -> Keyboard:
         for verb, label in (
             ("approve", "✅ Approve"),
             ("reject", "✖ Reject"),
-            ("complete", "📦 Done"),
+            ("complete", "📦 Mark as done"),
         )
         if actions.get(verb)
     ]
     if first:
         rows.append(first)
     if actions.get("cancel"):
-        rows.append([btn("🚫 Cancel", f"a:s:{entry['id']}:cancel")])
+        rows.append([btn("🚫 Cancel request", f"a:s:{entry['id']}:cancel")])
     rows.append(url_button("Open on the site", f"/storage/requests/{entry['id']}"))
     return rows
 

@@ -49,7 +49,7 @@ By default the bot is **read only**: it can look things up and nothing else. To 
 
 With Read and act the bot can do what **your role** allows on the site, no more: members can ask for equipment and cancel their own requests; Operations Support Committee staff can also approve, reject, hand over, record returns and complete storage requests. It never edits equipment, lists, people, roles or settings.
 
-**Every change asks you to confirm first.** The bot shows what it is about to do, with **Confirm** and **Cancel**, and nothing happens until you press Confirm (within 10 minutes). The changes are on the site's record under your name, marked *via Telegram*, and the same emails go out as if you had done it on the site.
+**Every change asks you to confirm first.** The bot shows what it is about to do, with the record's details, and two buttons that say what they do, such as **Yes, approve** and **No, go back**. Nothing happens until you press the Yes button (within 10 minutes). The changes are on the site's record under your name, marked *via Telegram*, and the same emails go out as if you had done it on the site.
 
 Operations Support Committee staff also get **Approve** and **Reject** buttons under a "new request" alert. Pressing one starts the same step, with the same confirmation.
 
