@@ -832,3 +832,31 @@ class TestReviewChanges:
         assert "Cancelled." in texts(gone)[0]
         assert not Loan.objects.exists()
         assert not Conversation.objects.exists()
+
+
+class TestStorageAndReferences:
+    def test_a_storage_request_opens_with_its_reference(self, member_bot, member, make_entry):
+        entry = make_entry(member, "Folding chair", 6)
+        card = texts(member_bot.say(f"/storage {entry.reference}"))[0]
+        assert "Folding chair × 6" in card and entry.reference in card
+
+    def test_the_full_storage_list_is_called_what_it_is(self, member_bot, member, make_entry):
+        make_entry(member, "Table", 1, state="completed")
+        assert "All storage requests" in texts(member_bot.say("/storage all"))[0]
+
+    def test_a_loan_reference_typed_on_its_own_opens_the_loan(
+        self, member_bot, member, make_item, make_loan
+    ):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)])
+        said = member_bot.say(loan.reference.lower())
+        assert "• Stool × 1" in texts(said)[0]
+
+    def test_a_storage_reference_typed_on_its_own_opens_the_request(
+        self, member_bot, member, make_entry
+    ):
+        entry = make_entry(member, "Folding chair", 6)
+        assert "Folding chair × 6" in texts(member_bot.say(entry.reference))[0]
+
+    def test_a_reference_that_is_not_there_is_refused_not_misread(self, member_bot):
+        said = texts(member_bot.say("LN-99999"))[0]
+        assert said and "did not understand" not in said

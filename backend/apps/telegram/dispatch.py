@@ -165,8 +165,15 @@ def _linked(account: TelegramAccount, incoming: Incoming, reply: Reply) -> None:
         else:
             run(account, argument.strip(), reply)
         return
-    if not flows.on_text(account, text, reply):
-        reply.send("I did not understand that. Send /help to see what I can do.")
+    if flows.on_text(account, text, reply):
+        return
+    bare = _bare_reference(text)
+    if bare is not None:  # a reference typed on its own opens its record
+        kind, selector = bare
+        if kind == "l":
+            return show_loan(account, selector, reply)
+        return show_entry(account, selector, reply)
+    reply.send("I did not understand that. Send /help to see what I can do.")
 
 
 def _button(account: TelegramAccount, incoming: Incoming, reply: Reply) -> None:
@@ -197,6 +204,15 @@ def _reference(argument: str, prefix: str) -> dict[str, object] | None:
     return None
 
 
+def _bare_reference(text: str) -> tuple[str, dict[str, object]] | None:
+    """`LN-00001` or `ST-00001` typed on its own: a loan ("l") or a storage request ("s")."""
+    match = re.fullmatch(r"(LN|ST)-?\d{1,9}", text.strip().upper())
+    if match is None:
+        return None
+    selector = _reference(text, match.group(1))
+    return ("l" if match.group(1) == "LN" else "s"), selector or {}
+
+
 def cmd_help(account: TelegramAccount, argument: str, reply: Reply) -> None:
     visible = {spec.name for spec in registry.visible_to(principal.TelegramPrincipal(account))}
     lines = ["<b>Logistics Tracker</b>", ""]
@@ -204,7 +220,7 @@ def cmd_help(account: TelegramAccount, argument: str, reply: Reply) -> None:
         lines += ["/loans – your open loans (<code>/loans overdue</code>, <code>/loans all</code>)"]
         lines += ["/loan LN-00001 – one loan"]
     if "list_storage_entries" in visible:
-        lines += ["/storage – storage requests", "/entry ST-00001 – one storage request"]
+        lines += ["/storage – open storage requests", "/storage ST-00001 – one storage request"]
         lines += ["/stored – what is in the store room"]
     if "search_inventory" in visible:
         lines += ["/find table – look for equipment"]
@@ -305,7 +321,7 @@ def _entry_list(account: TelegramAccount, flt: str, page: int, reply: Reply, *, 
     if not outcome.ok:
         return _refusal(account, outcome, reply)
     rows = outcome.data["items"]
-    title = "Open storage requests" if flt == "open" else "Storage records"
+    title = "Open storage requests" if flt == "open" else "All storage requests"
     if not rows:
         text = f"<b>{title}</b>\nNothing here."
         return reply.edit(text) if edit else reply.send(text)
@@ -316,6 +332,11 @@ def _entry_list(account: TelegramAccount, flt: str, page: int, reply: Reply, *, 
 
 
 def cmd_storage(account: TelegramAccount, argument: str, reply: Reply) -> None:
+    """The open storage requests, all of them with `all`, or one request with its reference."""
+    if argument.strip().upper().startswith("ST"):
+        selector = _reference(argument, "ST")
+        if selector is not None:
+            return show_entry(account, selector, reply)
     _entry_list(account, "all" if argument.lower() == "all" else "open", 1, reply, edit=False)
 
 

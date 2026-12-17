@@ -33,13 +33,15 @@ Send `/help` in the chat for the list that fits your role. In short:
 |---|---|
 | `/loans` | Your committees' open loans (`/loans overdue`, `/loans all`). Tap one to open it. |
 | `/loan LN-00001` | One loan: what, who, when, and what you can do with it. |
-| `/storage`, `/entry ST-00001`, `/stored` | Storage requests, one request, and what is in the store room now. |
+| `/storage`, `/storage ST-00001`, `/stored` | Open storage requests, one request, and what is in the store room now. |
 | `/find table` | Look for equipment and see how many are available. |
 | `/dashboard` | What needs attention. |
 | `/request` | Ask for equipment or storage, step by step. At the end you see the whole request, and a **Change** button for each answer: tap one to answer that question again, and the rest stay. |
 | `/me` | Who the bot thinks you are, your role and what it may do for you. |
 | `/cancel` | Stop what you were in the middle of. |
 | `/unlink` | Disconnect this Telegram account. |
+
+You can also type a reference on its own, such as `LN-00001`, and the bot opens it.
 
 You only see what you could see on the site: your own committees' loans and storage, unless your role lets you see everyone's. Contact details (phone numbers and email addresses) are not shown in the bot; open the record on the site for those.
 
