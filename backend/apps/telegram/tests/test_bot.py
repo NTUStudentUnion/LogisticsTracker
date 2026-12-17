@@ -932,3 +932,49 @@ class TestSwitchingAKindOff:
 
     def test_a_switch_that_is_not_known_is_only_answered(self, member_bot):
         assert not texts(member_bot.tap("q:off:nonsense"))
+
+
+class TestFindNext:
+    """`/find` on its own asks what to look for, and the next message is the search."""
+
+    def test_the_next_message_after_a_bare_find_is_the_search(self, member_bot, make_item):
+        make_item("Folding table", owned=4)
+        assert "What are you looking for" in texts(member_bot.say("/find"))[0]
+        said = texts(member_bot.say("table"))[0]
+        assert "Folding table" in said and "4 available" in said
+        assert not Conversation.objects.exists()  # one answer, then it is over
+
+    def test_a_reference_typed_next_is_searched_as_text(
+        self, member_bot, member, make_item, make_loan
+    ):
+        item = make_item("Folding table", owned=4)
+        loan = make_loan(member, [(item, 1)], committee="WIC")
+        member_bot.say("/find")
+        said = texts(member_bot.say(loan.reference))[
+            0
+        ]  # typed, it would open the loan without /find
+        assert "No equipment matches" in said and loan.reference not in said
+
+    def test_cancel_drops_the_waiting_search(self, member_bot, make_item):
+        make_item("Folding table", owned=4)
+        member_bot.say("/find")
+        assert "Stopped" in texts(member_bot.say("/cancel"))[0]
+        said = " ".join(texts(member_bot.say("table")))
+        assert "Folding table" not in said
+
+    def test_another_command_drops_the_waiting_search(self, member_bot, make_item):
+        make_item("Folding table", owned=4)
+        member_bot.say("/find")
+        member_bot.say("/help")
+        assert "Folding table" not in " ".join(texts(member_bot.say("table")))
+
+    def test_the_find_button_asks_the_same_question(self, member_bot, make_item):
+        make_item("Folding table", owned=4)
+        assert "What are you looking for" in texts(member_bot.tap("m:find"))[0]
+        assert "Folding table" in texts(member_bot.say("table"))[0]
+
+    def test_a_wait_that_has_expired_is_not_a_search(self, member_bot, make_item):
+        make_item("Folding table", owned=4)
+        member_bot.say("/find")
+        Conversation.objects.update(expires_at=timezone.now() - timedelta(minutes=1))
+        assert "Folding table" not in " ".join(texts(member_bot.say("table")))

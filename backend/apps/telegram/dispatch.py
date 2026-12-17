@@ -166,6 +166,8 @@ def _linked(account: TelegramAccount, incoming: Incoming, reply: Reply) -> None:
         else:
             run(account, argument.strip(), reply)
         return
+    if _find_next(account, text, reply):  # the word after a bare /find, before anything else
+        return
     if flows.on_text(account, text, reply):
         return
     bare = _bare_reference(text)
@@ -404,9 +406,36 @@ def cmd_stored(account: TelegramAccount, argument: str, reply: Reply) -> None:
 
 
 def cmd_find(account: TelegramAccount, argument: str, reply: Reply) -> None:
-    if not argument:
-        return reply.send("What are you looking for? For example <code>/find table</code>.")
-    outcome = principal.call(account, "search_inventory", q=argument[:80], limit=PAGE)
+    if not argument:  # the next message is what to look for
+        Conversation.objects.update_or_create(
+            telegram_id=account.telegram_id,
+            defaults={
+                "flow": "find",
+                "state": {},
+                "expires_at": timezone.now() + flows.CONVERSATION_LIFETIME,
+            },
+        )
+        return reply.send(
+            "What are you looking for? Send the name, or part of it, such as <code>table</code>. "
+            "Send /cancel to stop."
+        )
+    search_equipment(account, argument, reply)
+
+
+def _find_next(account: TelegramAccount, text: str, reply: Reply) -> bool:
+    """The message after a bare `/find` is the search, whatever it looks like (a reference too)."""
+    waiting = Conversation.objects.filter(
+        telegram_id=account.telegram_id, flow="find", expires_at__gt=timezone.now()
+    )
+    if not waiting.exists():
+        return False
+    waiting.delete()
+    search_equipment(account, text, reply)
+    return True
+
+
+def search_equipment(account: TelegramAccount, query: str, reply: Reply) -> None:
+    outcome = principal.call(account, "search_inventory", q=query[:80], limit=PAGE)
     if not outcome.ok:
         return _refusal(account, outcome, reply)
     rows = outcome.data["items"]
@@ -536,7 +565,7 @@ def _button_menu(account: TelegramAccount, rest: str, reply: Reply) -> None:
     if rest == "storage":
         return _entry_list(account, "open", 1, reply, edit=False)
     if rest == "find":
-        return reply.send("Send <code>/find</code> and a word, such as <code>/find table</code>.")
+        return cmd_find(account, "", reply)
     if rest == "dashboard":
         return cmd_dashboard(account, "", reply)
     if rest == "request":

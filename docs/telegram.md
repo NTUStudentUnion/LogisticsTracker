@@ -34,7 +34,7 @@ Send `/help` in the chat for the list that fits your role. In short:
 | `/loans` | Your committees' open loans (`/loans overdue`, `/loans all`). Tap one to open it. |
 | `/loan LN-00001` | One loan: what, who, when, and what you can do with it. |
 | `/storage`, `/storage ST-00001`, `/stored` | Open storage requests, one request, and what is in the store room now. |
-| `/find table` | Look for equipment and see how many are available. |
+| `/find table` | Look for equipment and see how many are available. Or send `/find` on its own: the bot asks what you are looking for, and your next message is the search. |
 | `/dashboard` | What needs attention. |
 | `/request` | Ask for equipment or storage, step by step. At the end you see the whole request, and a **Change** button for each answer: tap one to answer that question again, and the rest stay. |
 | `/me` | Who the bot thinks you are, your role and what it may do for you. |
