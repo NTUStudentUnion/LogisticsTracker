@@ -61,6 +61,19 @@ class TestDelivering:
         assert message.status == "sent" and message.attempts == 1 and message.sent_at
 
     @responses.activate
+    def test_reminders_and_the_digest_arrive_silently_and_the_urgent_ones_do_not(self):
+        responses.add(responses.POST, SEND, json={"ok": True, "result": {"message_id": 5}})
+        for event in ("loan.due_soon", "loan.due_today", "storage.removal_reminder", "ops.digest"):
+            outbox.queue(111, "quiet", event=event)
+        for event in ("loan.overdue", "loan.approved", "stock.low", "loan.request_received"):
+            outbox.queue(111, "loud", event=event)
+        assert outbox.deliver_pending(limit=10) == 8
+        sent = [json.loads(call.request.body) for call in responses.calls]
+        silent = [body["text"] for body in sent if body.get("disable_notification")]
+        assert silent == ["quiet"] * 4
+        assert all("disable_notification" not in body for body in sent if body["text"] == "loud")
+
+    @responses.activate
     def test_nothing_is_sent_while_the_bot_is_off(self, settings):
         queued()
         settings.TELEGRAM_ENABLED = False
@@ -245,10 +258,10 @@ class TestDelivering:
         second = queued(text="second")
         real = botapi.send_message
 
-        def crash_once(chat_id, text, buttons=None):
+        def crash_once(chat_id, text, buttons=None, **options):
             if text == "first":
                 raise ValueError("boom " + BOT_TOKEN)
-            return real(chat_id, text, buttons)
+            return real(chat_id, text, buttons, **options)
 
         with (
             mock.patch("apps.telegram.outbox.botapi.send_message", crash_once),

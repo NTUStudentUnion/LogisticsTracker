@@ -80,8 +80,13 @@ def call(method: str, params: dict[str, Any]) -> Any:
 
 
 def send_message(
-    chat_id: int, text: str, buttons: list[list[dict[str, str]]] | None = None
+    chat_id: int,
+    text: str,
+    buttons: list[list[dict[str, str]]] | None = None,
+    *,
+    silent: bool = False,
 ) -> dict[str, Any]:
+    """`silent` sends it without the sound or the buzz: it still arrives and can be read later."""
     params: dict[str, Any] = {
         "chat_id": chat_id,
         "text": text,
@@ -90,4 +95,6 @@ def send_message(
     }
     if buttons:
         params["reply_markup"] = {"inline_keyboard": buttons}
+    if silent:
+        params["disable_notification"] = True
     return call("sendMessage", params)

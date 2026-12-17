@@ -66,6 +66,14 @@ def queue(
     return message
 
 
+# The events that arrive without the sound or the buzz: the reminders before something is due,
+# the removal reminders and the weekly digest, which are not urgent. An overdue loan, a request, a
+# decision and a stock alert still make a sound. A silent message stays in the chat to read later.
+QUIET_EVENTS = frozenset(
+    {"loan.due_soon", "loan.due_today", "storage.removal_reminder", "ops.digest"}
+)
+
+
 # --- Delivery (called by the worker) -------------------------------------------------------------
 class DeliveryError(Exception):
     """Something other than Telegram saying no went wrong: a bug or a broken setup. It is recorded
@@ -150,7 +158,12 @@ def deliver_one() -> TelegramMessage | None:
         if message is None:
             return None
         try:
-            botapi.send_message(message.chat_id, message.text, message.buttons)
+            botapi.send_message(
+                message.chat_id,
+                message.text,
+                message.buttons,
+                silent=message.event in QUIET_EVENTS,
+            )
         except botapi.TelegramRefused as refusal:
             _refused(message, refusal)
         except botapi.TelegramUnreachable as exc:
