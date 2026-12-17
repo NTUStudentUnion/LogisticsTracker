@@ -15,7 +15,7 @@ replaces the old "Store Room Logistics Tracker" spreadsheet with a web app:
   the loan and storage steps as them, with a personal access key (see below).
 - **Telegram bot**: link your Telegram account and look things up, ask for equipment (and, if you choose,
   approve and hand over) from Telegram, and get every notification there too. The bot runs on Telegram
-  Serverless (`telegram-bot/`); the people's guide is `docs/telegram.md`.
+  Serverless (`telegram-bot/`) or, as an alternative, as a webhook straight to the site; the people's guide is `docs/telegram.md`.
 
 React single-page app + Django REST API + PostgreSQL, all run from Docker.
 

@@ -1,6 +1,6 @@
 # The Telegram bot
 
-The Logistics Tracker has a Telegram bot. Once you have linked your Telegram account to your Logistics Tracker account you can look things up, ask for equipment, and (if you want and your role allows) approve, hand over and record returns, all from Telegram, and you get every notification the site emails you as a Telegram message too. This guide is for the people who use it. The design is in `backend/apps/telegram/AGENTS.md`; the operator's guide is `deploy/gcp/README.md`, "Telegram bot".
+The Logistics Tracker has a Telegram bot. Once you have linked your Telegram account to your Logistics Tracker account you can look things up, ask for equipment, and (if you want and your role allows) approve, hand over and record returns, all from Telegram, and you get every notification the site emails you as a Telegram message too. This guide is for the people who use it. The design is in `backend/apps/telegram/AGENTS.md`; the operator's guide is `deploy/gcp/README.md`, section 16 ("Telegram bot"). The bot can be hosted in two ways, on Telegram Serverless or as a webhook from Telegram straight to the site (section 17); what you see and do is the same in both.
 
 **The bot only talks to people who have linked their account.** Anyone else who writes to it gets a few words telling them to link, and nothing else. It does nothing in group chats.
 

@@ -1,5 +1,12 @@
 # Logistics Tracker: the Telegram bot (`telegram-bot/`)
 
+> **This is one of two ways to host the bot.** The other is a **webhook straight to the site**: Telegram posts every
+> update to `POST /api/telegram/webhook`, and the site sends the replies itself, so there is no relay, no
+> Telegram Serverless and nothing to deploy to Telegram. If you choose that, you do not need this folder: read
+> `deploy/gcp/README.md`, section 17. A bot has one webhook at a time, so the two are alternatives. The site's
+> `python manage.py telegram_webhook set` **replaces** the webhook this folder manages, and `npx tgcloud webhook sync`
+> (below) is the way back to Serverless.
+
 The bot's code, which runs on [Telegram Serverless](https://core.telegram.org/bots/serverless): JavaScript that Telegram
 itself hosts, so there is no server to run for the bot. It is a **relay**. It sends what people write to the bot in
 a private chat to the Logistics Tracker's gateway (`POST /api/telegram/gateway`) and does the few things the site
@@ -42,7 +49,7 @@ npx tgcloud webhook    # must say "in sync with your deployed handlers"
 ```
 
 `webhook` shows where Telegram delivers updates and whether the update types it delivers (`message`, `callback_query`,
-`my_chat_member`) are exactly the handlers that are deployed. If it says out of sync, `npx tgcloud webhook sync` fixes it.
+`my_chat_member`) are exactly the handlers that are deployed. If it says out of sync, `npx tgcloud webhook sync` fixes it. It is also the way back from the site's own webhook (the note at the top): after `telegram_webhook set` the bot's webhook is the site's, and `webhook sync` is what points it at the deployed handlers again. (That has not been run, as no `tgcloud` command has: see the end of this file.)
 
 In CI there is no `login`: the CLI reads the token from the environment variable `TGCLOUD_TOKEN` instead (and it
 overrides a saved one). See "Deploying from GitHub Actions", below.

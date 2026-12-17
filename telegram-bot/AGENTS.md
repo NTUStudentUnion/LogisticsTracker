@@ -1,5 +1,13 @@
 # Telegram bot (`telegram-bot/`)
 
+> **This relay is one of two ways to host the bot.** The other, added on 17 Dec 2026, is a **webhook straight to the
+> site** (`POST /api/telegram/webhook`): Telegram posts to the site, which sends the replies itself, so it needs no relay
+> and nothing in this folder. A bot has one webhook at a time, so the two are alternatives. Read
+> `backend/apps/telegram/AGENTS.md`, "Webhook mode", and `deploy/gcp/README.md`, section 17, for that way. Two things touch
+> this folder: the site's `replies.py` carries a **port of rule 4 below** (the whitelist of what the site may make the
+> bot say), so a change to that rule is a change in both places; and `telegram_webhook set` replaces the webhook this
+> folder's `tgcloud webhook` manages (`npx tgcloud webhook sync` puts it back). Nothing else here changes.
+
 Orientation for coding agents (and people) working in this folder. The operator's guide (set-up, deploying, rotating
 the secret) is [`README.md`](README.md). The site's side of the contract is `backend/apps/telegram/AGENTS.md`, "The
 gateway". Keep all three equal: a change to the request, the response or a status is a change to both sides, in

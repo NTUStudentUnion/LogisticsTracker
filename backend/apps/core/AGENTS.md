@@ -182,9 +182,11 @@ worker of eight threads with a pool of two, `pool_settings.py` and `pool_urls.py
   ask the database; (4) each workload is given only the secrets it uses (`secrets.tf`'s `web_`, `migrate_` and
   `worker_secret_names`: the Microsoft sign-in certificate reaches only the web service, because `apps/accounts/microsoft.py`
   is its one reader, and the SMTP password only the worker, because only `run_worker` calls delivery; likewise the Telegram
-  bot token only the worker (`apps/telegram/botapi.py` is read only through the outbox, which only `run_worker` calls) and
-  the Telegram gateway and login secrets only the web service, read by the `_telegram_secret("NAME", n)` helper pattern in
-  `settings.py`), and the service and the jobs run as the accounts those lists assume, and (5) the bot-username rule in
+  bot token the worker's, and the web service's only with `telegram_webhook_enabled` (`apps/telegram/botapi.py` is read
+  only through the outbox, which only `run_worker` calls, the webhook's replies, which only `webhook.py` reaches, and the
+  operator's `telegram_webhook` command, which no Terraform file runs as a job) and the Telegram gateway, webhook and
+  login secrets only the web service (the webhook's only with that switch, and read by `webhook.py` alone), read by the
+  `_telegram_secret("NAME", n)` helper pattern in `settings.py`, both cases of the switch held to the lists), and the service and the jobs run as the accounts those lists assume, and (5) the bot-username rule in
   `variables.tf` is `_TELEGRAM_USERNAME` in `settings.py` word for word. Checked by mutation (the liveness default back to `/`, a workflow reading an unprinted
   variable, Terraform setting a name nothing reads, the code reading a new variable nobody provides: each fails).
   It cannot show that Google accepts any of it, only that the hand-written parts have not drifted apart.
