@@ -446,6 +446,23 @@ def cmd_request(account: TelegramAccount, argument: str, reply: Reply) -> None:
     flows.start_request(account, reply)
 
 
+# The list Telegram offers when someone types "/" (`telegram_webhook commands set` sends it).
+# Each name is a command in COMMANDS: a test holds the two in step, and checks the lengths allowed.
+BOT_COMMANDS: tuple[tuple[str, str], ...] = (
+    ("menu", "Show the menu, with buttons"),
+    ("loans", "Your open loans"),
+    ("loan", "One loan, for example /loan LN-00001"),
+    ("storage", "Open storage requests"),
+    ("stored", "What is in the store room"),
+    ("find", "Look for equipment, for example /find table"),
+    ("dashboard", "What needs attention"),
+    ("request", "Ask for equipment or storage"),
+    ("me", "Who I think you are"),
+    ("cancel", "Stop what you were doing"),
+    ("unlink", "Disconnect this Telegram account"),
+    ("help", "What I can do"),
+)
+
 COMMANDS: dict[str, Command] = {
     "/start": cmd_help,
     "/help": cmd_help,

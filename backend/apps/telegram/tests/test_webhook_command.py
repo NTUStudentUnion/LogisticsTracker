@@ -16,7 +16,7 @@ import responses
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from apps.telegram import updates, webhook
+from apps.telegram import dispatch, updates, webhook
 
 from .conftest import BOT_API, BOT_TOKEN, WEBHOOK, WEBHOOK_SECRET
 
@@ -375,3 +375,47 @@ class TestTheUpdateTypes:
             },
         }
         assert updates.parse({"update_id": 1, **samples[kind]}) is not None
+
+
+class TestCommands:
+    """`commands set` tells Telegram the menu for private chats; `commands show` reads it back."""
+
+    @pytest.fixture
+    def menu(self, run):
+        run.rsps.add(responses.POST, BOT_API + "setMyCommands", json={"ok": True, "result": True})
+        run.rsps.add(responses.POST, BOT_API + "getMyCommands", json={"ok": True, "result": []})
+        return run
+
+    def test_set_sends_the_menu_for_private_chats(self, menu):
+        menu("commands", "set")
+        assert menu.error is None
+        ((method, body),) = menu.calls
+        assert method == "setMyCommands"
+        assert body["scope"] == {"type": "all_private_chats"}
+        assert [c["command"] for c in body["commands"]] == [n for n, _ in dispatch.BOT_COMMANDS]
+        assert "Set 12 commands" in menu.printed
+
+    def test_it_touches_no_webhook(self, menu):
+        menu("commands", "set")
+        assert all(method not in ("setWebhook", "deleteWebhook") for method, _ in menu.calls)
+
+    def test_show_reads_the_menu_back(self, menu):
+        menu.rsps.replace(
+            responses.POST,
+            BOT_API + "getMyCommands",
+            json={"ok": True, "result": [{"command": "loans", "description": "Your open loans"}]},
+        )
+        menu("commands", "show")
+        assert menu.calls == [("getMyCommands", {"scope": {"type": "all_private_chats"}})]
+        assert "/loans  Your open loans" in menu.printed
+
+    def test_show_says_so_when_there_is_no_menu(self, menu):
+        menu("commands", "show")
+        assert "offers no commands" in menu.printed
+
+    def test_the_menu_is_the_commands_the_bot_has_and_telegrams_lengths(self):
+        names = [name for name, _ in dispatch.BOT_COMMANDS]
+        assert set(names) == {c[1:] for c in dispatch.COMMANDS} - {"start", "link", "entry"}
+        for name, text in dispatch.BOT_COMMANDS:
+            assert re.fullmatch(r"[a-z0-9_]{1,32}", name), name  # Telegram's rule for a command
+            assert 3 <= len(text) <= 256, text  # Telegram's rule for a description

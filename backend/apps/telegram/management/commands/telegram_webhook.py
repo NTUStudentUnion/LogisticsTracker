@@ -3,6 +3,7 @@
     python manage.py telegram_webhook set [--drop-pending] [--max-connections N] [--allow-http]
     python manage.py telegram_webhook info
     python manage.py telegram_webhook delete [--drop-pending]
+    python manage.py telegram_webhook commands set|show
 
 **Run it from the operator's side**: from your own machine or a one-off container with
 `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` and `PUBLIC_BASE_URL` in its environment (the same
@@ -15,6 +16,11 @@ the site checks it), only the update types the bot handles, and a small number o
 connections. **A bot has one webhook at a time**: this replaces the one Telegram Serverless manages,
 and `npx tgcloud webhook sync` (`telegram-bot/README.md`) puts that one back.
 
+`commands set` tells Telegram the list of commands it shows when someone types `/`
+(`dispatch.BOT_COMMANDS`, for private chats; it touches no webhook), and `commands show` reads that
+list back. It is here, with the other calls that need the token, so no further module may call the
+Bot API.
+
 Nothing printed or raised here holds the bot token or the secret: a failure says what Telegram
 answered (its error code and description) and what to check.
 """
@@ -26,11 +32,13 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.telegram import botapi, webhook
+from apps.telegram import botapi, dispatch, webhook
 from apps.telegram.logfilters import redact
 from apps.telegram.util import is_number
 
 DEFAULT_MAX_CONNECTIONS = 4
+# The commands are the same for everyone who writes privately to the bot; groups get none.
+PRIVATE_CHATS = {"type": "all_private_chats"}
 GO_BACK = (
     "To give the bot back to Telegram Serverless run `npx tgcloud webhook sync` "
     "(telegram-bot/README.md)."
@@ -93,6 +101,11 @@ class Command(BaseCommand):
             "only to https: this is for a tunnel in development).",
         )
         actions.add_parser("info", help="Show where Telegram sends this bot's updates.")
+        commands = actions.add_parser(
+            "commands",
+            help="Set, or show, the list of commands Telegram offers when someone types '/'.",
+        )
+        commands.add_argument("how", choices=["set", "show"])
         delete = actions.add_parser(
             "delete", help="Remove the bot's webhook (the bot receives nothing afterwards)."
         )
@@ -131,6 +144,34 @@ class Command(BaseCommand):
 
     def _say(self, line: str = "") -> None:
         self.stdout.write(redact(line))
+
+    # --- commands --------------------------------------------------------------------------------
+    def _commands(self, how: str, **_):
+        if how == "show":
+            listed = self._telegram("getMyCommands", {"scope": PRIVATE_CHATS})
+            if not isinstance(listed, list) or not listed:
+                return self._say("Telegram offers no commands to private chats.")
+            self._say(f"Telegram offers {len(listed)} commands to private chats:")
+            for item in listed:
+                if isinstance(item, dict):
+                    self._say(
+                        f"/{_clean(item.get('command'), 40)}  {_clean(item.get('description'))}"
+                    )
+            return None
+        self._telegram(
+            "setMyCommands",
+            {
+                "commands": [
+                    {"command": name, "description": text} for name, text in dispatch.BOT_COMMANDS
+                ],
+                "scope": PRIVATE_CHATS,
+            },
+        )
+        self._say(
+            f"Set {len(dispatch.BOT_COMMANDS)} commands for private chats. "
+            "Telegram shows them when someone types /."
+        )
+        return None
 
     # --- set -------------------------------------------------------------------------------------
     def _set(self, *, max_connections: int, drop_pending: bool, allow_http: bool, **_):

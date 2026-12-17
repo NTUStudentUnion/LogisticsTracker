@@ -1565,7 +1565,8 @@ code, its address and secret, and the check of the relay) are **not** done here.
    the site's (run `set` again with the value that is in Secret Manager now); `503` (with "has no secret configured" or
    "has no bot token to answer with" in the log) that the web service has a placeholder or does not have the secret at
    all, which is `telegram_webhook_enabled = false` or a revision created before step 3.
-7. **Try linking.** As in section 16, step 10: link your own account on **My profile**, then make something that sends
+7. **The command list.** Telegram shows the list of commands when someone types `/` only once it is set, and it keeps the list it was given: a release that changes `dispatch.BOT_COMMANDS` does not change it by itself. From your own side, with `TELEGRAM_BOT_TOKEN` in the environment as in step 5 (and no webhook secret), run `python manage.py telegram_webhook commands set` after such a release. `commands show` reads the list back. It touches no webhook.
+8. **Try linking.** As in section 16, step 10: link your own account on **My profile**, then make something that sends
    a notification and look for it in Telegram.
 
 ### Switching between Serverless and the webhook
