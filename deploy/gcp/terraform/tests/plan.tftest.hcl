@@ -346,7 +346,7 @@ run "each_workload_gets_only_the_secrets_it_uses" {
 
   assert {
     condition     = toset([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE", "TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS", "TELEGRAM_OIDC_CLIENT_SECRET"])
-    error_message = "The web service gets SECRET_KEY, DB_PASSWORD, the Microsoft sign-in certificate and the Telegram gateway, previous gateway and login secrets as secret references, and neither the SMTP password nor the Telegram bot token: it queues mail and Telegram messages and never sends them."
+    error_message = "By default (telegram_webhook_enabled is false) the web service gets SECRET_KEY, DB_PASSWORD, the Microsoft sign-in certificate and the Telegram gateway, previous gateway and login secrets as secret references, and neither the SMTP password, the Telegram bot token nor a webhook secret: it queues mail and Telegram messages and never sends them."
   }
 
   assert {
@@ -356,7 +356,7 @@ run "each_workload_gets_only_the_secrets_it_uses" {
 
   assert {
     condition     = toset([for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD", "TELEGRAM_BOT_TOKEN"])
-    error_message = "The worker job gets SECRET_KEY, DB_PASSWORD, the SMTP password and the Telegram bot token, and neither the Microsoft sign-in certificate nor the Telegram gateway and login secrets: it sends mail and Telegram messages, signs nobody in and answers no bot."
+    error_message = "The worker job gets SECRET_KEY, DB_PASSWORD, the SMTP password and the Telegram bot token, and neither the Microsoft sign-in certificate nor the Telegram gateway, webhook and login secrets: it sends mail and Telegram messages, signs nobody in and answers no bot."
   }
 
   # No secret is also given as a plain value, by any workload.
@@ -372,12 +372,12 @@ run "each_workload_gets_only_the_secrets_it_uses" {
 
   assert {
     condition     = toset(keys(google_secret_manager_secret_iam_member.runtime_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE", "TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS", "TELEGRAM_OIDC_CLIENT_SECRET"]) && toset([for m in google_secret_manager_secret_iam_member.runtime_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-run@demo-project.iam.gserviceaccount.com"])
-    error_message = "The web service's account may read exactly its six secrets, and neither the SMTP password nor the Telegram bot token."
+    error_message = "By default the web service's account may read exactly its six secrets, and neither the SMTP password, the Telegram bot token nor a webhook secret."
   }
 
   assert {
     condition     = toset(keys(google_secret_manager_secret_iam_member.jobs_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD", "TELEGRAM_BOT_TOKEN"]) && toset([for m in google_secret_manager_secret_iam_member.jobs_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"])
-    error_message = "The jobs' account may read exactly its four secrets, and neither the Microsoft sign-in certificate nor the Telegram gateway and login secrets."
+    error_message = "The jobs' account may read exactly its four secrets, and neither the Microsoft sign-in certificate nor the Telegram gateway, webhook and login secrets."
   }
 
   assert {
@@ -638,9 +638,11 @@ run "repository_id_and_branch_only" {
 }
 
 # --- The Telegram bot ---------------------------------------------------------------------------------
-# Four plain settings for every workload, and four secrets that are empty containers, each given to one
-# kind of workload only (which workload gets which is also asserted, as sets, in
-# each_workload_gets_only_the_secrets_it_uses above).
+# Four plain settings for every workload, and six secrets that are empty containers, each given only to the
+# workloads that read it (which workload gets which is also asserted, as sets, in
+# each_workload_gets_only_the_secrets_it_uses above). One variable, telegram_webhook_enabled, changes what the
+# WEB SERVICE alone is given: with it false (the default) the web service holds none of the webhook secrets
+# nor the bot token, with it true exactly those three more. The two jobs are the same either way.
 
 run "the_telegram_bot_is_off_by_default_in_every_workload" {
   command = plan
@@ -673,29 +675,31 @@ run "the_telegram_secrets_are_empty_containers_that_start_with_a_public_placehol
     condition = (
       google_secret_manager_secret.telegram_gateway_secret.secret_id == "logistics-tracker-telegram-gateway-secret"
       && google_secret_manager_secret.telegram_gateway_secret_previous.secret_id == "logistics-tracker-telegram-gateway-secret-previous"
+      && google_secret_manager_secret.telegram_webhook_secret.secret_id == "logistics-tracker-telegram-webhook-secret"
+      && google_secret_manager_secret.telegram_webhook_secret_previous.secret_id == "logistics-tracker-telegram-webhook-secret-previous"
       && google_secret_manager_secret.telegram_oidc_client_secret.secret_id == "logistics-tracker-telegram-oidc-client-secret"
       && google_secret_manager_secret.telegram_bot_token.secret_id == "logistics-tracker-telegram-bot-token"
     )
-    error_message = "The four Telegram secrets are called NAME-telegram-gateway-secret, ...-gateway-secret-previous, ...-oidc-client-secret and ...-bot-token."
+    error_message = "The six Telegram secrets are called NAME-telegram-gateway-secret, ...-gateway-secret-previous, ...-webhook-secret, ...-webhook-secret-previous, ...-oidc-client-secret and ...-bot-token."
   }
 
   assert {
     condition = (
-      toset(keys(google_secret_manager_secret_version.telegram_placeholder)) == toset(["TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS", "TELEGRAM_OIDC_CLIENT_SECRET", "TELEGRAM_BOT_TOKEN"])
+      toset(keys(google_secret_manager_secret_version.telegram_placeholder)) == toset(["TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS", "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_WEBHOOK_SECRET_PREVIOUS", "TELEGRAM_OIDC_CLIENT_SECRET", "TELEGRAM_BOT_TOKEN"])
       && alltrue([for v in values(google_secret_manager_secret_version.telegram_placeholder) : nonsensitive(v.secret_data) == "placeholder-not-a-secret-add-the-real-value-with-gcloud-secrets-versions-add"])
     )
-    error_message = "Each of the four gets one placeholder version, the exact public text the application reads as not set (backend/config/settings.py, _SECRET_PLACEHOLDER), so that a revision can start before the real values exist."
+    error_message = "Each of the six gets one placeholder version, the exact public text the application reads as not set (backend/config/settings.py, _SECRET_PLACEHOLDER), so that a revision can start before the real values exist, with the webhook on or off."
   }
 
-  # Abandoned, not deleted, when the switch is turned off: some of the four never get a real value, and a
+  # Abandoned, not deleted, when the switch is turned off: some of the six never get a real value, and a
   # secret with no version stops the service starting.
   assert {
     condition     = alltrue([for v in values(google_secret_manager_secret_version.telegram_placeholder) : v.deletion_policy == "ABANDON"])
-    error_message = "The Telegram placeholders must be ABANDONED, not deleted, when telegram_secret_placeholder is turned off: the login client secret and the previous gateway secret may never hold anything else."
+    error_message = "The Telegram placeholders must be ABANDONED, not deleted, when telegram_secret_placeholder is turned off: the login client secret, the webhook secrets (while the bot runs on Serverless) and the previous secrets may never hold anything else."
   }
 
   assert {
-    condition     = !contains(keys(local.plain_env), "TELEGRAM_GATEWAY_SECRET") && !contains(keys(local.plain_env), "TELEGRAM_BOT_TOKEN") && !contains(keys(local.plain_env), "TELEGRAM_OIDC_CLIENT_SECRET") && !contains(keys(local.plain_env), "TELEGRAM_GATEWAY_SECRET_PREVIOUS")
+    condition     = !contains(keys(local.plain_env), "TELEGRAM_GATEWAY_SECRET") && !contains(keys(local.plain_env), "TELEGRAM_BOT_TOKEN") && !contains(keys(local.plain_env), "TELEGRAM_OIDC_CLIENT_SECRET") && !contains(keys(local.plain_env), "TELEGRAM_GATEWAY_SECRET_PREVIOUS") && !contains(keys(local.plain_env), "TELEGRAM_WEBHOOK_SECRET") && !contains(keys(local.plain_env), "TELEGRAM_WEBHOOK_SECRET_PREVIOUS")
     error_message = "A Telegram secret is only ever a secret reference, never a plain value."
   }
 }
@@ -713,8 +717,8 @@ run "the_telegram_placeholders_are_left_alone_when_the_switch_is_off" {
   }
 
   assert {
-    condition     = length(google_secret_manager_secret.telegram_bot_token.secret_id) > 0 && length(local.telegram_secrets) == 4
-    error_message = "The four containers stay when the switch is off."
+    condition     = length(google_secret_manager_secret.telegram_bot_token.secret_id) > 0 && length(local.telegram_secrets) == 6
+    error_message = "The six containers stay when the switch is off."
   }
 }
 
@@ -775,8 +779,9 @@ run "each_telegram_secret_reaches_only_the_workload_that_uses_it" {
     error_message = "The worker job reads the bot token, at the version latest."
   }
 
-  # And nobody else: the token that can send messages as the bot is never in the workload the internet reaches,
-  # and a job never holds the secret that proves an update came from Telegram.
+  # And nobody else, with the webhook off (the default): the token that can send messages as the bot is never
+  # in the workload the internet reaches, and a job never holds the secret that proves an update came from
+  # Telegram.
   assert {
     condition = (
       !contains([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name], "TELEGRAM_BOT_TOKEN")
@@ -787,7 +792,7 @@ run "each_telegram_secret_reaches_only_the_workload_that_uses_it" {
       && !contains([for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.name], "TELEGRAM_GATEWAY_SECRET")
       && !contains([for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.name], "TELEGRAM_OIDC_CLIENT_SECRET")
     )
-    error_message = "The bot token reaches the worker only (not the web service or the migrate job), and the gateway and login secrets reach the web service only."
+    error_message = "By default the bot token reaches the worker only (not the web service or the migrate job), and the gateway and login secrets reach the web service only."
   }
 
   # The grants follow, secret by secret: what a compromised container could read through the API.
@@ -801,8 +806,133 @@ run "each_telegram_secret_reaches_only_the_workload_that_uses_it" {
       && !contains(keys(google_secret_manager_secret_iam_member.jobs_accessor), "TELEGRAM_GATEWAY_SECRET_PREVIOUS")
       && !contains(keys(google_secret_manager_secret_iam_member.jobs_accessor), "TELEGRAM_OIDC_CLIENT_SECRET")
     )
-    error_message = "Only the jobs' account may read the bot token, and only the web service's account the gateway, previous gateway and login secrets."
+    error_message = "By default only the jobs' account may read the bot token, and only the web service's account the gateway, previous gateway and login secrets."
   }
+}
+
+# --- The webhook (telegram_webhook_enabled) -------------------------------------------------------------------
+# A second way to host the bot: Telegram posts to the site, and the site sends the replies, so the web service
+# needs the bot token and the webhook secrets. Off by default, and then NOTHING changes for the web service.
+
+run "with_the_webhook_off_the_web_service_holds_no_webhook_secret_and_no_bot_token" {
+  command = plan
+
+  # The default, written out: the variable is false and the bot is on, which is the Serverless set-up.
+  variables {
+    telegram_enabled         = true
+    telegram_bot_username    = "NTUSULogisticsBot"
+    telegram_webhook_enabled = false
+  }
+
+  assert {
+    condition = (
+      !contains([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name], "TELEGRAM_WEBHOOK_SECRET")
+      && !contains([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name], "TELEGRAM_WEBHOOK_SECRET_PREVIOUS")
+      && !contains([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name], "TELEGRAM_BOT_TOKEN")
+      && !contains(keys(google_secret_manager_secret_iam_member.runtime_accessor), "TELEGRAM_WEBHOOK_SECRET")
+      && !contains(keys(google_secret_manager_secret_iam_member.runtime_accessor), "TELEGRAM_WEBHOOK_SECRET_PREVIOUS")
+      && !contains(keys(google_secret_manager_secret_iam_member.runtime_accessor), "TELEGRAM_BOT_TOKEN")
+    )
+    error_message = "With telegram_webhook_enabled false the web service is given none of TELEGRAM_WEBHOOK_SECRET, TELEGRAM_WEBHOOK_SECRET_PREVIOUS and TELEGRAM_BOT_TOKEN, and its account may read none of them, even with the bot on."
+  }
+
+  # The containers and their placeholders exist anyway, so that switching the mode on is one variable.
+  assert {
+    condition = (
+      length(google_secret_manager_secret.telegram_webhook_secret.secret_id) > 0
+      && length(google_secret_manager_secret.telegram_webhook_secret_previous.secret_id) > 0
+      && contains(keys(google_secret_manager_secret_version.telegram_placeholder), "TELEGRAM_WEBHOOK_SECRET")
+      && contains(keys(google_secret_manager_secret_version.telegram_placeholder), "TELEGRAM_WEBHOOK_SECRET_PREVIOUS")
+    )
+    error_message = "The two webhook secrets exist, each with its placeholder, whether or not the webhook is on."
+  }
+}
+
+run "with_the_webhook_on_only_the_web_service_gains_the_three_secrets" {
+  command = plan
+
+  variables {
+    telegram_enabled         = true
+    telegram_bot_username    = "NTUSULogisticsBot"
+    telegram_webhook_enabled = true
+  }
+
+  # The web service: the six it always has, plus exactly the webhook secret, its previous value and the bot token.
+  assert {
+    condition = toset([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset([
+      "SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE",
+      "TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS", "TELEGRAM_OIDC_CLIENT_SECRET",
+      "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_WEBHOOK_SECRET_PREVIOUS", "TELEGRAM_BOT_TOKEN",
+    ])
+    error_message = "With telegram_webhook_enabled the web service gets its six secrets and exactly three more: TELEGRAM_WEBHOOK_SECRET, TELEGRAM_WEBHOOK_SECRET_PREVIOUS and TELEGRAM_BOT_TOKEN (and not the SMTP password)."
+  }
+
+  assert {
+    condition = (
+      [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value_source[0].secret_key_ref[0].secret if e.name == "TELEGRAM_WEBHOOK_SECRET"] == ["logistics-tracker-telegram-webhook-secret"]
+      && [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value_source[0].secret_key_ref[0].secret if e.name == "TELEGRAM_WEBHOOK_SECRET_PREVIOUS"] == ["logistics-tracker-telegram-webhook-secret-previous"]
+      && [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value_source[0].secret_key_ref[0].secret if e.name == "TELEGRAM_BOT_TOKEN"] == ["logistics-tracker-telegram-bot-token"]
+      && [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value_source[0].secret_key_ref[0].version if e.name == "TELEGRAM_WEBHOOK_SECRET"] == ["latest"]
+      && [for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.value_source[0].secret_key_ref[0].version if e.name == "TELEGRAM_BOT_TOKEN"] == ["latest"]
+    )
+    error_message = "The web service reads the webhook secret, its previous value and the bot token, each at the version latest."
+  }
+
+  # The web service's account may read exactly those nine (the grants follow the environment).
+  assert {
+    condition = (
+      toset(keys(google_secret_manager_secret_iam_member.runtime_accessor)) == toset([
+        "SECRET_KEY", "DB_PASSWORD", "MS_CLIENT_CERTIFICATE",
+        "TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS", "TELEGRAM_OIDC_CLIENT_SECRET",
+        "TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_WEBHOOK_SECRET_PREVIOUS", "TELEGRAM_BOT_TOKEN",
+      ])
+      && toset([for m in google_secret_manager_secret_iam_member.runtime_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-run@demo-project.iam.gserviceaccount.com"])
+      && google_secret_manager_secret_iam_member.runtime_accessor["TELEGRAM_BOT_TOKEN"].role == "roles/secretmanager.secretAccessor"
+    )
+    error_message = "With the webhook the web service's account may read its six secrets and the webhook secret, its previous value and the bot token: nine, and nothing else."
+  }
+
+  # The jobs are unchanged: migrate holds two, the worker four (the bot token among them, as always), and
+  # neither job, nor the jobs' account, ever holds a webhook secret.
+  assert {
+    condition = (
+      toset([for e in google_cloud_run_v2_job.migrate.template[0].template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD"])
+      && toset([for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.name if length(e.value_source) > 0]) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD", "TELEGRAM_BOT_TOKEN"])
+      && toset(keys(google_secret_manager_secret_iam_member.jobs_accessor)) == toset(["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD", "TELEGRAM_BOT_TOKEN"])
+      && toset([for m in google_secret_manager_secret_iam_member.jobs_accessor : m.member]) == toset(["serviceAccount:logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"])
+    )
+    error_message = "The webhook changes nothing for the jobs: the migrate job still holds two secrets and the worker still four, with the bot token, and the jobs' account may read the same four."
+  }
+
+  # Where the bot token is in the worker, it stays the same reference as before.
+  assert {
+    condition = (
+      [for e in google_cloud_run_v2_job.worker.template[0].template[0].containers[0].env : e.value_source[0].secret_key_ref[0].secret if e.name == "TELEGRAM_BOT_TOKEN"] == ["logistics-tracker-telegram-bot-token"]
+      && google_secret_manager_secret_iam_member.jobs_accessor["TELEGRAM_BOT_TOKEN"].member == "serviceAccount:logistics-tracker-jobs@demo-project.iam.gserviceaccount.com"
+    )
+    error_message = "The worker job still reads the bot token, and the jobs' account may still read it."
+  }
+
+  # And a webhook secret is never a plain value, nor a setting of the jobs: the switch adds no plain variable.
+  assert {
+    condition = (
+      length([for name in keys(local.web_env) : name if strcontains(name, "WEBHOOK")]) == 0
+      && length([for name in keys(local.plain_env) : name if strcontains(name, "WEBHOOK")]) == 0
+      && !contains(keys(local.web_env), "TELEGRAM_BOT_TOKEN")
+      && local.web_env.TELEGRAM_ENABLED == "true"
+    )
+    error_message = "The webhook switch adds no plain environment variable: the three secrets are secret references only, and TELEGRAM_ENABLED is still what turns the bot on."
+  }
+}
+
+run "the_webhook_cannot_be_turned_on_without_the_bot" {
+  command = plan
+
+  variables {
+    telegram_webhook_enabled = true
+  }
+
+  expect_failures = [var.telegram_webhook_enabled]
 }
 
 run "the_telegram_addresses_are_printed_for_botfather_and_the_bot" {
@@ -815,6 +945,16 @@ run "the_telegram_addresses_are_printed_for_botfather_and_the_bot" {
   assert {
     condition     = output.telegram_login_redirect_uri == "https://logistics.example.edu.sg/api/auth/telegram/callback" && output.telegram_gateway_url == "https://logistics.example.edu.sg/api/telegram/gateway"
     error_message = "The login callback and the gateway address follow the public address (PUBLIC_BASE_URL)."
+  }
+
+  assert {
+    condition     = output.telegram_webhook_url == "https://logistics.example.edu.sg/api/telegram/webhook"
+    error_message = "The webhook address (what `telegram_webhook set` registers) follows the public address too: PUBLIC_BASE_URL plus /api/telegram/webhook."
+  }
+
+  assert {
+    condition     = output.secret_ids.telegram_webhook_secret == "logistics-tracker-telegram-webhook-secret" && output.secret_ids.telegram_webhook_secret_previous == "logistics-tracker-telegram-webhook-secret-previous" && length(output.secret_ids) == 10
+    error_message = "The secret_ids output names the webhook secret and its previous value, among the ten secrets."
   }
 }
 

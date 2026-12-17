@@ -115,7 +115,7 @@ variable "microsoft_certificate_placeholder" {
 }
 
 variable "telegram_secret_placeholder" {
-  description = "Put a placeholder in the first version of each of the four Telegram secrets (the gateway secret, its previous value, the Telegram login client secret and the bot token), for the same reason as smtp_secret_placeholder: a revision cannot reference a secret that has no versions. The placeholder is public text that the application reads as \"not set\". Add the real values with `gcloud secrets versions add`. Unlike the other two switches, turning this off never deletes a version (the placeholders are abandoned, not destroyed), because some of these secrets legitimately never get a real value (the login client secret when Telegram login is not used, the previous gateway secret outside a rotation): it only stops Terraform managing the placeholders, which is what keeps it from ever putting one back as the newest version. So it is safe to set to false at any time after the first apply."
+  description = "Put a placeholder in the first version of each of the six Telegram secrets (the gateway secret, its previous value, the webhook secret, its previous value, the Telegram login client secret and the bot token), for the same reason as smtp_secret_placeholder: a revision cannot reference a secret that has no versions. The placeholder is public text that the application reads as \"not set\". Add the real values with `gcloud secrets versions add`. Unlike the other two switches, turning this off never deletes a version (the placeholders are abandoned, not destroyed), because some of these secrets legitimately never get a real value (the login client secret when Telegram login is not used, the two webhook secrets when the bot runs on Serverless, the two previous values outside a rotation): it only stops Terraform managing the placeholders, which is what keeps it from ever putting one back as the newest version. So it is safe to set to false at any time after the first apply."
   type        = bool
   default     = true
 }
@@ -358,11 +358,12 @@ variable "mcp_rate_limit_per_minute" {
   }
 }
 
-# The Telegram bot (apps/telegram, telegram-bot/). Its four secrets are Secret Manager containers filled by
-# hand (secrets.tf); these are the plain settings, given to all three workloads.
+# The Telegram bot (apps/telegram, telegram-bot/). Its six secrets are Secret Manager containers filled by
+# hand (secrets.tf); these are the plain settings, given to all three workloads, except telegram_webhook_enabled,
+# which decides which secrets the web service is given.
 
 variable "telegram_enabled" {
-  description = "The Telegram bot's master switch (TELEGRAM_ENABLED). False (the default) answers 404 at the gateway (/api/telegram/gateway) and to the Telegram login, and queues and sends nothing to Telegram; people who have linked an account stay linked and it works again when this is true. Needs telegram_bot_username. It also needs the gateway secret (and, for notifications, the bot token) to hold real values: with a secret still on its placeholder the gateway answers 503 and notifications wait in the outbox, which the log says."
+  description = "The Telegram bot's master switch (TELEGRAM_ENABLED). False (the default) answers 404 at the gateway (/api/telegram/gateway) and to the Telegram login, and queues and sends nothing to Telegram; people who have linked an account stay linked and it works again when this is true. Needs telegram_bot_username. It also needs the gateway secret (or, with telegram_webhook_enabled, the webhook secret) and, for notifications, the bot token to hold real values: with a secret still on its placeholder the gateway answers 503 and notifications wait in the outbox, which the log says."
   type        = bool
   default     = false
 
@@ -402,6 +403,17 @@ variable "telegram_rate_limit_per_minute" {
   validation {
     condition     = var.telegram_rate_limit_per_minute >= 0 && floor(var.telegram_rate_limit_per_minute) == var.telegram_rate_limit_per_minute
     error_message = "telegram_rate_limit_per_minute must be a whole number, 0 or more."
+  }
+}
+
+variable "telegram_webhook_enabled" {
+  description = "Host the Telegram bot as a webhook straight to the site, instead of on Telegram Serverless: Telegram posts each update to POST /api/telegram/webhook (checked against the secret token it sends in the X-Telegram-Bot-Api-Secret-Token header) and the SITE sends the replies through the Bot API, so there is no relay and no third-party sandbox. THE PRICE: the web service, the one workload the internet reaches, is then given the bot token (TELEGRAM_BOT_TOKEN) as well as TELEGRAM_WEBHOOK_SECRET and TELEGRAM_WEBHOOK_SECRET_PREVIOUS, so it can send messages as the bot and re-point the webhook. False (the default) changes nothing from the Serverless set-up: the web service holds none of the three and the bot token stays in the worker job alone. This setting only decides whether the web service is given those three secrets (no job ever holds a webhook secret); telegram_enabled stays what turns the bot on and off, and this needs telegram_enabled = true. It does not register the webhook with Telegram (Terraform never holds the values): an operator runs `python manage.py telegram_webhook set` on their own side once the secrets have real values (deploy/gcp/README.md, section 17). A bot has ONE webhook at a time, so that command replaces the one Telegram Serverless manages, and `npx tgcloud webhook sync` puts it back (telegram-bot/README.md)."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.telegram_webhook_enabled || var.telegram_enabled
+    error_message = "telegram_webhook_enabled = true needs telegram_enabled = true: the webhook is only a way of hosting the bot, and telegram_enabled is what turns the bot on and off."
   }
 }
 

@@ -52,8 +52,9 @@ locals {
       MCP_ENABLED               = tostring(var.mcp_enabled)
       MCP_RATE_LIMIT_PER_MINUTE = tostring(var.mcp_rate_limit_per_minute)
 
-      # The Telegram bot's plain settings, for every workload (the secrets are in secrets.tf, each given to
-      # one kind of workload). TELEGRAM_ENABLED is always passed, so that "off" is stated and not assumed.
+      # The Telegram bot's plain settings, for every workload (the secrets are in secrets.tf, each given only
+      # to the workloads that read it; telegram_webhook_enabled changes which, for the web service alone, so it
+      # is not a plain setting). TELEGRAM_ENABLED is always passed, so that "off" is stated and not assumed.
       TELEGRAM_ENABLED               = tostring(var.telegram_enabled)
       TELEGRAM_BOT_USERNAME          = var.telegram_bot_username
       TELEGRAM_OIDC_CLIENT_ID        = var.telegram_oidc_client_id
@@ -90,10 +91,11 @@ locals {
 # gap is refused ("Permission denied on secret"), which fails the very first apply and leaves a
 # half-built service to clean up. A one-time pause after the web and jobs accounts' grants is cheaper. The
 # service and both jobs depend on it (a `depends_on` cannot read a local, so each names the same list), on
-# the secret versions their revisions read, and on the APIs being enabled. (The four Telegram placeholder
-# versions are one resource, so the service and the worker each wait for all four, not only the ones they
-# read: an ordering that costs nothing. The secrets' grants are covered by the two accessor resources below,
-# which are for_each over the same lists.)
+# the secret versions their revisions read, and on the APIs being enabled. (The six Telegram placeholder
+# versions are one resource, so the service and the worker each wait for all six, not only the ones they
+# read, and whether or not telegram_webhook_enabled gives the service the webhook ones: an ordering that costs
+# nothing. The secrets' grants are covered by the two accessor resources below, which are for_each over the
+# same lists, the web service's following telegram_webhook_enabled.)
 resource "time_sleep" "runtime_iam_propagation" {
   create_duration = "60s"
 

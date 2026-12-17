@@ -51,6 +51,11 @@ output "telegram_gateway_url" {
   value       = "${local.public_base_url}/api/telegram/gateway"
 }
 
+output "telegram_webhook_url" {
+  description = "The address Telegram posts every update to when the bot is hosted as a webhook straight to the site (PUBLIC_BASE_URL plus /api/telegram/webhook), only used with telegram_webhook_enabled = true. Register it with Telegram by running `python manage.py telegram_webhook set` on your own side, with the webhook secret and the bot token in its environment: not as a Cloud Run job, so that no job holds the webhook secret (deploy/gcp/README.md, section 17). Not a secret: the endpoint answers only a request that carries the webhook secret token. Run the command again if public_base_url or custom_domain changes."
+  value       = "${local.public_base_url}/api/telegram/webhook"
+}
+
 output "allowed_hosts" {
   description = "The host names the application accepts (ALLOWED_HOSTS)."
   value       = local.allowed_hosts
@@ -128,6 +133,8 @@ output "secret_ids" {
     smtp_password                    = google_secret_manager_secret.smtp_password.secret_id
     telegram_gateway_secret          = google_secret_manager_secret.telegram_gateway_secret.secret_id
     telegram_gateway_secret_previous = google_secret_manager_secret.telegram_gateway_secret_previous.secret_id
+    telegram_webhook_secret          = google_secret_manager_secret.telegram_webhook_secret.secret_id
+    telegram_webhook_secret_previous = google_secret_manager_secret.telegram_webhook_secret_previous.secret_id
     telegram_oidc_client_secret      = google_secret_manager_secret.telegram_oidc_client_secret.secret_id
     telegram_bot_token               = google_secret_manager_secret.telegram_bot_token.secret_id
   }

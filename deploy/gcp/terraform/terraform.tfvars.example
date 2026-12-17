@@ -3,7 +3,7 @@
 # see what you could change (a test keeps this list equal to variables.tf and to README.md's tables). What is
 # not listed here is not an input: it is fixed in settings.tf (README.md, "Fixed settings"). Never put a secret
 # in this file: the ones the application is given from outside (the Microsoft sign-in certificate, the SMTP
-# password and the four Telegram values) go into Secret Manager by hand.
+# password and the Telegram values) go into Secret Manager by hand.
 
 # --- Required ---------------------------------------------------------------------------------------
 
@@ -55,13 +55,15 @@ github_repository_id = "REPOSITORY_ID" # digits only: replace this before you pl
 
 # --- The Telegram bot --------------------------------------------------------------------------------------
 
-# Off until the bot exists and its secrets are in Secret Manager (deploy/gcp/README.md, "Telegram bot", has the order).
-# None of these is a secret: the gateway secret, the bot token and the login client secret go into Secret Manager.
+# Off until the bot exists and its secrets are in Secret Manager (deploy/gcp/README.md, sections 16 and 17, has the order).
+# None of these is a secret: the gateway secret, the webhook secret, the bot token and the login client secret go
+# into Secret Manager.
 # telegram_enabled               = false   # true turns the bot on; false answers 404 at the gateway and sends nothing
 # telegram_bot_username          = "NTUSULogisticsBot"   # from @BotFather, no @, ends in "bot"; needed with telegram_enabled
 # telegram_oidc_client_id        = "1234567890"   # @BotFather, Login Widget; blank leaves Telegram login off
 # telegram_rate_limit_per_minute = 30   # updates per Telegram account per minute; 0 turns the limit off
 # telegram_secret_placeholder    = true   # a placeholder first version in each Telegram secret; safe to set false any time
+# telegram_webhook_enabled       = false   # true: a webhook straight to the site (needs telegram_enabled); the web service then holds the bot token (deploy/gcp/README.md, section 17)
 
 # --- Monitoring (off until an address is given) -------------------------------------------------------------
 

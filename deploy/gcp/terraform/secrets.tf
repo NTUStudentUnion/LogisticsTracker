@@ -20,11 +20,21 @@
 #                            the gateway secret that was in use before the current one
 #                            (TELEGRAM_GATEWAY_SECRET_PREVIOUS), still accepted so that a rotation has no gap.
 #                            Normally holds only the placeholder (which the application reads as "not set").
+#   telegram-webhook-secret  the secret token Telegram sends in the X-Telegram-Bot-Api-Secret-Token header when
+#                            the bot runs as a webhook straight to the site (TELEGRAM_WEBHOOK_SECRET). Only given
+#                            to the web service, and only with telegram_webhook_enabled. Generated and added by
+#                            hand like the gateway secret; stays a placeholder while the bot runs on Serverless.
+#   telegram-webhook-secret-previous
+#                            the webhook secret that was in use before the current one
+#                            (TELEGRAM_WEBHOOK_SECRET_PREVIOUS), still accepted so that a rotation has no gap.
+#                            Normally holds only the placeholder.
 #   telegram-oidc-client-secret
 #                            the Client Secret of "Log in with Telegram" (TELEGRAM_OIDC_CLIENT_SECRET), from
 #                            @BotFather. Added by hand; stays a placeholder if that way of linking is not used.
-#   telegram-bot-token       the Bot API token from @BotFather (TELEGRAM_BOT_TOKEN), which only the worker
-#                            uses (it pushes the notifications). Added by hand.
+#   telegram-bot-token       the Bot API token from @BotFather (TELEGRAM_BOT_TOKEN). The worker always uses it
+#                            (it pushes the notifications); the web service is given it only with
+#                            telegram_webhook_enabled, because then the site itself sends the bot's replies.
+#                            Added by hand.
 #
 # The two generated values are in Terraform's state in plain text (random_password, and the secret
 # versions that carry them), so the state bucket must be private, versioned and limited to the people
@@ -120,7 +130,7 @@ resource "google_secret_manager_secret_version" "smtp_password_placeholder" {
   secret_data = "placeholder-not-a-secret-add-the-real-value-with-gcloud-secrets-versions-add"
 }
 
-# The Telegram bot's four secrets: empty containers, for values only the operator has. Cloud Run reads each
+# The Telegram bot's six secrets: empty containers, for values only the operator has. Cloud Run reads each
 # at the version "latest" when an instance starts, so adding a version is how one is set or rotated.
 resource "google_secret_manager_secret" "telegram_gateway_secret" {
   secret_id = "${var.name}-telegram-gateway-secret"
@@ -135,6 +145,31 @@ resource "google_secret_manager_secret" "telegram_gateway_secret" {
 
 resource "google_secret_manager_secret" "telegram_gateway_secret_previous" {
   secret_id = "${var.name}-telegram-gateway-secret-previous"
+  labels    = local.labels
+
+  replication {
+    auto {}
+  }
+
+  depends_on = [google_project_service.enabled]
+}
+
+# The webhook pair exists whether or not telegram_webhook_enabled is true (the containers cost nothing, and
+# switching the mode on later is then one variable and one apply), but only the web service is ever given
+# them, and only with that variable.
+resource "google_secret_manager_secret" "telegram_webhook_secret" {
+  secret_id = "${var.name}-telegram-webhook-secret"
+  labels    = local.labels
+
+  replication {
+    auto {}
+  }
+
+  depends_on = [google_project_service.enabled]
+}
+
+resource "google_secret_manager_secret" "telegram_webhook_secret_previous" {
+  secret_id = "${var.name}-telegram-webhook-secret-previous"
   labels    = local.labels
 
   replication {
@@ -167,14 +202,14 @@ resource "google_secret_manager_secret" "telegram_bot_token" {
 }
 
 # The same placeholder, for the same reason, as for the Microsoft certificate and the SMTP password above
-# (a revision that references a secret with no versions does not start), and one switch for all four. One
+# (a revision that references a secret with no versions does not start), and one switch for all six. One
 # difference: the version is ABANDONED, not deleted, when the switch is turned off. The other two
-# placeholders go once the real value is version 2, but some of these four never get a real value (the
-# Telegram login client secret when that way of linking is not used; the previous gateway secret except
-# while a rotation is under way), and deleting the only version of a secret would stop the web service
-# starting. Abandoned, the placeholder just stays in Secret Manager as an old version beneath any real one,
-# and Terraform no longer manages it, which is all the switch is for: it can never put a placeholder back as
-# the newest version. The text is public and not a credential; the application reads anything that starts
+# placeholders go once the real value is version 2, but some of these six never get a real value (the
+# Telegram login client secret when that way of linking is not used; the two webhook secrets while the bot
+# runs on Serverless; the two previous secrets except while a rotation is under way), and deleting the only
+# version of a secret would stop the web service starting. Abandoned, the placeholder just stays in Secret
+# Manager as an old version beneath any real one, and Terraform no longer manages it, which is all the
+# switch is for: it can never put a placeholder back as the newest version. The text is public and not a credential; the application reads anything that starts
 # `placeholder-not-a-secret` as "not set" (_SECRET_PLACEHOLDER in backend/config/settings.py).
 resource "google_secret_manager_secret_version" "telegram_placeholder" {
   for_each = { for name, secret in local.telegram_secrets : name => secret if var.telegram_secret_placeholder }
@@ -193,12 +228,14 @@ locals {
     SMTP_PASSWORD                    = google_secret_manager_secret.smtp_password
     TELEGRAM_GATEWAY_SECRET          = google_secret_manager_secret.telegram_gateway_secret
     TELEGRAM_GATEWAY_SECRET_PREVIOUS = google_secret_manager_secret.telegram_gateway_secret_previous
+    TELEGRAM_WEBHOOK_SECRET          = google_secret_manager_secret.telegram_webhook_secret
+    TELEGRAM_WEBHOOK_SECRET_PREVIOUS = google_secret_manager_secret.telegram_webhook_secret_previous
     TELEGRAM_OIDC_CLIENT_SECRET      = google_secret_manager_secret.telegram_oidc_client_secret
     TELEGRAM_BOT_TOKEN               = google_secret_manager_secret.telegram_bot_token
   }
 
   # The Telegram ones, which get a placeholder version each (above): whatever is named TELEGRAM_ in the list
-  # of secrets, so that a fifth one added there cannot be left without a version.
+  # of secrets, so that a seventh one added there cannot be left without a version.
   telegram_secrets = { for name, secret in local.secrets : name => secret if startswith(name, "TELEGRAM_") }
 
   # Which workload reads which secret, worked out from the code (the test in
@@ -216,14 +253,28 @@ locals {
   #                            it is the web service that Telegram Serverless calls. Whoever holds this
   #                            secret can post an update as any linked Telegram account, which is why no job
   #                            holds it.
+  #   TELEGRAM_WEBHOOK_SECRET, TELEGRAM_WEBHOOK_SECRET_PREVIOUS
+  #                            the web service only, and only with telegram_webhook_enabled. The webhook
+  #                            endpoint (/api/telegram/webhook) is the one reader: Telegram posts the updates
+  #                            to the web service, which checks the secret token. Like the gateway secret,
+  #                            whoever holds it can post an update as any linked Telegram account, so no job
+  #                            ever holds it. Without
+  #                            telegram_webhook_enabled the web service has neither (the containers exist and
+  #                            hold the placeholder, which the application reads as "not set").
   #   TELEGRAM_OIDC_CLIENT_SECRET
   #                            the web service only. "Log in with Telegram" (apps/telegram/oidc.py) runs in
   #                            web requests (the Profile page's button and the return address).
-  #   TELEGRAM_BOT_TOKEN       the worker job only. Notifications are pushed by the worker (`run_worker`
-  #                            calls apps/telegram/outbox.py `deliver_pending`, the one caller of the Bot
-  #                            API); the web service only queues them, and the bot's replies to what people
-  #                            write are sent by the Serverless bot itself. So the one workload the
-  #                            internet reaches never holds a token that can send messages as the bot.
+  #   TELEGRAM_BOT_TOKEN       the worker job ALWAYS, and the web service ONLY with telegram_webhook_enabled.
+  #                            Notifications are pushed by the worker (`run_worker` calls
+  #                            apps/telegram/outbox.py `deliver_pending`, the Bot API's one caller there). On
+  #                            Serverless the bot's replies to what people write are sent by the Serverless
+  #                            bot itself, so the web service never needs the token and, by default, never
+  #                            holds one that can send messages as the bot. With the webhook the site itself
+  #                            sends those replies, in the request that carries the update, so the web service
+  #                            needs the token: that is the price of that mode, which is why it is a choice
+  #                            (telegram_webhook_enabled, default false) and not the default. Neither
+  #                            `migrate` nor any one-off command holds a webhook secret (the operator runs
+  #                            `telegram_webhook set` on their own side, deploy/gcp/README.md, section 17).
   #
   # None of these is checked when the application starts (settings.py defaults each to blank, and reads the
   # placeholder as blank), so no start-up check needed loosening for a workload without it: where a secret is
@@ -236,24 +287,34 @@ locals {
     "TELEGRAM_GATEWAY_SECRET_PREVIOUS",
     "TELEGRAM_OIDC_CLIENT_SECRET",
   ]
+  # What the web service is given IN ADDITION when telegram_webhook_enabled is true, and nothing otherwise.
+  # (A list of its own, so that the contract test can read what the switch adds.)
+  web_webhook_secret_names = [
+    "TELEGRAM_WEBHOOK_SECRET",
+    "TELEGRAM_WEBHOOK_SECRET_PREVIOUS",
+    "TELEGRAM_BOT_TOKEN",
+  ]
   migrate_secret_names = ["SECRET_KEY", "DB_PASSWORD"]
   worker_secret_names  = ["SECRET_KEY", "DB_PASSWORD", "SMTP_PASSWORD", "TELEGRAM_BOT_TOKEN"]
 
-  web_secrets     = { for name in local.web_secret_names : name => local.secrets[name] }
+  # Everything that follows these lists follows the switch: the web service's environment (cloud_run.tf) and
+  # the web service's account's grants (`runtime_accessor`, below) are both a `for_each` over web_secrets.
+  web_secrets     = { for name in concat(local.web_secret_names, var.telegram_webhook_enabled ? local.web_webhook_secret_names : []) : name => local.secrets[name] }
   migrate_secrets = { for name in local.migrate_secret_names : name => local.secrets[name] }
   worker_secrets  = { for name in local.worker_secret_names : name => local.secrets[name] }
 
   # What the jobs' account may read: the union of its two jobs' secrets. (Both jobs run as it, so the
   # migrate job's container could read the SMTP password and the Telegram bot token through the API
   # although it is given neither; the migrate job is not reachable from the internet, and a separate
-  # account for it would buy little.)
+  # account for it would buy little. The account holds no webhook secret at all, in either mode.)
   jobs_secrets = merge(local.migrate_secrets, local.worker_secrets)
 }
 
 # Two accounts read the secrets, each only its own, and the role is granted on each secret, not on the
-# project: the web service's account reads six (not the SMTP password, and not the Telegram bot token) and
-# the jobs' account reads four (not the Microsoft sign-in certificate, and none of the gateway or Telegram
-# login secrets). The pipeline's account holds no secret access at all.
+# project: the web service's account reads six (not the SMTP password, and not the Telegram bot token or either
+# webhook secret), or nine with telegram_webhook_enabled (those three added), and the jobs' account reads
+# four (not the Microsoft sign-in certificate, and none of the gateway, webhook or Telegram login secrets).
+# The pipeline's account holds no secret access at all.
 resource "google_secret_manager_secret_iam_member" "runtime_accessor" {
   for_each = local.web_secrets
 

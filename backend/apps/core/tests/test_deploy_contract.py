@@ -189,6 +189,34 @@ def secret_names(workload: str) -> set[str]:
     return set(re.findall(r'"([A-Z][A-Z0-9_]+)"', match.group(1)))
 
 
+def web_secrets_given(webhook_enabled: bool) -> set[str]:
+    """What the web service is given, with `telegram_webhook_enabled` true or false.
+
+    secrets.tf builds `local.web_secrets` as `concat(web_secret_names, var.telegram_webhook_enabled
+    ? web_webhook_secret_names : [])`: the always list plus, only with the switch, the webhook
+    secrets and the bot token. The expression's shape is checked as written, so a different way of
+    building it fails here and is not silently read as the old one; each case is then worked out
+    from the two lists.
+    """
+    text = read(TERRAFORM / "secrets.tf")
+    comprehension = (
+        r"^  web_secrets\s*=\s*\{ for name in (.*?) : name => local\.secrets\[name\] \}$"
+    )
+    match = re.search(comprehension, text, re.M)
+    assert match, "secrets.tf no longer builds local.web_secrets in this way: update this test"
+    expected = (
+        r"concat\(local\.web_secret_names, "
+        r"var\.telegram_webhook_enabled \? local\.web_webhook_secret_names : \[\]\)"
+    )
+    assert re.fullmatch(expected, match.group(1)), (
+        f"local.web_secrets is no longer the always list plus the webhook list behind "
+        f"telegram_webhook_enabled: update this test ({match.group(1)!r})"
+    )
+    always, added = secret_names("web"), secret_names("web_webhook")
+    assert not always & added, "a secret is in both of the web service's lists"
+    return always | added if webhook_enabled else always
+
+
 def backend_code() -> dict[str, str]:
     """The application's own code (not its tests or migrations), by path relative to backend/."""
     backend = ROOT / "backend"
@@ -203,11 +231,15 @@ def backend_code() -> dict[str, str]:
 
 
 def test_each_secret_goes_only_to_the_workloads_that_read_it():
-    web, migrate, worker = (secret_names(name) for name in ("web", "migrate", "worker"))
+    migrate, worker = secret_names("migrate"), secret_names("worker")
+    # The web service's secrets depend on `telegram_webhook_enabled`, so both cases are held to
+    # the rules: `web` is what it has by default (the switch off), `web_webhook` with it on.
+    web, web_webhook = web_secrets_given(False), web_secrets_given(True)
     everything = terraform_secrets()
-    assert web | migrate | worker == everything, (
-        "a secret no workload is given, or one that is unknown"
+    assert web_webhook | migrate | worker == everything, (
+        "a secret no workload is given (in either mode), or one that is unknown"
     )
+    assert web <= web_webhook, "turning the webhook on must only add to the web service's secrets"
     # Django will not start without these, and every workload uses the database.
     assert {"SECRET_KEY", "DB_PASSWORD"} <= web & migrate & worker
     # Microsoft sign-in is a web-only thing: the one reader of the sign-in certificate is below.
@@ -215,18 +247,32 @@ def test_each_secret_goes_only_to_the_workloads_that_read_it():
     assert "MS_CLIENT_CERTIFICATE" not in migrate | worker
     # Only the worker delivers mail; the web service and `migrate` never send.
     assert "SMTP_PASSWORD" in worker
-    assert "SMTP_PASSWORD" not in web | migrate
+    assert "SMTP_PASSWORD" not in web_webhook | migrate
     # The Telegram bot. The gateway secret (and the previous one kept for a rotation) is the proof
-    # that an update came from Telegram, and "Log in with Telegram" runs in web requests: both are
-    # the web service's, and no job holds them. The bot token can send messages as the bot, and
-    # only the worker sends (the web service queues): it is the worker's alone.
+    # that an update came from Telegram on Serverless, and "Log in with Telegram" runs in web
+    # requests: both are the web service's, in both modes, and no job holds them.
     for name in ("TELEGRAM_GATEWAY_SECRET", "TELEGRAM_GATEWAY_SECRET_PREVIOUS"):
         assert name in web, name
         assert name not in migrate | worker, name
     assert "TELEGRAM_OIDC_CLIENT_SECRET" in web
     assert "TELEGRAM_OIDC_CLIENT_SECRET" not in migrate | worker
+    # The webhook (a second way to host the bot): the webhook secret, and its previous value kept
+    # for a rotation, are the proof that an update came from Telegram, and they are the web
+    # service's alone and only when the switch is on. A job never holds either.
+    webhook_secrets = {"TELEGRAM_WEBHOOK_SECRET", "TELEGRAM_WEBHOOK_SECRET_PREVIOUS"}
+    assert webhook_secrets <= web_webhook
+    assert not webhook_secrets & web, "the switch is off and the web service holds a webhook secret"
+    assert not webhook_secrets & (migrate | worker), "a job must never hold a webhook secret"
+    # The bot token can send messages as the bot. The worker always holds it (it pushes the
+    # notifications). The web service holds it ONLY in webhook mode, where the site itself sends
+    # the bot's replies; with the switch off the one workload the internet reaches holds no token.
+    # `migrate` never does.
     assert "TELEGRAM_BOT_TOKEN" in worker
-    assert "TELEGRAM_BOT_TOKEN" not in web | migrate
+    assert "TELEGRAM_BOT_TOKEN" not in migrate
+    assert "TELEGRAM_BOT_TOKEN" not in web, "the switch is off and the web service holds the token"
+    assert "TELEGRAM_BOT_TOKEN" in web_webhook
+    # So the switch adds exactly those three to the web service, and nothing else.
+    assert web_webhook - web == webhook_secrets | {"TELEGRAM_BOT_TOKEN"}
 
 
 def terraform_secrets() -> set[str]:

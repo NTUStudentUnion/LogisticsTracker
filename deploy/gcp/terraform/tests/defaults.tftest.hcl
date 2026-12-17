@@ -82,8 +82,20 @@ run "the_telegram_bot_is_off_with_only_the_required_settings" {
   }
 
   assert {
-    condition     = var.telegram_secret_placeholder && length(google_secret_manager_secret_version.telegram_placeholder) == 4
-    error_message = "By default each of the four Telegram secrets has its placeholder version, so a revision can start."
+    condition     = var.telegram_secret_placeholder && length(google_secret_manager_secret_version.telegram_placeholder) == 6
+    error_message = "By default each of the six Telegram secrets has its placeholder version, so a revision can start."
+  }
+
+  # The webhook (a second way to host the bot) is off too, and while it is off the web service is given none of
+  # the three secrets it would need: the plan is what it was before the option existed.
+  assert {
+    condition = (
+      var.telegram_webhook_enabled == false
+      && !contains([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name], "TELEGRAM_WEBHOOK_SECRET")
+      && !contains([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name], "TELEGRAM_WEBHOOK_SECRET_PREVIOUS")
+      && !contains([for e in google_cloud_run_v2_service.app.template[0].containers[0].env : e.name], "TELEGRAM_BOT_TOKEN")
+    )
+    error_message = "By default the webhook is off and the web service holds neither a webhook secret nor the Telegram bot token."
   }
 }
 

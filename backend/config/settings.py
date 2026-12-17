@@ -313,8 +313,9 @@ WORKER_TRIGGER_JOB = _worker_trigger_job()
 # environment, like the MCP settings: blank means the default, and anything that is not a clear
 # answer stops start-up rather than silently switching a security control on or off. The web
 # service, the worker and the migrate job share these settings but not the secrets: the gateway
-# secret and the OIDC client secret are the web service's, the bot token is the worker's, so a
-# secret that is not set where it is not needed is normal.
+# secret, the webhook secrets and the OIDC client secret are the web service's, the bot token is the
+# worker's (and the web service's too, but only when the webhook is used), so a secret that is not
+# set where it is not needed is normal.
 _TELEGRAM_USERNAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{1,28}[Bb][Oo][Tt]$")
 _TELEGRAM_BOT_TOKEN = re.compile(r"^[0-9]{3,20}:[A-Za-z0-9_-]{20,}$")
 
@@ -349,7 +350,13 @@ def _telegram_rate_limit() -> int:
 _SECRET_PLACEHOLDER = "placeholder-not-a-secret"
 
 
-def _telegram_secret(name: str, minimum: int) -> str:
+# What Telegram accepts as the `secret_token` of `setWebhook`: 1 to 256 of these characters. The
+# webhook secrets are held to it here, so that a value Telegram would refuse stops start-up instead
+# of making `telegram_webhook set` fail on the day it is used.
+_WEBHOOK_SECRET_CHARACTERS = re.compile(r"[A-Za-z0-9_-]{1,256}")
+
+
+def _telegram_secret(name: str, minimum: int, *, webhook: bool = False) -> str:
     value = env.str(name, default="").strip()
     if value.startswith(_SECRET_PLACEHOLDER):
         return ""
@@ -357,6 +364,13 @@ def _telegram_secret(name: str, minimum: int) -> str:
         raise ImproperlyConfigured(
             f"{name} is too short: use at least {minimum} random characters "
             '(python -c "import secrets; print(secrets.token_urlsafe(48))").'
+        )
+    if webhook and value and not _WEBHOOK_SECRET_CHARACTERS.fullmatch(value):
+        # The value is never echoed: it is a secret.
+        raise ImproperlyConfigured(
+            f"{name} may hold only letters, digits, underscores and hyphens, and at most 256 "
+            "characters: that is all Telegram accepts as a webhook's secret token "
+            '(python -c "import secrets; print(secrets.token_urlsafe(48))" makes one).'
         )
     return value
 
@@ -376,7 +390,18 @@ if TELEGRAM_BOT_USERNAME and not _TELEGRAM_USERNAME.match(TELEGRAM_BOT_USERNAME)
 # old one.
 TELEGRAM_GATEWAY_SECRET = _telegram_secret("TELEGRAM_GATEWAY_SECRET", 32)
 TELEGRAM_GATEWAY_SECRET_PREVIOUS = _telegram_secret("TELEGRAM_GATEWAY_SECRET_PREVIOUS", 32)
-# The bot's API token from BotFather (worker only: it sends the notifications). Never logged.
+# The second way to host the bot: Telegram posts updates straight to the site
+# (`POST /api/telegram/webhook`), and the site answers through the Bot API. Telegram sends this
+# secret in the X-Telegram-Bot-Api-Secret-Token header of every post (it is the `secret_token` that
+# `manage.py telegram_webhook set` gave it), and the site compares it in constant time. Web service
+# only, and only when the webhook is used: blank leaves the endpoint answering 503 (fails closed).
+# The previous one is also accepted, so it can be rotated: see apps/telegram/AGENTS.md.
+TELEGRAM_WEBHOOK_SECRET = _telegram_secret("TELEGRAM_WEBHOOK_SECRET", 32, webhook=True)
+TELEGRAM_WEBHOOK_SECRET_PREVIOUS = _telegram_secret(
+    "TELEGRAM_WEBHOOK_SECRET_PREVIOUS", 32, webhook=True
+)
+# The bot's API token from BotFather. The worker sends the notifications with it; with the webhook
+# the web service sends the replies with it too, so it is also the web service's then. Never logged.
 TELEGRAM_BOT_TOKEN = env.str("TELEGRAM_BOT_TOKEN", default="").strip()
 if TELEGRAM_BOT_TOKEN.startswith(_SECRET_PLACEHOLDER):
     TELEGRAM_BOT_TOKEN = ""
