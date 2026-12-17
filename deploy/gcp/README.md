@@ -24,15 +24,16 @@ people ──► Cloud Run service (one container: Django serves the API and the
                ├──► Cloud SQL for PostgreSQL        (through Cloud Run's built-in connector)
                ├──► Cloud Storage bucket            (equipment photos, private)
                └──► Secret Manager                  (SECRET_KEY, the database password, the Microsoft sign-in certificate, the SMTP password,
-                                                      and the Telegram bot's four: gateway secret, its previous value, login secret, bot token)
+                                                      and the Telegram bot's six: gateway secret and webhook secret, each with its previous value, login secret, bot token)
 
 Cloud Scheduler (every minute, or a slower safety net) ──► Cloud Run job "worker"  (one pass: reminders, the digest, sending email and Telegram messages)
 the web service, when it queues an email (`worker_on_demand`) ──► the same worker job, at once
 Cloud Run job "migrate"            (run by the pipeline before every release)
 GitHub Actions ──► Workload Identity Federation ──► deploy account ──► Artifact Registry, the service and the jobs
 
-Telegram ──► the bot on Telegram Serverless (telegram-bot/, runs on Telegram's own infrastructure) ──► POST /api/telegram/gateway on the web service
-the worker job ──► Telegram's Bot API   (notifications, with the bot token; only the worker holds it)
+Telegram, option A (section 16) ──► the bot on Telegram Serverless (telegram-bot/, runs on Telegram's own infrastructure) ──► POST /api/telegram/gateway on the web service
+Telegram, option B (section 17) ──► POST /api/telegram/webhook on the web service, which answers through Telegram's Bot API (it then holds the bot token)
+the worker job ──► Telegram's Bot API   (notifications, with the bot token; the worker always holds it, the web service only in option B)
 ```
 
 There is one application image. The service, the `migrate` job and the `worker` job all run it; the jobs only
@@ -40,7 +41,7 @@ override the command. Everything is named from one setting, `name` (default `log
 defaults the service is `logistics-tracker`, the jobs `logistics-tracker-migrate` and `logistics-tracker-worker`,
 the database instance `logistics-tracker-db` (`database_instance_name` gives it a name of its own) and the secrets `logistics-tracker-secret-key`,
 `logistics-tracker-database-password`, `logistics-tracker-microsoft-client-certificate`, `logistics-tracker-smtp-password` and
-the four of the Telegram bot (`logistics-tracker-telegram-gateway-secret`, `...-gateway-secret-previous`, `...-oidc-client-secret` and `...-bot-token`).
+the six of the Telegram bot (`logistics-tracker-telegram-gateway-secret`, `...-gateway-secret-previous`, `...-webhook-secret`, `...-webhook-secret-previous`, `...-oidc-client-secret` and `...-bot-token`).
 
 **Who owns what.** It matters, because the two halves must not undo each other:
 
@@ -98,7 +99,8 @@ known, and nobody can sign in to a half-built site:
    place **before** the first deploy, because the `migrate` job reads it when it creates the first administrator.
 6. Run the Deploy workflow. The first real image is built, migrated, tested and put live.
 7. Sign in as the first administrator.
-8. Optionally, set up the Telegram bot (section 16). It needs a site that already works, so it comes last.
+8. Optionally, set up the Telegram bot (section 16, on Telegram Serverless, or section 17, a webhook straight to the
+   site: pick one). It needs a site that already works, so it comes last.
 
 ### 1.1 Bootstrap
 
@@ -633,13 +635,15 @@ Terraform input (or the fixed setting in `terraform/settings.tf`) and apply (sec
 | A bigger database | `database_tier` (for example `db-custom-1-3840`); Cloud SQL restarts for a few minutes |
 | Switch AI assistant access off | `mcp_enabled = false`, then apply and deploy |
 | Switch the Telegram bot off (or on, with its other settings) | `telegram_enabled = false`, then apply and deploy (section 16) |
+| Host the Telegram bot as a webhook straight to the site, not on Telegram Serverless (the web service then holds the bot token) | `telegram_webhook_enabled = true`, with `telegram_enabled = true`, then apply and deploy (section 17) |
 | Sender mailbox (the display name is `email_from_name` in `settings.tf`) | `email_from_address` |
 | The first administrator | `initial_admin_email` (only matters while no active administrator exists) |
 
 **Rotating a secret** is in `terraform/README.md`, "Rotating a secret". The short version: the Microsoft client
 secret is a new version added with `gcloud secrets versions add` (section 1.4); `SECRET_KEY` and the database password
-are `terraform apply -replace=random_password.secret_key` / `random_password.database`; the four Telegram secrets
-are added by hand like the SMTP password and rotated as section 16 says ("Rotating the secrets"). Secrets are read when an
+are `terraform apply -replace=random_password.secret_key` / `random_password.database`; the six Telegram secrets
+are added by hand like the SMTP password and rotated as section 16 says ("Rotating the secrets", and section 17,
+"Rotating the webhook secret", for the webhook's). Secrets are read when an
 instance starts (the `latest` version), so a new value reaches the service only when its instances are replaced (a
 job execution starts a new container each time, so the worker job reads the newest value at its next run).
 
@@ -941,7 +945,8 @@ Set a billing budget with an alert on the project; Terraform does not create one
   `/api/mcp`, and that answers only to a personal access key or an OAuth access token (plus the sign-in
 protocol's own endpoints under `/api/oauth/` and the two discovery documents, which have to be public: an
 assistant calls them before it has anything), and the Telegram bot's gateway `/api/telegram/gateway`, which
-answers only to the gateway secret (and with `telegram_enabled` false, not at all). To close
+answers only to the gateway secret (and with `telegram_enabled` false, not at all), and with option B (section 17)
+its webhook `/api/telegram/webhook`, which answers only to Telegram's secret token. To close
   the service to the internet, set `allow_public_access = false` and give the people who need it `roles/run.invoker`.
   **The Deploy workflow as shipped does not support that, and a plan says so** (a warning, not a refusal): its
   smoke tests call the candidate and live addresses without credentials, so Cloud Run answers `403`, the candidate
@@ -966,9 +971,13 @@ answers only to the gateway secret (and with `telegram_enabled` false, not at al
   and `worker` jobs (and so every one-off command, which is an execution of the worker job) as `NAME-jobs`. The
   web service is the one workload reachable from the internet, so it can read `SECRET_KEY`, the database password,
   the Microsoft sign-in certificate and the Telegram gateway, previous gateway and login secrets, **not the SMTP
-  password or the Telegram bot token**: it only queues mail and Telegram messages, the worker sends them. The jobs
+  password or the Telegram bot token**: it only queues mail and Telegram messages, the worker sends them. **The one
+  exception is option B** (`telegram_webhook_enabled`, section 17): the site then answers Telegram itself, so the web
+  service also reads the webhook secret, its previous value and the bot token (nine secrets, not six). That is the
+  price of that option, a token that can send messages as the bot in the one workload the internet reaches, and the
+  reason it is off by default. The jobs
   can read `SECRET_KEY`, the database password, the SMTP password and the Telegram bot token, **not the Microsoft
-  sign-in certificate or the gateway and login secrets**: nothing they do signs anyone in or answers the bot. Each
+  sign-in certificate or the gateway, webhook and login secrets** (in either option): nothing they do signs anyone in or answers the bot. Each
   workload is given as environment variables only the secrets it uses (the `migrate`
   job two: it neither signs anyone in, nor sends, nor answers the bot), but the limit that matters is what the account may read through
   the Secret Manager API, and the table in `terraform/README.md`, "Who may do what", lists it. Both accounts reach
@@ -1003,6 +1012,14 @@ answers only to the gateway secret (and with `telegram_enabled` false, not at al
   configured is a `503`, never "open"). Whoever holds that secret can act as any linked Telegram account at that
   person's chosen access, so it is held by the web service alone and by the bot's own storage. Section 16 says what a
   leaked one allows and how to rotate it.
+- **The webhook secret (option B) is a bearer secret too.** `POST /api/telegram/webhook` is public like the rest of
+  the service, and what protects it is the secret token Telegram sends in `X-Telegram-Bot-Api-Secret-Token` (the
+  value `telegram_webhook set` gave Telegram), compared in constant time (a missing or wrong one is one identical
+  `401`; none configured, or no bot token, is a `503`, never "open"). Whoever holds it can post an update as any
+  linked Telegram account at that person's chosen access, exactly as with the gateway secret, so it is held by the web
+  service and by nothing else: no job holds it, and `telegram_webhook set` is not a job for that reason. The bot token
+  in the same workload can send as the bot and re-point the webhook. Section 17 says what each allows and how to
+  rotate them.
 
 All of these are what the code and Google's documentation predict; none was observed on a real project.
 
@@ -1036,6 +1053,8 @@ All of these are what the code and Google's documentation predict; none was obse
 | The bot says nothing to anyone, and Cloud Run's request log shows `401` for `POST /api/telegram/gateway`. | The secret the bot holds is not the one in `NAME-telegram-gateway-secret` (or `...-previous`). The bot is silent in the chat on a `401`, on purpose: only an operator can fix it. | Give the bot the value again (`telegram-bot/README.md`, step 3), or rotate (section 16). |
 | People get no Telegram notifications, and the Profile page says the bot cannot message them. | They never opened the bot or blocked it, or `NAME-telegram-bot-token` still holds the placeholder, or the bot is switched off. | `gcloud run jobs executions list --job "$NAME-worker"`; the worker's log names the refusal (`Telegram message N failed`); section 16. |
 | "Log in with Telegram" fails, or is not offered. | `telegram_oidc_client_id` is blank, the client secret is still the placeholder, or the Allowed URL in @BotFather is not `terraform output -raw telegram_login_redirect_uri`. | Section 16, step 3. The code ways of linking still work. |
+| `/api/telegram/webhook` answers `503`, with "The Telegram webhook has no secret configured" or "has no bot token to answer with" in the service's log. | Option B: `telegram_webhook_enabled` is `false` (the web service is then given neither the webhook secret nor the bot token), or the secret or the token still holds the placeholder, or the revision predates the value. | Section 17, steps 3 and 4; add the value and deploy a new revision. |
+| The bot says nothing, and `python manage.py telegram_webhook info` shows a last error such as `401` or `503`, or "No webhook is set" / a webhook somewhere else. | Option B: Telegram holds a different secret token from the site's, the site cannot answer yet, or the bot's webhook was replaced (`npx tgcloud webhook sync` puts it back on Serverless; a bot has one webhook). | Section 17, step 6; `telegram_webhook set` again. |
 | A change to a setting did nothing. | The new revision takes no traffic until a deploy. | Run the Deploy workflow (section 2). |
 
 ## 13. Custom domain
@@ -1191,15 +1210,20 @@ and (if they choose, and their role allows) approve, hand over and record return
 Telegram copy of every notification the site emails them. The people's guide is
 [`../../docs/telegram.md`](../../docs/telegram.md); the design, and what a leaked secret allows, is in
 `backend/apps/telegram/AGENTS.md`. **It is optional and off until you turn it on**: with the defaults (`telegram_enabled
-= false`) nothing here is active, and Terraform only creates four empty secrets.
+= false`) nothing here is active, and Terraform only creates six empty secrets.
 
-**It is two things on two platforms.**
+**There are two ways to host the bot, and this section is option A: Telegram Serverless**, a relay that runs on
+Telegram's own infrastructure and calls the site. **Option B**, a webhook from Telegram straight to the site, has no
+relay and no third-party sandbox, and is section 17: it costs the web service holding the bot token, and a bot has
+one webhook at a time, so choose one (section 17 says how to switch between them).
+
+**Option A is two things on two platforms.**
 
 | Part | Where it runs | What it holds |
 |---|---|---|
 | The bot's code (`telegram-bot/`: a thin relay, no rules, no data of people) | **Telegram Serverless**, on Telegram's own infrastructure, not on Google Cloud. Terraform does not manage it. | The gateway's address and the gateway secret, in the bot's own key-value storage (`telegram-bot/README.md`). |
 | The **gateway** (`POST /api/telegram/gateway`), linking, Telegram login, and every rule about who may do what | The web service, like the rest of the site. | `TELEGRAM_GATEWAY_SECRET`, `TELEGRAM_GATEWAY_SECRET_PREVIOUS`, `TELEGRAM_OIDC_CLIENT_SECRET`. |
-| **Pushing notifications** (Telegram's Bot API, `sendMessage`) | The `worker` job, in the same pass as email. | `TELEGRAM_BOT_TOKEN`, and nothing else holds it: the web service only queues messages. |
+| **Pushing notifications** (Telegram's Bot API, `sendMessage`) | The `worker` job, in the same pass as email. | `TELEGRAM_BOT_TOKEN`. In this option nothing else holds it: the web service only queues messages (in option B the web service holds it too, section 17). |
 
 The bot's code is deployed to Telegram, not to Cloud Run, by `.github/workflows/deploy-bot.yml`: on every push to
 `main` that touches `telegram-bot/` (after the whole CI workflow), and by hand. It uses a `TGCLOUD_TOKEN` secret in a GitHub
@@ -1218,17 +1242,18 @@ Terraform's inputs (`terraform/README.md`, "Telegram bot"), none of them secret,
 | `telegram_bot_username` | `TELEGRAM_BOT_USERNAME`: the bot's username from @BotFather, without the `@` (ends in `bot`), which builds the `t.me` link | blank |
 | `telegram_oidc_client_id` | `TELEGRAM_OIDC_CLIENT_ID`: the Client ID of "Log in with Telegram"; blank leaves that way of linking off | blank |
 | `telegram_rate_limit_per_minute` | `TELEGRAM_RATE_LIMIT_PER_MINUTE`: updates one Telegram account may send the gateway a minute | `30` |
-| `telegram_secret_placeholder` | whether each of the four secrets below starts with a placeholder version | `true` |
+| `telegram_secret_placeholder` | whether each of the six Telegram secrets (these four and option B's two) starts with a placeholder version | `true` |
 
-The four secrets are empty containers that you fill by hand (their values never enter Terraform, its state or git),
-each given to one kind of workload only:
+(`telegram_webhook_enabled` is option B's and is in section 17. It stays `false` here, and then the web service holds
+none of option B's secrets.) The four secrets of this option are empty containers that you fill by hand (their
+values never enter Terraform, its state or git), each given to one kind of workload only:
 
 | Secret | Environment variable | Read by | What it is |
 |---|---|---|---|
 | `NAME-telegram-gateway-secret` | `TELEGRAM_GATEWAY_SECRET` | the web service | The bearer secret the bot sends with every update. At least 32 random characters. |
 | `NAME-telegram-gateway-secret-previous` | `TELEGRAM_GATEWAY_SECRET_PREVIOUS` | the web service | The gateway secret that was in use before, still accepted, so that a rotation has no gap. Normally holds only the placeholder. |
 | `NAME-telegram-oidc-client-secret` | `TELEGRAM_OIDC_CLIENT_SECRET` | the web service | The Client Secret of "Log in with Telegram" from @BotFather. Stays a placeholder if that way of linking is not used. |
-| `NAME-telegram-bot-token` | `TELEGRAM_BOT_TOKEN` | the `worker` job | The bot's API token from @BotFather. |
+| `NAME-telegram-bot-token` | `TELEGRAM_BOT_TOKEN` | the `worker` job (and, in option B only, the web service) | The bot's API token from @BotFather. |
 
 Each holds the public **placeholder** text as version 1 until you add a real one, which the application reads as "not
 set" (it never counts as a credential): without a version Cloud Run would not start a revision that references the
@@ -1361,7 +1386,8 @@ secret, and treat the gateway secret as leaked too (the list above).
 
 **The bot token.** A leaked token lets someone send messages as the bot to anyone who has started it, so revoke it at
 once: in @BotFather, the bot's API Token, revoke the current token (it issues a new one and the old one stops working),
-then add the new one as a new version of `NAME-telegram-bot-token`. The worker job has it at its next run (no deploy).
+then add the new one as a new version of `NAME-telegram-bot-token`. The worker job has it at its next run (no deploy; in
+option B the web service holds the token too and reads it only when an instance starts, so it needs a deploy, section 17).
 Telegram answers the old token with `401`, which the outbox treats as a setup problem and not as the
 message's fault: the message stays queued without spending an attempt (tried again every five minutes) and the
 worker logs an ERROR naming `TELEGRAM_BOT_TOKEN`, so a new version loses nothing. To stop those ERRORs during a longer gap, switch
@@ -1409,6 +1435,265 @@ None of this has run against Telegram or Google Cloud. In particular:
 - **The rotation steps and the placeholder behaviour in Secret Manager**: `deletion_policy = "ABANDON"` on a secret
   version is the Google provider's documented way to leave a version in place, and `terraform test` shows the module
   plans with it; nobody has applied it, or run these `gcloud` commands, against a project.
+
+## 17. Telegram bot, option B: a webhook to the site
+
+The same bot, hosted differently: **Telegram posts every update straight to the site** (`POST /api/telegram/webhook`),
+which checks Telegram's secret token, handles the update exactly as the gateway does (who the person is, what they may
+do, the confirmation taps, the rate limit, the de-duplication) and **sends the replies itself** through the Bot API.
+There is no relay and no third-party sandbox, and nothing to deploy to Telegram. The people's guide is the same
+([`../../docs/telegram.md`](../../docs/telegram.md)) and the design is in `backend/apps/telegram/AGENTS.md`. **It is
+optional and off by default** (`telegram_webhook_enabled = false`): until you turn it on the web service holds none of
+the secrets below, and nothing in section 16 changes.
+
+### When to choose it, and what it costs
+
+| | Option A: Telegram Serverless (section 16) | Option B: a webhook to the site (this section) |
+|---|---|---|
+| Where Telegram sends updates | To the relay on Telegram's infrastructure (`telegram-bot/`), which calls `POST /api/telegram/gateway`. | To `POST /api/telegram/webhook` on the web service. |
+| Who sends the bot's replies | The relay, from the actions the gateway returns. | The web service, through the Bot API, once the update has been handled. |
+| What proves an update came from Telegram | The gateway secret, a bearer secret the relay holds in its own storage. | The webhook secret, the secret token Telegram sends in `X-Telegram-Bot-Api-Secret-Token` (the value `telegram_webhook set` gave it). |
+| Code outside this repository's deployment | The relay, in Telegram's sandbox, deployed with `tgcloud`. | None. |
+| **Who holds the bot token** | **The worker job only.** | **The worker job and the web service.** |
+| Who holds the secret that proves an update is Telegram's | The web service, and the relay's storage. | The web service (and Telegram, which sends it). |
+
+**Choose B** when you would rather have no third-party code or sandbox in the path and no second deployment target.
+**The price, which the owner accepted**, is that the web service, the one workload the internet reaches, now holds a
+token that can send messages as the bot and re-point its webhook: stay on A if you want the token to be the worker
+job's alone. **A bot has one webhook at a time**: `telegram_webhook set` replaces the one Telegram Serverless manages,
+and `npx tgcloud webhook sync` (`telegram-bot/README.md`) puts that one back, so the two options are alternatives,
+never both. Everything the bot can do for people, and what it may not do, is the same in both.
+
+### Settings
+
+One Terraform input, `telegram_webhook_enabled` (default `false`), which needs `telegram_enabled = true` (a plan refuses
+it otherwise, and `telegram_enabled` stays what turns the bot on and off). It is not a setting of the application: it
+decides which secrets the web service is given. With it `true` the web service (and only the web service) gets
+`TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_WEBHOOK_SECRET_PREVIOUS` and `TELEGRAM_BOT_TOKEN`; with it `false` it gets none of
+the three, and the plan is what it was before the option existed. The worker job keeps `TELEGRAM_BOT_TOKEN` either
+way, and neither job ever holds a webhook secret (`terraform/README.md`, "Who may do what").
+
+The two new secrets are empty containers you fill by hand, with a public placeholder as version 1 like the others
+(`telegram_secret_placeholder`, section 16), whether or not the option is on:
+
+| Secret | Environment variable | Read by | What it is |
+|---|---|---|---|
+| `NAME-telegram-webhook-secret` | `TELEGRAM_WEBHOOK_SECRET` | the web service, with `telegram_webhook_enabled` only | The secret token given to Telegram by `setWebhook`. 32 to 256 characters of letters, digits, `_` and `-` (Telegram's own rule: the application refuses to start with anything else). |
+| `NAME-telegram-webhook-secret-previous` | `TELEGRAM_WEBHOOK_SECRET_PREVIOUS` | the web service, with `telegram_webhook_enabled` only | The webhook secret that was in use before, still accepted so that a rotation has no gap. Normally holds only the placeholder. |
+
+`terraform output -raw telegram_webhook_url` prints the address Telegram will post to
+(`PUBLIC_BASE_URL/api/telegram/webhook`), and `terraform output secret_ids` the names above.
+
+### First set-up, in order
+
+Do this once the site works (section 1 is finished) and the Terraform version that has these secrets has been applied.
+Nothing before step 4 turns anything on. Section 16's steps 2, 4, 7, 8 and 9 (Serverless, the gateway secret, the bot's
+code, its address and secret, and the check of the relay) are **not** done here.
+
+1. **Create the bot.** As in section 16, step 1: in @BotFather, `/newbot`, a name, a username that ends in `bot`; note
+   the **username** and the **API token**. (If you are moving from option A you already have both.) Optionally set up
+   Log in with Telegram as in section 16, step 3; it works the same in both options.
+2. **Make the webhook secret.** A long random value that uses only the characters Telegram accepts (`token_urlsafe`
+   does), kept in your shell for the next step:
+
+   ```sh
+   WEBHOOK_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(48))")
+   ```
+
+3. **Put the secrets into Secret Manager.** Each value goes in on standard input, never as an argument (a command line
+   is recorded and visible to other processes):
+
+   ```sh
+   printf '%s' "$WEBHOOK_SECRET" | gcloud secrets versions add "$NAME-telegram-webhook-secret" --data-file=- --project "$PROJECT_ID"; unset WEBHOOK_SECRET
+   printf 'Bot API token: '; stty -echo; read -r TOKEN; stty echo; echo      # paste it; nothing is shown
+   printf '%s' "$TOKEN" | gcloud secrets versions add "$NAME-telegram-bot-token" --data-file=- --project "$PROJECT_ID"; unset TOKEN
+   ```
+
+   (The bot token is the same secret as in option A: skip its line if it already holds the real value. The login
+   client secret, if you use Telegram login, is added as in section 16, step 5. The previous webhook secret stays as it
+   is.)
+4. **Turn it on.** In `terraform.tfvars`, then `terraform apply` and run the Deploy workflow (a changed setting makes a
+   revision that takes no traffic until it, section 2). The web service reads the secrets when an instance starts, so
+   the revision that takes traffic must be one created **after** step 3: check it as in section 6, "Do not assume the
+   Deploy workflow replaces them".
+
+   ```hcl
+   telegram_enabled         = true
+   telegram_bot_username    = "YourBotUsername"      # from step 1, no @
+   telegram_webhook_enabled = true                   # the web service is now given the bot token and the webhook secrets
+   telegram_oidc_client_id  = "1234567890"           # optional; leave it out to skip Telegram login
+   ```
+
+   Until step 5 nothing calls the webhook: Telegram does not know its address yet. (Do step 4 **before** step 5: the
+   other way round, Telegram's first deliveries meet a site that cannot answer yet.)
+5. **Register the webhook, from your own side.** `python manage.py telegram_webhook set` tells Telegram where to post
+   and which secret token to send. **Run it on your own machine, or in a one-off container, with the secrets in its
+   environment. It is deliberately not a Cloud Run job**: a job execution records its arguments and variables
+   (section 5), so the secret would be put on record, and no job is given the webhook secret at all, so that no job can
+   post as someone else. It needs `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` (read from Secret Manager into
+   your shell, never typed or printed) and `PUBLIC_BASE_URL` (the site's real address, which is what the webhook
+   address is built from; Telegram delivers only to `https`):
+
+   ```sh
+   export TELEGRAM_BOT_TOKEN=$(gcloud secrets versions access latest --secret "$NAME-telegram-bot-token" --project "$PROJECT_ID")
+   export TELEGRAM_WEBHOOK_SECRET=$(gcloud secrets versions access latest --secret "$NAME-telegram-webhook-secret" --project "$PROJECT_ID")
+   export PUBLIC_BASE_URL=$(terraform -chdir=deploy/gcp/terraform output -raw public_base_url)
+
+   # in a container of the application image (any recent one: the image of a commit is in section 3)
+   gcloud auth configure-docker "$REGION-docker.pkg.dev"
+   IMAGE="$REGION-docker.pkg.dev/$PROJECT_ID/$NAME/app:FULL_COMMIT_SHA"
+   docker run --rm --read-only --tmpfs /tmp \
+     -e SECRET_KEY=not-used-by-this-command -e PUBLIC_BASE_URL -e TELEGRAM_BOT_TOKEN -e TELEGRAM_WEBHOOK_SECRET \
+     --entrypoint python "$IMAGE" manage.py telegram_webhook set
+
+   # or, from a checkout of the repository, in the development stack's image
+   docker compose run --rm --no-deps -e PUBLIC_BASE_URL -e TELEGRAM_BOT_TOKEN -e TELEGRAM_WEBHOOK_SECRET \
+     api python manage.py telegram_webhook set
+   ```
+
+   (`-e NAME` with no value passes the variable from your shell without putting it on the command line. Django will
+   not start without a `SECRET_KEY` and this command does not use it, so any text will do. Close the shell, or
+   `unset` the two variables, afterwards.) `set` replaces whatever webhook the bot had, including the one Telegram
+   Serverless manages, and says so. Add `--drop-pending` to throw away the updates Telegram has queued for the bot
+   instead of delivering them. `--max-connections N` limits Telegram's simultaneous deliveries (the default, 4, is
+   modest; each one is a request to the web service and holds a database connection while it is handled, section 7).
+6. **Check it.** The same command with `info` instead of `set` (the same environment) asks Telegram where it delivers
+   the bot's updates: it should say the webhook points at this site's `/api/telegram/webhook`, show no or few pending
+   updates and `Last error: none`. Then, from a Telegram account that is not linked, write to the bot: it answers a few
+   words pointing to the site, and the web service's log has a line that starts `Telegram webhook update handled:`
+   (section 4 shows how to read it). A last error that says `401` means Telegram holds a different secret token from
+   the site's (run `set` again with the value that is in Secret Manager now); `503` (with "has no secret configured" or
+   "has no bot token to answer with" in the log) that the web service has a placeholder or does not have the secret at
+   all, which is `telegram_webhook_enabled = false` or a revision created before step 3.
+7. **Try linking.** As in section 16, step 10: link your own account on **My profile**, then make something that sends
+   a notification and look for it in Telegram.
+
+### Switching between Serverless and the webhook
+
+**From A to B:** do the steps above. `telegram_webhook set` replaces the Serverless webhook, so from then on the relay
+receives nothing; its code stays deployed and is harmless (leave it, or stop deploying it by setting the repository
+variable `TELEGRAM_BOT_DEPLOY` to anything but `true`, `telegram-bot/README.md`). The gateway secret still opens the
+gateway (`/api/telegram/gateway`), which keeps answering the relay's old secret: if you will not go back to A, clear
+the gateway secret and its previous value, by adding a placeholder version to each, and deploy, and the gateway
+answers `503` instead of accepting a secret nobody uses:
+
+```sh
+for SECRET in telegram-gateway-secret telegram-gateway-secret-previous; do
+  printf '%s' 'placeholder-not-a-secret-cleared' | gcloud secrets versions add "$NAME-$SECRET" --data-file=- --project "$PROJECT_ID"
+done
+```
+
+**From B to A:** run `npx tgcloud webhook sync` (`telegram-bot/README.md`), which points the bot's webhook back at
+Serverless (a bot has one), and check it with `npx tgcloud webhook`. The relay needs the gateway address and secret in
+its own storage and the site the matching gateway secret, as before (if you cleared the gateway secret when you moved to
+B, make a new one and give both sides the new value: section 16, steps 4, 5 and 8). Then `telegram_webhook_enabled =
+false`, `terraform apply` and a deploy take the webhook secrets and the bot token away from the web service, and the
+same loop over `telegram-webhook-secret` and `telegram-webhook-secret-previous` puts a placeholder over the old webhook
+values so that a leaked one stops mattering.
+
+**What happens to updates in between.** Telegram posts to one place at a time. An update it could not deliver is kept
+for a limited time (how long, and in what order they arrive, has not been observed) and delivered once an address
+answers; both `telegram_webhook set` and `telegram_webhook delete` take `--drop-pending` to throw such updates away
+instead (what `npx tgcloud webhook sync` does with them is in `telegram-bot/README.md`, or its own `--help`). Switching
+with the new side already deployed, as the order above does, leaves no window in which a message meets an address that
+cannot answer; the other order makes the first deliveries fail and be retried, and what is lost, if anything, depends on
+how long Telegram keeps them.
+
+### Rotating the webhook secret
+
+Cloud Run reads each secret at its newest version **when an instance starts** (section 16, "Rotating the secrets"), so
+a new value reaches the web service only when its instances are replaced (section 6 says how to be sure the Deploy
+workflow did that). **In this order, which has no gap** (the site accepts the new secret and the old one together
+while Telegram is changed over, as with the gateway secret):
+
+1. Make the new value (step 2 above, as `NEW`).
+2. Copy the current value into the previous secret, without it ever being shown:
+
+   ```sh
+   gcloud secrets versions access latest --secret "$NAME-telegram-webhook-secret" --project "$PROJECT_ID" \
+     | gcloud secrets versions add "$NAME-telegram-webhook-secret-previous" --data-file=- --project "$PROJECT_ID"
+   ```
+
+3. Add the new value as a new version of `NAME-telegram-webhook-secret` (as in step 3) and replace the web service's
+   instances (the Deploy workflow, checked as in section 6). The site now accepts both, and Telegram still sends the
+   old one.
+4. Give Telegram the new value: read `TELEGRAM_WEBHOOK_SECRET` from the secret's **new** latest version again (a shell
+   that still holds the old value would put the old one back) and run `telegram_webhook set` as in step 5. Telegram
+   sends the new secret token from then on. Check with `info` and a message to the bot.
+5. Wait a few minutes (an update Telegram already had in flight is accepted either way), then clear the previous
+   secret by adding a version that holds placeholder text, and replace the instances again:
+
+   ```sh
+   printf '%s' 'placeholder-not-a-secret-cleared' | gcloud secrets versions add "$NAME-telegram-webhook-secret-previous" \
+     --data-file=- --project "$PROJECT_ID"
+   ```
+
+   (Anything that starts `placeholder-not-a-secret` is read as not set. Instances of the old revision that are still
+   running keep accepting the old secret until Cloud Run retires them, which can take many minutes.)
+
+### The kill switch
+
+`telegram_enabled = false`, `terraform apply`, then the Deploy workflow, as in section 16. In webhook mode the site then
+does nothing for an update except tell a person who writes to the bot that it is switched off (at most once a minute per
+chat), nothing is queued for Telegram and the worker sends nothing; people stay linked, and it all works again when the
+setting is true and deployed. **Telegram itself keeps posting** to the site while a webhook is registered. To stop
+that as well, run `telegram_webhook delete` (from your own side, as in step 5): the bot then receives nothing, and
+`--drop-pending` throws away what Telegram had queued. `telegram_webhook set` points it back.
+
+### What a leaked webhook secret, or bot token, allows
+
+- **The webhook secret** lets someone post an update to `/api/telegram/webhook` as **any linked Telegram account**, and
+  get what that person gets at their chosen access: for nearly everyone **read only** (look things up), and for people
+  who chose *Read and act* the changes their role allows. The confirmation tap is a record the site creates and accepts
+  a press of, so **someone with the secret can forge it as well**. It is the gateway secret's twin, with one
+  difference worth knowing and not worth relying on: the site's answer goes to the real person's chat through the Bot
+  API, not back to whoever posted, so a forger does not read the replies, and the person sees what was done. What
+  limits them is the rate limit per account (`telegram_rate_limit_per_minute`), the audit entry on every change (marked
+  "via Telegram") and the notice a person gets in their chat when their access changes. **Do not overlap**: act at once.
+  1. `telegram_enabled = false`, `terraform apply` and the Deploy workflow. That ends it as soon as the new revision has
+     the traffic.
+  2. Add a new webhook secret version (steps 2 and 3), **and clear the previous secret** (the
+     `placeholder-not-a-secret-cleared` command above): the leaked value must not stay accepted as the "previous" one.
+  3. `telegram_enabled = true`, `terraform apply` and a deploy (the new revision is created after step 2, so it reads
+     the new secret), then `telegram_webhook set` (step 5) so that Telegram sends the new one.
+  4. Look in the audit log for changes made "via Telegram" since the secret could have leaked, and treat what linked
+     people could do in that time as exposed.
+- **The bot token** lets someone send messages as the bot to anyone who has started it, and, with the Bot API in
+  general, **point the bot's webhook at a server of their own**, which would show them everything people write to the
+  bot (commands, search words, button data; not the site's replies). In this option it sits in the web service, the one
+  workload the internet reaches, so a flaw that runs someone's code there would also expose it: that is the price of
+  this option. Revoke it at once in @BotFather (the bot's API Token), add the new one as a new version of
+  `NAME-telegram-bot-token`, and **deploy** (the web service reads it only when an instance starts; the worker job at
+  its next run), then run `telegram_webhook set` with the new token and `info` to see where updates go. Until the new
+  token is in the new revision the bot cannot answer anyone (a call with the revoked token is refused, `401`, and logged);
+  to avoid half-answered requests during a longer gap switch the bot off first (`telegram_enabled = false`, apply, deploy),
+  as section 16 says for the token.
+
+A stolen Telegram account, a tricked person and an administrator unlinking someone are as in section 16
+("Unlinking someone") and in `backend/apps/telegram/AGENTS.md`: nothing about them differs here.
+
+### What has not been verified here
+
+None of this has run against Telegram or Google Cloud. In particular:
+
+- **Terraform.** `terraform test` plans the module against mock providers and shows the switch does what this section
+  says (the web service holds the three secrets with it on and none with it off, the jobs never differ, the plan refuses
+  it without `telegram_enabled`); nothing has been planned or applied against a project, so the new containers, their
+  placeholder versions and the grants are unseen by Secret Manager.
+- **Telegram's side of the webhook.** `setWebhook` with a secret token, that Telegram sends it back in
+  `X-Telegram-Bot-Api-Secret-Token`, that Cloud Run passes that header on untouched (it does the same for
+  `Authorization` on `/api/mcp`, which is the only evidence), how long Telegram waits for an answer (a cold start of
+  the web service takes several seconds, section 10; the first message after a quiet spell is where to look), how it
+  retries and in what order, and how long Telegram keeps undelivered updates, are written from its documentation and
+  were tried only against stubs. `telegram_webhook set`, `info` and `delete` have never called the real Bot API.
+- **The web service answering through the Bot API from Cloud Run**: the replies are sent after the update's transaction
+  has committed, in the web request, so a slow Bot API makes the request slow; how slow, and what it does to the
+  connection budget (section 7), is unobserved.
+- **The commands in this section**: `docker run` of the application image as the operator, `gcloud secrets versions
+  access` into a shell variable and the placeholder write have not been run against a project. The command was run in
+  a container, without Telegram, as far as the check that it refuses a missing token or secret.
+- **What revoking the bot token does to the webhook.** The Bot API ties the webhook to the bot, so it should survive;
+  nobody has revoked a token to see, so run `info` after one.
 
 ## What has not been verified
 
@@ -1499,7 +1784,8 @@ found in the `--help` of `gcloud` 595.0.0, and the `^#^` separator syntax was ac
   the worst case in a 1 GiB container), and "several seconds" for a cold start is an estimate, not a measurement.
 - **The Entra side**: the redirect URI and the secret have only been exercised in development. Nor has mail through
   Amazon SES been sent from Google Cloud (the SMTP path has run against Mailpit).
-- **The Telegram bot, end to end** (section 16, "What has not been verified here", has the list): it has run only in
-  tests against stubs, never against Telegram Serverless, Telegram login, the Bot API, or Google Cloud, and the four new
-  secrets, the placeholder behaviour and the rotation commands have not met Secret Manager.
+- **The Telegram bot, end to end** (section 16, "What has not been verified here", and section 17, "What has not been
+  verified here", have the lists): it has run only in tests against stubs, never against Telegram Serverless, Telegram
+  login, the Bot API (the webhook included), or Google Cloud, and the six Telegram secrets, the placeholder behaviour
+  and the rotation commands have not met Secret Manager.
 - **No monitoring or alerting exists** (section 4), and no load balancer, custom-domain mapping or second region.
