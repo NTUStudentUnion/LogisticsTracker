@@ -240,8 +240,8 @@ def verify_id_token(token: str, nonce: str) -> Identity:
     echoed = claims.get("nonce")
     if echoed is not None and not _same(echoed, nonce):
         raise OidcError("bad_token")
-    telegram_id = claims.get("id")
-    if isinstance(telegram_id, bool) or not isinstance(telegram_id, int) or telegram_id <= 0:
+    telegram_id = _account_id(claims.get("id"))
+    if telegram_id is None:
         logger.warning(
             "Telegram ID token has no usable account id; "
             "claims received (names and kinds only): %s",
@@ -252,6 +252,26 @@ def verify_id_token(token: str, nonce: str) -> Identity:
     return Identity(
         telegram_id, linking.clean_username(username if isinstance(username, str) else "")
     )
+
+
+MAX_ACCOUNT_ID = 2**63 - 1  # the largest a BigIntegerField holds: `TelegramAccount.telegram_id`
+
+
+def _account_id(value) -> int | None:
+    """The Telegram user id in an ID token's `id` claim, or None when it is not one.
+
+    Telegram's documentation shows `id` as a JSON number. The first real login (17 Dec 2026) sent it
+    as a string of ten digits (and `sub`, which is **not** the user id, as one of nineteen), so both
+    forms are taken: a number, or the canonical decimal text of one. Canonical means ASCII digits
+    only, no sign, no spaces and no leading zeros: Telegram sends no other spelling, so anything
+    else is not an id that came from it, and is refused rather than interpreted. Either way the id
+    must be positive and fit the database column."""
+    if isinstance(value, str) and len(value) <= len(str(MAX_ACCOUNT_ID)) and util.is_number(value):
+        number = int(value)
+        value = number if str(number) == value else None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= MAX_ACCOUNT_ID:
+        return None
+    return value
 
 
 _SAFE_CLAIM_NAME = re.compile(r"[A-Za-z0-9_:.-]{1,40}")

@@ -144,6 +144,55 @@ class TestTheReturn:
         assert "code_verifier=" in sent.body and "the-code" in sent.body
 
     @responses.activate
+    @pytest.mark.parametrize(
+        ("sent", "expected"),
+        [
+            ("1234567890", 1234567890),  # what Telegram really sent on 17 Dec 2026: text
+            (1234567890, 1234567890),  # what its documentation shows: a number
+            ("424242", 424242),
+            (2**63 - 1, 2**63 - 1),  # the largest the database column holds
+            ("9223372036854775807", 2**63 - 1),
+        ],
+    )
+    def test_the_account_id_may_be_a_number_or_its_text(self, member, sent, expected):
+        client = session_client(member)
+        query, _ = begin(client)
+        stub_telegram(id_token(nonce=query["nonce"], id=sent))
+        done = return_to_site(client, query)
+        assert done["Location"] == "https://logistics.example.org/settings/profile?telegram=linked"
+        assert TelegramAccount.objects.get().telegram_id == expected
+
+    @responses.activate
+    @pytest.mark.parametrize(
+        "sent",
+        [
+            "0424242",  # a leading zero: another spelling of an id that is already one
+            " 424242",
+            "424242 ",
+            "424242\n",
+            "+424242",
+            "-5",
+            "424242.0",
+            "0x10",
+            "",
+            "0",
+            "٤٢٤٢٤٢",  # Arabic-Indic digits: int() would read them; the rule is ASCII digits only
+            "９９９",  # full-width digits
+            "9223372036854775808",  # one more than the column holds
+            "1" * 20,
+            "1" * 5000,  # far longer than any id: never turned into a number
+            0,
+            2**63,
+            4.5,
+            True,
+        ],
+    )
+    def test_an_account_id_that_is_not_one_is_refused_and_nothing_is_linked(self, member, sent):
+        done = self.run_with_token(member, lambda n: id_token(nonce=n, id=sent))
+        self.assert_refused(done, "no_account_id")
+        assert not TelegramAccount.objects.exists()
+
+    @responses.activate
     def test_a_different_typed_handle_is_reported_as_a_mismatch(self, member):
         member.telegram = "@somebody_else"
         member.save()
@@ -369,7 +418,7 @@ class TestTheReturn:
             {"nonce": "not-ours"},
             {"nonce": ""},
             {"id": None},
-            {"id": "424242"},
+            {"id": "not-a-number"},
             {"id": -5},
             {"id": True},
         ],
@@ -408,7 +457,7 @@ class TestTheReturn:
     @pytest.mark.parametrize(
         ("claim", "kind"),
         [
-            ("424242", "id:str(digits,6)"),  # a number sent as text is told apart from a word
+            ("0424242", "id:str(digits,7)"),  # digits, but not an id's spelling
             ("not-a-number", "id:str"),
             (-5, "id:int"),
             (True, "id:bool"),
@@ -422,7 +471,7 @@ class TestTheReturn:
     ):
         claims = self.refused_for_its_account_id(member, caplog, id=claim)
         assert kind in claims.split(", ")
-        assert "424242" not in caplog.text and "not-a-number" not in caplog.text
+        assert "0424242" not in caplog.text and "not-a-number" not in caplog.text
 
     @responses.activate
     def test_a_claim_name_that_is_not_a_plain_word_is_not_logged_as_it_came(self, member, caplog):
