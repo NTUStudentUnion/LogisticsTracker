@@ -12,7 +12,7 @@ Open **Profile** on the site and find the **Telegram** card. There are three way
 2. **Get a code from the bot.** Press *Open the bot to get a code*, press **Start** in Telegram, and the bot sends you an 8-digit code. Type it on the site within 10 minutes.
 3. **Start in Telegram.** Send `/link` to the bot. It gives you a code; type it on your Profile page within 10 minutes.
 
-With a code, the site **shows you which Telegram account it belongs to** before it links anything. Check it is yours, then confirm. **Never give a code to anyone**, not even someone who says they are from the Operations Support Committee: it would let them connect *their* Telegram to *your* account.
+With a code, the site **shows you which Telegram account it belongs to** before it links anything. Check it is yours, then confirm. Once you are linked, the bot's first message has two buttons: **Open the menu**, and **How do I switch on Read and act?**, which explains where to choose it. **Never give a code to anyone**, not even someone who says they are from the Operations Support Committee: it would let them connect *their* Telegram to *your* account.
 
 A Telegram account can be linked to one person, and a person can link one Telegram account. To use another, unlink first.
 

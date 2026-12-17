@@ -47,7 +47,7 @@ The owner chose A on 16 Dec 2026 (`docs/decisions.md`, "The Telegram bot"): the 
 
 ## Linking (`linking.py`, `oidc.py`)
 
-One Telegram account per person and one person per account (a unique id each way; a clash is a `409` `telegram_taken`/`linked`). The identity is the **numeric Telegram id**; the username is only what Telegram last said and is cached (`sync_username` follows renames). Three ways in, all ending in `link_account`:
+One Telegram account per person and one person per account (a unique id each way; a clash is a `409` `telegram_taken`/`linked`). The identity is the **numeric Telegram id**; the username is only what Telegram last said and is cached (`sync_username` follows renames). Three ways in, all ending in `link_account`, whose message to the chat (`✅ Linked.`) carries two buttons: the menu (`m:home`) and how to switch on Read and act (`m:access`, which explains it and changes nothing):
 
 1. **A code the bot sends, started on the site.** `start_site_link` makes a challenge and a `https://t.me/<bot>?start=<token>` address (192 random bits; only a digest is stored). Pressing Start sends `/start <token>`; `bind_start_token` fixes that Telegram account to the challenge and returns an eight-digit code for the bot to send; the person types it on the site (`verify_code`), is **shown which Telegram account it was**, and confirms (`confirm_link`). A token presented by a second account is refused, so a forwarded link cannot be taken over.
 2. **A code the bot gives, started in Telegram.** `/link` makes a challenge for that account and returns a code; the person types it on their Profile page and the same two steps follow. Codes are looked up by value, so no two live ones are alike.

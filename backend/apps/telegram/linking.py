@@ -43,6 +43,7 @@ from .models import (
     TelegramAccount,
     TelegramMessage,
 )
+from .render import btn
 
 logger = logging.getLogger(__name__)
 
@@ -103,9 +104,16 @@ def _enforce(key: str, limit: int, window: int, message: str) -> None:
         raise DomainError(f"{message} Try again in {wait} seconds.", "rate_limited", 429)
 
 
-def notify(chat_id: int, text: str, *, event: str, user: User | None = None) -> None:
+def notify(
+    chat_id: int,
+    text: str,
+    *,
+    event: str,
+    user: User | None = None,
+    buttons: list[list[dict[str, str]]] | None = None,
+) -> None:
     """A message about the link itself, queued so it goes out with the worker's next pass."""
-    outbox.queue(chat_id, text, event=event, user=user)
+    outbox.queue(chat_id, text, event=event, user=user, buttons=buttons)
 
 
 # --- Starting a code link ------------------------------------------------------------------------
@@ -384,6 +392,10 @@ def link_account(user: User, *, telegram_id: int, username: str, method: str) ->
         ),
         event="telegram.linked",
         user=user,
+        buttons=[
+            [btn("📋 Open the menu", "m:home")],
+            [btn("🔓 How do I switch on Read and act?", "m:access")],
+        ],
     )
     return Linked(account, handle)
 

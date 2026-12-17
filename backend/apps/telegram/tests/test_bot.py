@@ -901,6 +901,9 @@ class TestHomeScreen:
     def test_a_menu_button_cannot_do_more_than_its_command(self, member_bot):
         assert "Read and act" in texts(member_bot.tap("m:request"))[0]
 
+    def test_how_to_switch_on_read_and_act_is_explained(self, member_bot):
+        assert "Profile" in texts(member_bot.tap("m:access"))[0]
+
     def test_a_message_that_is_not_understood_offers_the_menu(self, member_bot):
         said = member_bot.say("hello there")
         assert "did not understand" in texts(said)[0] and "m:loans" in callbacks(said)

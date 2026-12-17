@@ -206,6 +206,7 @@ class TestConfirming:
         assert entry.actor == member and "wendy_m" in entry.summary
         note = TelegramMessage.objects.get(event="telegram.linked")
         assert note.chat_id == 111 and "/unlink" in note.text and member.display_name in note.text
+        assert [b["callback_data"] for row in note.buttons for b in row] == ["m:home", "m:access"]
         assert not LinkChallenge.objects.exists()
 
     def test_a_confirmed_challenge_cannot_be_used_again(self, member):
