@@ -25,8 +25,9 @@ from django.utils import timezone
 from apps.accounts.models import User
 from apps.core.exceptions import DomainError
 from apps.mcp import registry
+from apps.notifications.catalog import CATEGORY_BY_KEY
 
-from . import codes, flows, limits, linking, principal, render
+from . import codes, flows, limits, linking, notify, principal, render
 from .models import Conversation, Pending, TelegramAccount
 from .render import Reply, btn, esc
 from .updates import Incoming
@@ -549,6 +550,26 @@ def _button_menu(account: TelegramAccount, rest: str, reply: Reply) -> None:
     reply.answer("That button is out of date.")
 
 
+def _button_kind(account: TelegramAccount, rest: str, reply: Reply) -> None:
+    """A notification's "Turn off", or its "Turn back on": that kind of message, on Telegram only.
+    Email is not touched, and the choice is the same one Settings shows."""
+    action, _, key = rest.partition(":")
+    if action not in ("off", "on") or key not in CATEGORY_BY_KEY:
+        return reply.answer("That button is out of date.")
+    try:
+        notify.set_preferences(account.user, {key: action == "on"})
+    except ValueError:  # not a kind this person is offered (their role has changed)
+        return reply.answer("You are not offered that kind of message.", alert=True)
+    label = esc(CATEGORY_BY_KEY[key].label)
+    if action == "off":
+        return reply.send(
+            f"Switched off on Telegram: <b>{label}</b>. Email is not changed; Settings still "
+            "decides that.",
+            [[btn("🔔 Turn back on", f"q:on:{key}")]],
+        )
+    reply.send(f"Switched on again on Telegram: <b>{label}</b>.")
+
+
 BUTTONS: dict[str, Command] = {
     "v": _button_view,
     "p": _button_page,
@@ -557,4 +578,5 @@ BUTTONS: dict[str, Command] = {
     "no": _button_decline,
     "w": _button_wizard,
     "m": _button_menu,
+    "q": _button_kind,
 }

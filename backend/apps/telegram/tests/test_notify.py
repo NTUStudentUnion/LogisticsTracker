@@ -289,6 +289,16 @@ class TestButtons:
         rows = notify.buttons(content(), "loan.approved", ("loan", 7))
         assert len(rows) == 1 and "url" in rows[0][0]
 
+    def test_a_kind_of_message_can_be_switched_off_from_it(self):
+        rows = notify.buttons(content(), "loan.due_soon", ("loan", 7), "loan_reminders")
+        assert rows[-1] == [
+            {"text": "🔕 Turn off Loan reminders", "callback_data": "q:off:loan_reminders"}
+        ]
+
+    def test_without_a_kind_there_is_no_switch(self):
+        rows = notify.buttons(content(), "loan.approved", ("loan", 7))
+        assert all(not b.get("callback_data", "").startswith("q:") for row in rows for b in row)
+
     def test_no_link_button_when_the_site_is_not_https(self, settings):
         settings.PUBLIC_BASE_URL = "http://localhost:5173"
         assert notify.buttons(content(), "loan.approved", ("loan", 7)) == []

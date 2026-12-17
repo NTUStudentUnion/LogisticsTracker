@@ -14,7 +14,7 @@ from apps.mcp.registry import REGISTRY
 from apps.notifications.models import EmailMessage
 from apps.storage.models import StorageEntry
 from apps.telegram import flows, render
-from apps.telegram.models import Conversation, Pending, TelegramAccount
+from apps.telegram.models import Conversation, Pending, TelegramAccount, TelegramPreference
 
 from .conftest import callbacks, labels, texts
 
@@ -907,3 +907,28 @@ class TestHomeScreen:
     def test_a_message_that_is_not_understood_offers_the_menu(self, member_bot):
         said = member_bot.say("hello there")
         assert "did not understand" in texts(said)[0] and "m:loans" in callbacks(said)
+
+
+class TestSwitchingAKindOff:
+    """A notification's button switches its kind off on Telegram; the reply switches it back on."""
+
+    def test_a_kind_can_be_switched_off_from_its_message_and_back(self, member_bot, member):
+        off = member_bot.tap("q:off:loan_reminders")
+        assert "Switched off on Telegram" in texts(off)[0]
+        assert "q:on:loan_reminders" in callbacks(off)
+        assert (
+            TelegramPreference.objects.get(user=member, category="loan_reminders").enabled is False
+        )
+        back = member_bot.tap("q:on:loan_reminders")
+        assert "Switched on again" in texts(back)[0]
+        assert (
+            TelegramPreference.objects.get(user=member, category="loan_reminders").enabled is True
+        )
+
+    def test_a_kind_the_person_is_not_offered_cannot_be_switched(self, member_bot, member):
+        refused = member_bot.tap("q:off:ops_requests")  # staff only: a member is not offered it
+        assert refused[0]["params"]["show_alert"] is True
+        assert not TelegramPreference.objects.filter(user=member, category="ops_requests").exists()
+
+    def test_a_switch_that_is_not_known_is_only_answered(self, member_bot):
+        assert not texts(member_bot.tap("q:off:nonsense"))

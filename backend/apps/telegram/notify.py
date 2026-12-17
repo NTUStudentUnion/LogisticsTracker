@@ -130,7 +130,9 @@ def summary(content: EmailContent, event: str = "") -> str:
     return "\n\n".join(parts)
 
 
-def buttons(content: EmailContent, event: str, related: tuple[str, int] | None):
+def buttons(
+    content: EmailContent, event: str, related: tuple[str, int] | None, category: str = ""
+) -> list[list[dict[str, str]]]:
     """A View button (the site's address must be https, which is all Telegram will open from a
     button), and, on a new request, Approve and Reject for the Operations Support Committee: the
     gateway checks the person's permission and their Telegram access again when one is pressed."""
@@ -145,6 +147,9 @@ def buttons(content: EmailContent, event: str, related: tuple[str, int] | None):
         )
     if content.action_url and settings.PUBLIC_BASE_URL.startswith("https://"):
         rows.append([{"text": content.action_label or "View", "url": content.action_url}])
+    if category:  # the kind this message belongs to can be switched off from it
+        label = category_for(category).label
+        rows.append([{"text": f"🔕 Turn off {label}"[:60], "callback_data": f"q:off:{category}"}])
     return rows
 
 
@@ -213,7 +218,7 @@ def mirror(
             queued = 0
             accounts = list(TelegramAccount.objects.filter(user__in=people, can_message=True))
             text = summary(content, event)
-            keyboard = buttons(content, event, related)
+            keyboard = buttons(content, event, related, category)
             # Decided for everyone together (two queries at most), not person by person.
             wanting = {u.pk for u in enabled_users((people[a.user_id] for a in accounts), cat)}
             for account in accounts:

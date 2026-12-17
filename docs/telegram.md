@@ -58,7 +58,7 @@ Operations Support Committee staff also get **Approve** and **Reject** buttons u
 
 ## Notifications on Telegram
 
-Everything the site would email you, you also get on Telegram: loan updates and reminders, storage updates and reminders, and (for staff) new requests, stock alerts and the weekly digest. In **Settings, Notifications** you choose, for each kind, whether you want it by email, on Telegram, both or neither.
+Everything the site would email you, you also get on Telegram: loan updates and reminders, storage updates and reminders, and (for staff) new requests, stock alerts and the weekly digest. In **Settings, Notifications** you choose, for each kind, whether you want it by email, on Telegram, both or neither. Each message from Telegram also has a **🔕 Turn off** button for its kind: pressing it switches that kind off on Telegram only (the email choice is not changed), and the reply offers **🔔 Turn back on**.
 
 Reminders before something is due, removal reminders and the weekly digest arrive **silently**: no sound or buzz, but they stay in the chat to read later. Overdue loans, new requests, decisions and stock alerts make a sound. A Telegram message is a **short summary**: the reference, committee, items and dates, and a button to open the record on the site. It leaves out contact details and the long notes people typed (a long reason is cut short). Telegram chats are stored on Telegram's servers and are not end-to-end encrypted, which is why.
 
