@@ -379,6 +379,67 @@ class TestTheReturn:
         assert done["Location"].endswith(("reason=bad_token", "reason=no_account_id"))
         assert not TelegramAccount.objects.exists()
 
+    def refused_for_its_account_id(self, member, caplog, **claims):
+        """Run a login whose token has `claims` and return what the one WARNING said."""
+        with caplog.at_level(logging.DEBUG, logger="apps"):
+            done = self.run_with_token(member, lambda n: id_token(**{"nonce": n, **claims}))
+        self.assert_refused(done, "no_account_id")
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert warnings[0].startswith(
+            "Telegram ID token has no usable account id; claims received (names and kinds only): "
+        )
+        return warnings[0].split("only): ", 1)[1]
+
+    @responses.activate
+    def test_a_token_without_an_account_id_says_which_claims_it_did_hold(self, member, caplog):
+        claims = self.refused_for_its_account_id(
+            member, caplog, id=None, sub="5551234567", picture="https://cdn.example/p.jpg"
+        )
+        assert claims == (
+            "aud:str, exp:int, iat:int, iss:str, name:str, nonce:str, picture:str, "
+            "preferred_username:str, sub:str(digits,10)"
+        )
+        # the kinds only: no value, whoever it belongs to, reaches the log
+        for value in ("5551234567", "Wendy Member", "wendy_m", CLIENT_ID, "cdn.example"):
+            assert value not in caplog.text
+
+    @responses.activate
+    @pytest.mark.parametrize(
+        ("claim", "kind"),
+        [
+            ("424242", "id:str(digits,6)"),  # a number sent as text is told apart from a word
+            ("not-a-number", "id:str"),
+            (-5, "id:int"),
+            (True, "id:bool"),
+            (4.5, "id:float"),
+            ([1], "id:list"),
+            ({"a": 1}, "id:object"),
+        ],
+    )
+    def test_the_kind_of_an_unusable_account_id_is_named_not_shown(
+        self, member, caplog, claim, kind
+    ):
+        claims = self.refused_for_its_account_id(member, caplog, id=claim)
+        assert kind in claims.split(", ")
+        assert "424242" not in caplog.text and "not-a-number" not in caplog.text
+
+    @responses.activate
+    def test_a_claim_name_that_is_not_a_plain_word_is_not_logged_as_it_came(self, member, caplog):
+        hostile = {"bad name\nINJECTED error=access_denied": 1, "x" * 80: 2}
+        claims = self.refused_for_its_account_id(member, caplog, id=None, **hostile)
+        assert claims.count("?:int") == 2
+        assert "name:str" in claims.split(", ")  # an ordinary name is kept as it is
+        assert "INJECTED" not in caplog.text and "x" * 41 not in caplog.text
+
+    @responses.activate
+    def test_only_the_first_thirty_claims_are_described(self, member, caplog):
+        many = {f"c{i:02d}": i for i in range(40)}
+        claims = self.refused_for_its_account_id(member, caplog, id=None, **many)
+        # the seven the helper always makes (no id) and the nonce, then the forty: 48 in all
+        assert claims.endswith(", (+18 more)")
+        assert len(claims.split(", ")) == 31
+
     @responses.activate
     def test_an_unsigned_token_is_refused(self, member):
         def unsigned(nonce):

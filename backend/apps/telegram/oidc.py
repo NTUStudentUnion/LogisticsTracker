@@ -41,7 +41,7 @@ from jwt import PyJWKSet
 from apps.accounts.models import User
 from apps.core.exceptions import DomainError
 
-from . import linking
+from . import linking, util
 from .models import LinkMethod
 
 logger = logging.getLogger(__name__)
@@ -242,11 +242,57 @@ def verify_id_token(token: str, nonce: str) -> Identity:
         raise OidcError("bad_token")
     telegram_id = claims.get("id")
     if isinstance(telegram_id, bool) or not isinstance(telegram_id, int) or telegram_id <= 0:
+        logger.warning(
+            "Telegram ID token has no usable account id; "
+            "claims received (names and kinds only): %s",
+            _describe_claims(claims),
+        )
         raise OidcError("no_account_id")
     username = claims.get("preferred_username")
     return Identity(
         telegram_id, linking.clean_username(username if isinstance(username, str) else "")
     )
+
+
+_SAFE_CLAIM_NAME = re.compile(r"[A-Za-z0-9_:.-]{1,40}")
+_MAX_CLAIMS_DESCRIBED = 30
+
+
+def _describe_claims(claims: dict) -> str:
+    """The names and kinds of an ID token's claims, **never a value**, for the log line of a token
+    that holds no usable account id. Telegram's documentation names an `id` claim that its
+    discovery document does not list, and nothing had run against the real service when this was
+    written, so an operator needs to see what it really sends. A name that is not a short plain
+    word is shown as `?` (a token is signed by Telegram, but a log line is not the place to trust
+    it). Only for `id` and `sub`, a string of ASCII digits says so, with its length: that is what
+    tells a number sent as text from an opaque word, and it reveals neither value."""
+    parts = []
+    for name, value in sorted(claims.items(), key=lambda item: str(item[0]))[
+        :_MAX_CLAIMS_DESCRIBED
+    ]:
+        label = name if isinstance(name, str) and _SAFE_CLAIM_NAME.fullmatch(name) else "?"
+        if value is None:
+            kind = "null"
+        elif isinstance(value, bool):
+            kind = "bool"
+        elif isinstance(value, int):
+            kind = "int"
+        elif isinstance(value, float):
+            kind = "float"
+        elif isinstance(value, str):
+            kind = "str"
+            if label in ("id", "sub") and util.is_number(value):
+                kind = f"str(digits,{len(value)})"
+        elif isinstance(value, list):
+            kind = "list"
+        elif isinstance(value, dict):
+            kind = "object"
+        else:
+            kind = "other"
+        parts.append(f"{label}:{kind}")
+    if len(claims) > _MAX_CLAIMS_DESCRIBED:
+        parts.append(f"(+{len(claims) - _MAX_CLAIMS_DESCRIBED} more)")
+    return ", ".join(parts)
 
 
 def _same(a, b) -> bool:
