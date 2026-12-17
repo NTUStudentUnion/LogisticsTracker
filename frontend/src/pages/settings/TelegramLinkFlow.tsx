@@ -4,8 +4,10 @@ import { ApiError, api, call } from "@/api/client";
 import { TELEGRAM_KEY, TELEGRAM_PREFERENCES_KEY, useApiMutation } from "@/api/hooks";
 import type { TelegramLinked, TelegramStatus } from "@/api/types";
 import { ME_KEY } from "@/auth/AuthContext";
-import { Button, ErrorNote, Field, Input, buttonClass } from "@/components/ui";
+import allowMessagesImage from "@/assets/telegram/allow-messages.png";
+import { Button, ErrorNote, Field, Input, Modal, buttonClass } from "@/components/ui";
 import {
+  ALLOW_MESSAGES_STEP,
   CODE_LENGTH,
   CODE_LIFETIME_MINUTES,
   INITIAL_FLOW,
@@ -49,6 +51,8 @@ export function TelegramLinkFlow({
   // The server said this code is finished (five wrong guesses, or nothing was checked): shown on the first step.
   const [ended, setEnded] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState(false);
+  // The dialog that says to switch on Allow Messages, shown before the person is sent to Telegram.
+  const [asking, setAsking] = useState(false);
 
   const startHeading = useRef<HTMLHeadingElement>(null);
   const confirmHeading = useRef<HTMLHeadingElement>(null);
@@ -214,24 +218,64 @@ export function TelegramLinkFlow({
 
       {status.oidc_available && (
         <div className="space-y-2">
-          <Button
-            loading={oidc.isPending || redirecting}
-            onClick={() => {
-              onStart();
-              setEnded(null);
-              oidc.mutate();
-            }}
-          >
-            Log in with Telegram
-          </Button>
+          <Button onClick={() => setAsking(true)}>Log in with Telegram</Button>
           <p className="text-[13px] text-ink-muted">
             You go to Telegram to say yes, then come straight back here.
           </p>
+        </div>
+      )}
+      {asking && (
+        <Modal
+          open
+          onOpenChange={(open) => {
+            // Not while the request is on its way: the person is already being taken to Telegram.
+            if (open || oidc.isPending || redirecting) return;
+            oidc.reset();
+            setAsking(false);
+          }}
+          title={ALLOW_MESSAGES_STEP.title}
+          description={ALLOW_MESSAGES_STEP.intro}
+          footer={
+            <>
+              <Button
+                variant="secondary"
+                disabled={oidc.isPending || redirecting}
+                onClick={() => {
+                  oidc.reset();
+                  setAsking(false);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                loading={oidc.isPending || redirecting}
+                onClick={() => {
+                  onStart();
+                  setEnded(null);
+                  oidc.mutate();
+                }}
+              >
+                {ALLOW_MESSAGES_STEP.proceed}
+              </Button>
+            </>
+          }
+        >
+          <figure className="space-y-2">
+            <div className="rounded-lg border border-line-strong bg-surface-sunken p-2">
+              <img
+                src={allowMessagesImage}
+                alt={ALLOW_MESSAGES_STEP.alt}
+                className="mx-auto h-auto w-full max-w-md rounded-md"
+              />
+            </div>
+            <figcaption className="text-[13px] text-ink-muted">{ALLOW_MESSAGES_STEP.caption}</figcaption>
+          </figure>
+          <p className="text-[13px] text-ink-muted">{ALLOW_MESSAGES_STEP.why}</p>
           <ErrorNote error={oidc.error} />
           <p role="status" className="text-[13px] text-ink-muted">
             {redirecting ? "Taking you to Telegram…" : ""}
           </p>
-        </div>
+        </Modal>
       )}
 
       <div className="space-y-3">

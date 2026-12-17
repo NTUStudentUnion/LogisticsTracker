@@ -8,7 +8,7 @@ The Logistics Tracker has a Telegram bot. Once you have linked your Telegram acc
 
 Open **Profile** on the site and find the **Telegram** card. There are three ways; any one will do.
 
-1. **Log in with Telegram.** Press the button, approve it in Telegram, and you come back linked. This also lets the bot write to you first, so notifications can start at once.
+1. **Log in with Telegram.** Press the button, read the short note that opens, then continue to Telegram and approve it there: you come back linked. On Telegram's screen **switch on Allow Messages** (it starts off): that is what lets the bot write to you first, so notifications can start at once. If you leave it off you are still linked, but open the bot and press **Start** afterwards, or it cannot message you.
 2. **Get a code from the bot.** Press *Open the bot to get a code*, press **Start** in Telegram, and the bot sends you an 8-digit code. Type it on the site within 10 minutes.
 3. **Start in Telegram.** Send `/link` to the bot. It gives you a code; type it on your Profile page within 10 minutes.
 

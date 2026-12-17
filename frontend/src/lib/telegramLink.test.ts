@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   ACCESS_CHOICES,
+  ALLOW_MESSAGES_STEP,
   CODE_LENGTH,
   CODE_LIFETIME_MINUTES,
   GENERIC_REASON,
@@ -419,5 +422,44 @@ describe("coming back from Telegram login", () => {
       tone: "error",
       text: GENERIC_REASON,
     });
+  });
+});
+
+describe("the step before Telegram login", () => {
+  const picture = readFileSync(
+    fileURLToPath(new URL("../assets/telegram/allow-messages.png", import.meta.url)),
+  );
+
+  it("names the switch as Telegram's own screen does, and says to press its Log in button", () => {
+    expect(ALLOW_MESSAGES_STEP.intro).toContain("Allow Messages");
+    expect(ALLOW_MESSAGES_STEP.intro).toContain("Log in");
+    expect(ALLOW_MESSAGES_STEP.alt).toContain("Allow Messages");
+  });
+
+  it("says what happens if the switch is left off, and what to do then", () => {
+    expect(ALLOW_MESSAGES_STEP.why).toMatch(/Start/);
+    expect(ALLOW_MESSAGES_STEP.why).toMatch(/cannot message you/);
+  });
+
+  it("describes the picture for a screen reader without calling it an image, and captions it", () => {
+    expect(ALLOW_MESSAGES_STEP.alt.length).toBeGreaterThan(40);
+    expect(ALLOW_MESSAGES_STEP.alt).not.toMatch(/^(image|picture|screenshot) of/i);
+    expect(ALLOW_MESSAGES_STEP.caption.length).toBeGreaterThan(10);
+  });
+
+  it("uses the words of the British English house style", () => {
+    for (const text of Object.values(ALLOW_MESSAGES_STEP)) {
+      expect(text).not.toMatch(/\b(color|authorize|organization)\b/i);
+    }
+  });
+
+  it("has its picture committed, as a PNG cropped to the one row that matters", () => {
+    expect(picture.subarray(1, 4).toString("ascii")).toBe("PNG");
+    // The width and height are in the header's first chunk. A full screenshot of Telegram's screen is
+    // about 770 pixels tall and shows the person's device and address; this one stops after the row.
+    const width = picture.readUInt32BE(16);
+    const height = picture.readUInt32BE(20);
+    expect(width).toBeGreaterThan(200);
+    expect(height).toBeLessThan(250);
   });
 });

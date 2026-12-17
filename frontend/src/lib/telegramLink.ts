@@ -224,6 +224,24 @@ export const ACCESS_CHOICES: readonly { value: TelegramAccess; label: string; de
   },
 ];
 
+// --- The step before Telegram login ---------------------------------------------------------------------
+/**
+ * What the dialog says before the person is sent to Telegram to log in. Telegram's confirmation screen has a
+ * switch, **Allow Messages**, that starts off, and nothing the site can send changes that (its documentation
+ * names no way to preset it), so the person is told to turn it on. The words in `intro` and `alt` use the
+ * label exactly as Telegram's screen shows it, and the picture is `src/assets/telegram/allow-messages.png`.
+ * `why` is what happens if the switch stays off: the bot may only message someone who has pressed Start or
+ * allowed it here, and the Profile card already says so when a message was refused.
+ */
+export const ALLOW_MESSAGES_STEP = {
+  title: "Before you go to Telegram",
+  intro: "Telegram will ask you to confirm the login. Switch on Allow Messages, then press Log in.",
+  alt: "Part of Telegram's login screen: a row called Allow Messages with a switch, circled in yellow, that is turned off.",
+  caption: "Telegram's own screen. The switch starts off, so turn it on.",
+  why: "This lets the bot send you reminders and alerts. If you leave it off you can still link, but open the bot and press Start afterwards, or it cannot message you.",
+  proceed: "Continue to Telegram",
+} as const;
+
 // --- Addresses -----------------------------------------------------------------------------------------
 
 /** The address as given if it is a web address (http or https), else null: nothing else is ever opened or followed. */
