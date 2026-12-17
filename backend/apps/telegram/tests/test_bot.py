@@ -860,3 +860,47 @@ class TestStorageAndReferences:
     def test_a_reference_that_is_not_there_is_refused_not_misread(self, member_bot):
         said = texts(member_bot.say("LN-99999"))[0]
         assert said and "did not understand" not in said
+
+
+class TestHomeScreen:
+    """/menu, /help and the home screen's buttons: what a person may do, and a way back."""
+
+    @pytest.fixture
+    def writer(self, gateway, member, link):
+        link(member, MEMBER, "wendy_m", access=TokenScope.READ_WRITE)
+        return gateway
+
+    def test_the_menu_shows_what_this_person_may_use(self, member_bot):
+        said = labels(member_bot.say("/menu"))
+        assert {"📋 My loans", "📦 Storage", "🔎 Find equipment", "📊 Needs attention"} <= set(said)
+        assert "📝 Request" not in said  # read only: asking is not offered
+
+    def test_someone_who_may_act_is_offered_requests(self, writer):
+        assert "📝 Request" in labels(writer.say("/menu"))
+
+    def test_help_comes_with_the_same_buttons(self, member_bot):
+        assert "📋 My loans" in labels(member_bot.say("/help"))
+
+    def test_a_button_does_what_its_command_does(self, member_bot, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)], committee="WIC")
+        listed = member_bot.tap("m:loans")
+        assert "Open loans" in texts(listed)[0]
+        assert f"v:l:{loan.pk}" in callbacks(listed)
+
+    def test_every_card_and_list_has_a_way_back(self, member_bot, member, make_item, make_loan):
+        loan = make_loan(member, [(make_item("Stool", owned=10), 1)], committee="WIC")
+        assert "m:home" in callbacks(member_bot.say(f"/loan {loan.reference}"))
+        assert "m:home" in callbacks(member_bot.say("/loans"))
+
+    def test_the_way_back_brings_the_menu(self, member_bot):
+        assert "m:loans" in callbacks(member_bot.tap("m:home"))
+
+    def test_a_button_that_is_not_known_is_only_answered(self, member_bot):
+        assert not texts(member_bot.tap("m:nonsense"))
+
+    def test_a_menu_button_cannot_do_more_than_its_command(self, member_bot):
+        assert "Read and act" in texts(member_bot.tap("m:request"))[0]
+
+    def test_a_message_that_is_not_understood_offers_the_menu(self, member_bot):
+        said = member_bot.say("hello there")
+        assert "did not understand" in texts(said)[0] and "m:loans" in callbacks(said)

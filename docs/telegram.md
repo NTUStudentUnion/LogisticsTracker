@@ -38,6 +38,7 @@ Send `/help` in the chat for the list that fits your role. In short:
 | `/dashboard` | What needs attention. |
 | `/request` | Ask for equipment or storage, step by step. At the end you see the whole request, and a **Change** button for each answer: tap one to answer that question again, and the rest stay. |
 | `/me` | Who the bot thinks you are, your role and what it may do for you. |
+| `/menu` | The same list as `/help`, with buttons for what you can do: My loans, Storage, Find equipment, Needs attention and, with Read and act, Request. Every card and list has a **◀ Menu** button back to it. |
 | `/cancel` | Stop what you were in the middle of. |
 | `/unlink` | Disconnect this Telegram account. |
 

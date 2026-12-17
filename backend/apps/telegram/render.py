@@ -166,6 +166,16 @@ def btn(text: str, data: str) -> Button:
     return {"text": text[:60], "callback_data": data}
 
 
+def menu_button() -> Button:
+    """Back to the home screen: on every card and list, so no screen is a dead end."""
+    return btn("◀ Menu", "m:home")
+
+
+def grid(buttons: list[Button], width: int = 2) -> Keyboard:
+    """The buttons in rows of `width`."""
+    return [buttons[i : i + width] for i in range(0, len(buttons), width)]
+
+
 def url_button(text: str, path: str) -> list[Button]:
     """A link to the site, as a row, or nothing when the site is not https (Telegram only opens
     https addresses from a button)."""
@@ -196,6 +206,7 @@ def loan_buttons(loan: dict[str, Any]) -> Keyboard:
         second.append(btn("🚫 Cancel loan", f"a:l:{loan['id']}:cancel"))
     rows += [row for row in (first, second) if row]
     rows.append(url_button("Open on the site", f"/loans/{loan['id']}"))
+    rows.append([menu_button()])
     return rows
 
 
@@ -216,6 +227,7 @@ def entry_buttons(entry: dict[str, Any]) -> Keyboard:
     if actions.get("cancel"):
         rows.append([btn("🚫 Cancel request", f"a:s:{entry['id']}:cancel")])
     rows.append(url_button("Open on the site", f"/storage/requests/{entry['id']}"))
+    rows.append([menu_button()])
     return rows
 
 

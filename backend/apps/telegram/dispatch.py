@@ -161,7 +161,7 @@ def _linked(account: TelegramAccount, incoming: Incoming, reply: Reply) -> None:
             Conversation.objects.filter(telegram_id=account.telegram_id).delete()
         run = COMMANDS.get(command)
         if run is None:
-            reply.send("I did not understand that. Send /help to see what I can do.")
+            _not_understood(account, reply)
         else:
             run(account, argument.strip(), reply)
         return
@@ -173,7 +173,7 @@ def _linked(account: TelegramAccount, incoming: Incoming, reply: Reply) -> None:
         if kind == "l":
             return show_loan(account, selector, reply)
         return show_entry(account, selector, reply)
-    reply.send("I did not understand that. Send /help to see what I can do.")
+    _not_understood(account, reply)
 
 
 def _button(account: TelegramAccount, incoming: Incoming, reply: Reply) -> None:
@@ -213,8 +213,35 @@ def _bare_reference(text: str) -> tuple[str, dict[str, object]] | None:
     return ("l" if match.group(1) == "LN" else "s"), selector or {}
 
 
+def _visible(account: TelegramAccount) -> set[str]:
+    return {spec.name for spec in registry.visible_to(principal.TelegramPrincipal(account))}
+
+
+def menu_keyboard(account: TelegramAccount) -> render.Keyboard:
+    """The home screen's buttons: only what this person may do, as the commands would show it."""
+    visible = _visible(account)
+    buttons = []
+    if "list_loans" in visible:
+        buttons.append(btn("📋 My loans", "m:loans"))
+    if "list_storage_entries" in visible:
+        buttons.append(btn("📦 Storage", "m:storage"))
+    if "search_inventory" in visible:
+        buttons.append(btn("🔎 Find equipment", "m:find"))
+    if "get_dashboard_summary" in visible:
+        buttons.append(btn("📊 Needs attention", "m:dashboard"))
+    if account.allows_write and visible & {"request_loan", "request_storage_entry"}:
+        buttons.append(btn("📝 Request", "m:request"))
+    return render.grid(buttons)
+
+
+def _not_understood(account: TelegramAccount, reply: Reply) -> None:
+    reply.send(
+        "I did not understand that. Send /help to see what I can do.", menu_keyboard(account)
+    )
+
+
 def cmd_help(account: TelegramAccount, argument: str, reply: Reply) -> None:
-    visible = {spec.name for spec in registry.visible_to(principal.TelegramPrincipal(account))}
+    visible = _visible(account)
     lines = ["<b>Logistics Tracker</b>", ""]
     if "list_loans" in visible:
         lines += ["/loans – your open loans (<code>/loans overdue</code>, <code>/loans all</code>)"]
@@ -224,7 +251,11 @@ def cmd_help(account: TelegramAccount, argument: str, reply: Reply) -> None:
         lines += ["/stored – what is in the store room"]
     if "search_inventory" in visible:
         lines += ["/find table – look for equipment"]
-    lines += ["/dashboard – what needs attention", "/me – who I think you are"]
+    lines += [
+        "/dashboard – what needs attention",
+        "/me – who I think you are",
+        "/menu – this list, with buttons",
+    ]
     if account.allows_write and visible & {"request_loan", "request_storage_entry"}:
         lines += ["/request – ask for equipment or storage"]
     lines += ["/cancel – stop what we were doing", "/unlink – disconnect this Telegram account"]
@@ -234,7 +265,7 @@ def cmd_help(account: TelegramAccount, argument: str, reply: Reply) -> None:
             "I can only look things up for you. To make requests and decisions from here, "
             "switch on <b>Read and act</b> on your Profile page.",
         ]
-    reply.send("\n".join(lines))
+    reply.send("\n".join(lines), menu_keyboard(account))
 
 
 def cmd_me(account: TelegramAccount, argument: str, reply: Reply) -> None:
@@ -291,6 +322,7 @@ def _loan_list(account: TelegramAccount, flt: str, page: int, reply: Reply, *, e
         return reply.edit(text) if edit else reply.send(text)
     keyboard = [[btn(render.loan_button_label(r), f"v:l:{r['id']}")] for r in rows]
     keyboard.append(render.pager("l", page, outcome.data["has_more"], flt))
+    keyboard.append([render.menu_button()])
     text = f"<b>{title}</b> ({outcome.data['total']})"
     reply.edit(text, keyboard) if edit else reply.send(text, keyboard)
 
@@ -327,6 +359,7 @@ def _entry_list(account: TelegramAccount, flt: str, page: int, reply: Reply, *, 
         return reply.edit(text) if edit else reply.send(text)
     keyboard = [[btn(render.entry_line(r)[:60], f"v:s:{r['id']}")] for r in rows]
     keyboard.append(render.pager("s", page, outcome.data["has_more"], flt))
+    keyboard.append([render.menu_button()])
     text = f"<b>{title}</b> ({outcome.data['total']})"
     reply.edit(text, keyboard) if edit else reply.send(text, keyboard)
 
@@ -416,6 +449,7 @@ def cmd_request(account: TelegramAccount, argument: str, reply: Reply) -> None:
 COMMANDS: dict[str, Command] = {
     "/start": cmd_help,
     "/help": cmd_help,
+    "/menu": cmd_help,
     "/me": cmd_me,
     "/dashboard": cmd_dashboard,
     "/loans": cmd_loans,
@@ -474,6 +508,24 @@ def _button_wizard(account: TelegramAccount, rest: str, reply: Reply) -> None:
     flows.on_button(account, rest, reply)
 
 
+def _button_menu(account: TelegramAccount, rest: str, reply: Reply) -> None:
+    """The home screen's buttons. Each does what its command does, and is checked the same way."""
+    Conversation.objects.filter(telegram_id=account.telegram_id).delete()  # as a command does
+    if rest == "home":
+        return cmd_help(account, "", reply)
+    if rest == "loans":
+        return _loan_list(account, "open", 1, reply, edit=False)
+    if rest == "storage":
+        return _entry_list(account, "open", 1, reply, edit=False)
+    if rest == "find":
+        return reply.send("Send <code>/find</code> and a word, such as <code>/find table</code>.")
+    if rest == "dashboard":
+        return cmd_dashboard(account, "", reply)
+    if rest == "request":
+        return flows.start_request(account, reply)
+    reply.answer("That button is out of date.")
+
+
 BUTTONS: dict[str, Command] = {
     "v": _button_view,
     "p": _button_page,
@@ -481,4 +533,5 @@ BUTTONS: dict[str, Command] = {
     "ok": _button_confirm,
     "no": _button_decline,
     "w": _button_wizard,
+    "m": _button_menu,
 }
