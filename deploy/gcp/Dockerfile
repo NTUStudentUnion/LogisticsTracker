@@ -50,7 +50,7 @@ RUN node /tmp/precompress.mjs dist
 FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS python-base
 
 # ---- uv: the package manager, copied into venv (not into the image that ships) ------------------
-FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17 AS uv
 
 # ---- venv: the production Python environment ----------------------------------------------------
 FROM python-base AS venv
