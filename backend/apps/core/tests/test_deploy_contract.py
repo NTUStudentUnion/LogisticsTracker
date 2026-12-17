@@ -316,30 +316,69 @@ def test_the_smtp_password_is_read_only_where_mail_is_sent_and_only_the_worker_s
 
 
 def test_the_telegram_bot_token_is_read_only_where_messages_are_sent_and_only_the_worker_sends():
-    """The bot token is the worker job's alone (secrets.tf): the web service never uses it."""
+    """The worker sends the notifications; the web service sends only a webhook's replies.
+
+    The bot token is the worker job's (secrets.tf) and, only with `telegram_webhook_enabled`, the
+    web service's too (the previous test holds the secrets to the plan). So the code that uses it
+    has to be exactly: the Bot API client, the outbox (the worker's notifications), the webhook's
+    replies (reached from the webhook view alone, which answers 503 without a token) and the
+    operator's `telegram_webhook` command (run by hand, never as a job).
+    """
     code = backend_code()
     readers = {path for path, text in code.items() if "settings.TELEGRAM_BOT_TOKEN" in text}
     assert readers == {"apps/telegram/botapi.py"}, readers
-    # Only the Bot API client uses the token, and only the outbox calls that client.
+    # Only the Bot API client uses the token, and only these modules call that client.
     send = r"\bbotapi\.(call|send_message)\("
     senders = {path for path, text in code.items() if re.search(send, text)}
-    assert senders == {"apps/telegram/outbox.py"}, senders
+    assert senders == {
+        "apps/telegram/outbox.py",
+        "apps/telegram/replies.py",
+    }, senders
     # Delivery is called by the worker alone (the web service queues a message and never sends it).
     deliver = r"apps\.telegram\.outbox import deliver_pending|\boutbox\.deliver_pending\("
     callers = {path for path, text in code.items() if re.search(deliver, text)}
     assert callers == {"apps/notifications/management/commands/run_worker.py"}, callers
+    # The webhook's replies are sent from the web request only: one module uses them, and it is
+    # the webhook view, not anything a job runs (a job is not given the token in every mode).
+    replies = r"apps\.telegram\.replies\b|from \. import .*\breplies\b|from \.replies import"
+    users = {path for path, text in code.items() if re.search(replies, text)}
+    assert users == {"apps/telegram/webhook.py"}, users
+    webhook = r"apps\.telegram\.(webhook|replies)\b|from \. import .*\b(webhook|replies)\b"
+    for path in (
+        "apps/notifications/management/commands/run_worker.py",
+        "apps/telegram/jobs.py",
+        "apps/telegram/outbox.py",
+    ):
+        assert not re.search(webhook, code[path]), f"{path} reaches the webhook or its replies"
+    # `telegram_webhook set` needs the webhook secret, which no job holds: it must never be a Cloud
+    # Run job's command or a Scheduler target (the operator runs it from their own side). A job's
+    # arguments are quoted strings, so a quoted `telegram_webhook` is a job running it (the words in
+    # a description are not).
+    as_a_job = r"[\"']telegram_webhook[\"']|manage\.py,\s*telegram_webhook\b"
+    for tf in TERRAFORM.glob("*.tf"):
+        assert not re.search(as_a_job, read(tf)), f"{tf.name} runs telegram_webhook as a job"
 
 
-def test_the_telegram_gateway_and_login_secrets_are_read_only_where_the_web_service_uses_them():
-    """The gateway secret and the login client secret are the web service's alone (secrets.tf)."""
+def test_the_gateway_webhook_and_login_secrets_are_read_only_where_the_web_service_uses_them():
+    """The gateway, webhook and login client secrets are the web service's alone (secrets.tf)."""
     code = backend_code()
     gateway = {path for path, text in code.items() if "settings.TELEGRAM_GATEWAY_SECRET" in text}
     assert gateway == {"apps/telegram/gateway.py"}, gateway
     login = {path for path, text in code.items() if "settings.TELEGRAM_OIDC_CLIENT_SECRET" in text}
     assert login == {"apps/telegram/oidc.py"}, login
-    # Neither module is reached from the worker: the worker's code (run_worker, the scheduled jobs)
-    # must not import the gateway or the login flow, or a job would need a secret it is not given.
-    imports = r"apps\.telegram\.(gateway|oidc)\b|from \. import .*\b(gateway|oidc)\b"
+    # The webhook secret (and the previous one kept for a rotation) is read by the webhook view and
+    # nothing else: not the replies, not the operator's command (which asks the view's module for
+    # the current value instead of reading the setting), and not the Bot API client.
+    webhook = {path for path, text in code.items() if "settings.TELEGRAM_WEBHOOK_SECRET" in text}
+    assert webhook == {"apps/telegram/webhook.py"}, webhook
+    # None of these modules is reached from the worker: the worker's code (run_worker, the scheduled
+    # jobs) must not import the gateway, the webhook, the webhook's replies or the login flow, or a
+    # job would need a secret it is not given.
+    imports = (
+        r"apps\.telegram\.(gateway|webhook|replies|oidc)\b"
+        r"|from \. import .*\b(gateway|webhook|replies|oidc)\b"
+        r"|from \.(gateway|webhook|replies|oidc) import"
+    )
     for path in (
         "apps/notifications/management/commands/run_worker.py",
         "apps/telegram/jobs.py",

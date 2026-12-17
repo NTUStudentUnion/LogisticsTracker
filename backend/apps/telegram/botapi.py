@@ -1,12 +1,23 @@
-"""A very small client for the Telegram Bot API: `sendMessage` for the notifications, and nothing
-else. (The bot's replies to what people write to it are sent by the Serverless bot itself, with the
-platform's own credentials; this is only for what the site starts, which the Serverless sandbox
-cannot receive.)
+"""A very small client for the Telegram Bot API: `call` for any method, and `send_message` for the
+notifications.
+
+Who calls it, and why each of the three may (`apps/core/tests/test_deploy_contract.py` holds this
+list, and that nothing else calls it or reads the token):
+
+* `outbox.py`, **the worker**: `sendMessage`, the Telegram copy of every notification.
+* `replies.py`, **the web service, in webhook mode only**: the replies to what people write to the
+  bot (`sendMessage`, `editMessageText`, `answerCallbackQuery`, each checked first). With the
+  Serverless bot a relay sent those with the platform's own credentials and the web service never
+  held the token; in webhook mode the web service holds it too, which is what that mode costs.
+* `management/commands/telegram_webhook.py`, **the operator**: `setWebhook`, `getWebhookInfo` and
+  `deleteWebhook`, run from the operator's own machine or a one-off container, never as a Cloud
+  Run job.
 
 **The token is in the URL, so the URL must never leave this module.** `requests` puts the address
 into the text of most of its exceptions, and a logged exception is how a token reaches a log. Every
 failure is therefore re-raised as one of the two exceptions below, which carry a description and
 never the address, and `logfilters.RedactBotTokens` is a second net for anything that slips through.
+(The parameters of a call never leave it either: `setWebhook` carries the webhook secret.)
 """
 
 import logging

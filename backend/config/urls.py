@@ -9,6 +9,7 @@ Layout:
     /api/v1/...         the REST API (see config/api_urls.py)
     /api/mcp            the MCP endpoint for AI assistants (apps/mcp; not in the OpenAPI schema)
     /api/telegram/gateway  the Telegram bot's endpoint (apps/telegram; not in the OpenAPI schema)
+    /api/telegram/webhook  the webhook Telegram posts to, the other way to host the bot
     /api/auth/telegram/callback  the return from Telegram login (apps/telegram)
     /django-admin/      Django admin, only when ENABLE_ADMIN is on
 """

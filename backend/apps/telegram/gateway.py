@@ -22,6 +22,17 @@ same order: cheapest and least informative first.
    done twice, and a failure rolls the record back so that a retry is handled.
 
 What is logged is the kind of update and whether it worked: never the text, a name or the secret.
+
+**Every non-2xx this view answers is a choice** (the relay reads them: `telegram-bot/`): 404 (off),
+405 (not `POST`), 401 (secret), 503 (no secret set: a setting only an operator can fix), 411 and
+413 (the body), 400 (not an update), 429 (too many) and 500 (a bug: the update is not recorded, so
+a retry is handled).
+
+**The second way in** (`webhook.py`) shares everything from the body onwards: the functions below
+(`read_body`, `parse_update`, `handle_update`, `secret_matches`) are called by both views, so the
+two endpoints cannot read an update, limit it, record it or handle it differently. They differ in
+who is talking (a bearer secret from the relay, Telegram's own header) and in who answers the
+person (the relay runs the actions this returns; the webhook sends them itself).
 """
 
 import hashlib
@@ -30,6 +41,8 @@ import json
 import logging
 import pathlib
 import traceback
+from dataclasses import dataclass
+from typing import Literal
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -38,6 +51,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from . import dispatch, limits, updates
 from .models import SeenUpdate
+from .render import Reply
 from .util import is_number
 
 logger = logging.getLogger(__name__)
@@ -48,19 +62,37 @@ MAX_BODY_BYTES = 64 * 1024
 # was a 500 instead of a 413.
 MAX_LENGTH_DIGITS = 10
 
+# The keys of a Telegram update that this bot takes (`updates.parse` reads these three).
+UPDATE_KEYS = ("message", "callback_query", "my_chat_member")
 
-def _json(body: dict, status: int = 200) -> JsonResponse:
+
+def json_response(body: dict, status: int = 200) -> JsonResponse:
     response = JsonResponse(body, status=status)
     response["Cache-Control"] = "no-store"
     return response
 
 
+def secret_digests(*secrets: str) -> list[bytes]:
+    """The SHA-256 digests of the secrets that are set (a blank one is not a secret)."""
+    return [hashlib.sha256(secret.encode()).digest() for secret in secrets if secret]
+
+
+def secret_matches(presented: str, known: list[bytes]) -> bool:
+    """Whether `presented` is one of the secrets whose digests are `known`, in constant time.
+
+    Both sides are hashed first, so the comparison is between two strings of the same length that
+    say nothing about the secret's, and every configured secret is compared whatever the first
+    answer was, so the time says nothing about which one matched.
+    """
+    digest = hashlib.sha256(presented.strip().encode()).digest()
+    matches = [hmac.compare_digest(digest, secret) for secret in known]
+    return any(matches)
+
+
 def _secrets() -> list[bytes]:
-    return [
-        hashlib.sha256(secret.encode()).digest()
-        for secret in (settings.TELEGRAM_GATEWAY_SECRET, settings.TELEGRAM_GATEWAY_SECRET_PREVIOUS)
-        if secret
-    ]
+    return secret_digests(
+        settings.TELEGRAM_GATEWAY_SECRET, settings.TELEGRAM_GATEWAY_SECRET_PREVIOUS
+    )
 
 
 def _authorised(request) -> bool | None:
@@ -70,10 +102,8 @@ def _authorised(request) -> bool | None:
         return None
     header = request.META.get("HTTP_AUTHORIZATION", "")
     scheme, _, presented = header.partition(" ")
-    digest = hashlib.sha256(presented.strip().encode()).digest()
-    # Every configured secret is compared, whatever the first answer, so timing says nothing.
-    matches = [hmac.compare_digest(digest, secret) for secret in known]
-    return scheme.lower() == "bearer" and any(matches)
+    matched = secret_matches(presented, known)
+    return scheme.lower() == "bearer" and matched
 
 
 def _is_chunked(request) -> bool:
@@ -90,7 +120,7 @@ def _is_chunked(request) -> bool:
     )
 
 
-def _read_body(request) -> bytes | JsonResponse:
+def read_body(request) -> bytes | JsonResponse:
     """The body, at most `MAX_BODY_BYTES` of it, or the response that refuses it.
 
     A `Content-Length` decides when there is one, chunked or not. Without one, the body is read from
@@ -102,14 +132,93 @@ def _read_body(request) -> bytes | JsonResponse:
     length = request.META.get("CONTENT_LENGTH", "")
     if is_number(length):
         if len(length) > MAX_LENGTH_DIGITS or int(length) > MAX_BODY_BYTES:
-            return _json({"error": "too_large"}, 413)
+            return json_response({"error": "too_large"}, 413)
         return request.read(MAX_BODY_BYTES)
     if length == "" and _is_chunked(request):
         body = request.META["wsgi.input"].read(MAX_BODY_BYTES + 1)
         if len(body) > MAX_BODY_BYTES:
-            return _json({"error": "too_large"}, 413)
+            return json_response({"error": "too_large"}, 413)
         return body
-    return _json({"error": "length_required"}, 411)
+    return json_response({"error": "length_required"}, 411)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What became of an update at one step of the pipeline, for the view to answer in its own way.
+
+    `kind` is one of: from `parse_update`, `malformed` (not an update this bot understands: `label`
+    says which kind it claimed to be and why it was refused, never what it held), `ignored` (not
+    for a private chat with a person, or a kind the bot does not take) and `parsed` (`incoming` is
+    set); from `handle_update`, `rate_limited` (`retry_after` seconds), `duplicate` (already
+    handled), `failed` (a bug: logged, not recorded as seen) and `handled` (`reply` is set).
+    """
+
+    kind: Literal[
+        "malformed", "ignored", "parsed", "rate_limited", "duplicate", "failed", "handled"
+    ]
+    incoming: updates.Incoming | None = None
+    reply: Reply | None = None
+    retry_after: int = 0
+    label: str = ""
+
+
+def _claimed_kind(payload: object) -> str:
+    """Which kind of update a refused body claimed to be: a fixed word, never anything it held."""
+    if not isinstance(payload, dict):
+        return "unreadable"
+    for key in UPDATE_KEYS:
+        if key in payload:
+            return key
+    return "other"
+
+
+def parse_update(body: bytes) -> Outcome:
+    """The body as an update: `parsed` with the `Incoming`, `ignored`, or `malformed`."""
+    payload: object = None
+    try:
+        payload = json.loads(body.decode("utf-8"))
+        incoming = updates.parse(payload)
+    except (ValueError, RecursionError) as exc:  # bad JSON, bad UTF-8, or not an update
+        return Outcome("malformed", label=f"{_claimed_kind(payload)}, {type(exc).__name__}")
+    if incoming is None:
+        return Outcome("ignored")
+    return Outcome("parsed", incoming=incoming)
+
+
+def handle_update(incoming: updates.Incoming, source: str) -> Outcome:
+    """Limit, record and handle one update. `source` (`gateway` or `webhook`) only words the log.
+
+    The count of the rate limit is committed by itself, before any work. The update's id and the
+    handling are one transaction, so a repeat does nothing and a failure leaves the id unrecorded:
+    a retry is handled. The transaction is over when this returns: whatever the caller does with
+    `reply` (the webhook's Bot API calls) happens after the commit, never inside it.
+    """
+    wait = limits.charge(f"update:{incoming.telegram_id}", settings.TELEGRAM_RATE_LIMIT_PER_MINUTE)
+    if wait is not None:
+        return Outcome("rate_limited", retry_after=wait)
+
+    try:
+        with transaction.atomic():
+            try:
+                with transaction.atomic():
+                    SeenUpdate.objects.create(update_id=incoming.update_id)
+            except IntegrityError:
+                return Outcome("duplicate")  # already handled
+            reply = dispatch.handle(incoming)
+    except Exception as exc:  # a bug: nothing is shown, the update is not marked as seen
+        # Where it failed, never what it said: an exception's text can hold what the person typed
+        # (`invalid literal for int(): '...'`), and nothing a person wrote goes in the log.
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        logger.error(
+            "Telegram %s failed handling a %s update: %s at %s:%s",
+            source,
+            incoming.kind,
+            type(exc).__name__,
+            pathlib.PurePath(frame.filename).name,
+            frame.lineno,
+        )
+        return Outcome("failed")
+    return Outcome("handled", reply=reply)
 
 
 @csrf_exempt
@@ -118,52 +227,36 @@ def telegram_gateway(request):
     if not settings.TELEGRAM_ENABLED:
         return HttpResponse(status=404)
     if request.method != "POST":
-        response = _json({"error": "method_not_allowed"}, 405)
+        response = json_response({"error": "method_not_allowed"}, 405)
         response["Allow"] = "POST"
         return response
     authorised = _authorised(request)
     if authorised is None:
         logger.error("The Telegram gateway has no secret configured (TELEGRAM_GATEWAY_SECRET).")
-        return _json({"error": "not_configured"}, 503)
+        return json_response({"error": "not_configured"}, 503)
     if not authorised:
-        return _json({"error": "unauthorized"}, 401)
+        return json_response({"error": "unauthorized"}, 401)
 
-    body = _read_body(request)
+    body = read_body(request)
     if isinstance(body, HttpResponse):
         return body
-    try:
-        payload = json.loads(body.decode("utf-8"))
-        incoming = updates.parse(payload)
-    except (ValueError, RecursionError):  # bad JSON, bad UTF-8, or a body that is not an update
-        return _json({"error": "bad_request"}, 400)
-    if incoming is None:
-        return _json({"actions": []})
+    parsed = parse_update(body)
+    if parsed.kind == "malformed":
+        return json_response({"error": "bad_request"}, 400)
+    if parsed.incoming is None:  # ignored
+        return json_response({"actions": []})
+    incoming = parsed.incoming
 
-    wait = limits.charge(f"update:{incoming.telegram_id}", settings.TELEGRAM_RATE_LIMIT_PER_MINUTE)
-    if wait is not None:
-        response = _json({"error": "rate_limited", "retry_after": wait}, 429)
-        response["Retry-After"] = str(wait)
+    outcome = handle_update(incoming, "gateway")
+    if outcome.kind == "rate_limited":
+        response = json_response({"error": "rate_limited", "retry_after": outcome.retry_after}, 429)
+        response["Retry-After"] = str(outcome.retry_after)
         return response
-
-    try:
-        with transaction.atomic():
-            try:
-                with transaction.atomic():
-                    SeenUpdate.objects.create(update_id=incoming.update_id)
-            except IntegrityError:
-                return _json({"actions": []})  # already handled
-            reply = dispatch.handle(incoming)
-    except Exception as exc:  # a bug: nothing is shown, the update is not marked as seen
-        # Where it failed, never what it said: an exception's text can hold what the person typed
-        # (`invalid literal for int(): '...'`), and nothing a person wrote goes in the log.
-        frame = traceback.extract_tb(exc.__traceback__)[-1]
-        logger.error(
-            "Telegram gateway failed handling a %s update: %s at %s:%s",
-            incoming.kind,
-            type(exc).__name__,
-            pathlib.PurePath(frame.filename).name,
-            frame.lineno,
-        )
-        return _json({"error": "internal"}, 500)
-    logger.info("Telegram update handled: kind=%s actions=%s", incoming.kind, len(reply.actions))
-    return _json({"actions": reply.actions})
+    if outcome.kind == "duplicate":
+        return json_response({"actions": []})
+    if outcome.reply is None:  # failed
+        return json_response({"error": "internal"}, 500)
+    logger.info(
+        "Telegram update handled: kind=%s actions=%s", incoming.kind, len(outcome.reply.actions)
+    )
+    return json_response({"actions": outcome.reply.actions})
