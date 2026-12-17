@@ -32,7 +32,7 @@ Send `/help` in the chat for the list that fits your role. In short:
 | Command | What it does |
 |---|---|
 | `/loans` | Your committees' open loans (`/loans overdue`, `/loans all`). Tap one to open it. |
-| `/loan LN-00001` | One loan: what, who, when, and what you can do with it. |
+| `/loan LN-00001` | One loan: what, who, when, and what you can do with it. Or send `/loan` on its own, and the bot asks for the reference. |
 | `/storage`, `/storage ST-00001`, `/stored` | Open storage requests, one request, and what is in the store room now. |
 | `/find table` | Look for equipment and see how many are available. Or send `/find` on its own: the bot asks what you are looking for, and your next message is the search. |
 | `/dashboard` | What needs attention. |

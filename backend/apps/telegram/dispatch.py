@@ -166,7 +166,7 @@ def _linked(account: TelegramAccount, incoming: Incoming, reply: Reply) -> None:
         else:
             run(account, argument.strip(), reply)
         return
-    if _find_next(account, text, reply):  # the word after a bare /find, before anything else
+    if _argument_next(account, text, reply):  # what a command asked for, before anything else
         return
     if flows.on_text(account, text, reply):
         return
@@ -346,6 +346,13 @@ def show_loan(account: TelegramAccount, selector: dict, reply: Reply) -> None:
 def cmd_loan(account: TelegramAccount, argument: str, reply: Reply) -> None:
     selector = _reference(argument, "LN")
     if selector is None:
+        if not argument:
+            return ask_for_argument(
+                account,
+                "/loan",
+                "Which loan? Send its reference, such as <code>LN-00001</code>.",
+                reply,
+            )
         return reply.send("Which loan? For example <code>/loan LN-00001</code>.")
     show_loan(account, selector, reply)
 
@@ -386,6 +393,13 @@ def show_entry(account: TelegramAccount, selector: dict, reply: Reply) -> None:
 def cmd_entry(account: TelegramAccount, argument: str, reply: Reply) -> None:
     selector = _reference(argument, "ST")
     if selector is None:
+        if not argument:
+            return ask_for_argument(
+                account,
+                "/entry",
+                "Which request? Send its reference, such as <code>ST-00001</code>.",
+                reply,
+            )
         return reply.send("Which request? For example <code>/entry ST-00001</code>.")
     show_entry(account, selector, reply)
 
@@ -406,31 +420,43 @@ def cmd_stored(account: TelegramAccount, argument: str, reply: Reply) -> None:
 
 
 def cmd_find(account: TelegramAccount, argument: str, reply: Reply) -> None:
-    if not argument:  # the next message is what to look for
-        Conversation.objects.update_or_create(
-            telegram_id=account.telegram_id,
-            defaults={
-                "flow": "find",
-                "state": {},
-                "expires_at": timezone.now() + flows.CONVERSATION_LIFETIME,
-            },
-        )
-        return reply.send(
-            "What are you looking for? Send the name, or part of it, such as <code>table</code>. "
-            "Send /cancel to stop."
+    if not argument:
+        return ask_for_argument(
+            account,
+            "/find",
+            "What are you looking for? Send the name, or part of it, such as <code>table</code>.",
+            reply,
         )
     search_equipment(account, argument, reply)
 
 
-def _find_next(account: TelegramAccount, text: str, reply: Reply) -> bool:
-    """The message after a bare `/find` is the search, whatever it looks like (a reference too)."""
-    waiting = Conversation.objects.filter(
-        telegram_id=account.telegram_id, flow="find", expires_at__gt=timezone.now()
+def ask_for_argument(account: TelegramAccount, command: str, prompt: str, reply: Reply) -> None:
+    """A command that cannot work without something, sent without it, waits for the next message:
+    that message is its argument, whatever it looks like (a reference too)."""
+    Conversation.objects.update_or_create(
+        telegram_id=account.telegram_id,
+        defaults={
+            "flow": "argument",
+            "state": {"command": command},
+            "expires_at": timezone.now() + flows.CONVERSATION_LIFETIME,
+        },
     )
-    if not waiting.exists():
+    reply.send(f"{prompt} Send /cancel to stop.")
+
+
+def _argument_next(account: TelegramAccount, text: str, reply: Reply) -> bool:
+    waiting = Conversation.objects.filter(
+        telegram_id=account.telegram_id, flow="argument", expires_at__gt=timezone.now()
+    ).first()
+    if waiting is None:
         return False
+    command = waiting.state.get("command", "")
     waiting.delete()
-    search_equipment(account, text, reply)
+    run = COMMANDS.get(command)
+    if run is None:
+        _not_understood(account, reply)
+    else:
+        run(account, text, reply)
     return True
 
 

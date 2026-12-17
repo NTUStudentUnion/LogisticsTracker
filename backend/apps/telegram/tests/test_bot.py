@@ -978,3 +978,33 @@ class TestFindNext:
         member_bot.say("/find")
         Conversation.objects.update(expires_at=timezone.now() - timedelta(minutes=1))
         assert "Folding table" not in " ".join(texts(member_bot.say("table")))
+
+
+class TestArgumentNext:
+    """A command that cannot work without an argument, sent without one, waits for the next message;
+    the commands that show a list without one do not wait at all."""
+
+    def test_loan_on_its_own_waits_for_its_reference(
+        self, member_bot, member, make_item, make_loan
+    ):
+        item = make_item("Stool", owned=10)
+        loan = make_loan(member, [(item, 1)], committee="WIC")
+        assert "Which loan" in texts(member_bot.say("/loan"))[0]
+        assert loan.reference in " ".join(texts(member_bot.say(loan.reference)))
+        assert not Conversation.objects.exists()
+
+    def test_entry_on_its_own_waits_for_its_reference(self, member_bot, member, make_entry):
+        entry = make_entry(member, "Folding chair", 6, state="completed")
+        assert "Which request" in texts(member_bot.say("/entry"))[0]
+        assert entry.reference in " ".join(texts(member_bot.say(entry.reference)))
+        assert not Conversation.objects.exists()
+
+    def test_a_wrong_answer_is_refused_once_and_the_wait_is_over(self, member_bot):
+        member_bot.say("/loan")
+        assert "Which loan" in texts(member_bot.say("drop table"))[0]
+        assert not Conversation.objects.exists()
+
+    def test_the_lists_do_not_wait(self, member_bot):
+        for command in ("/loans", "/storage", "/stored"):
+            member_bot.say(command)
+            assert not Conversation.objects.exists(), command
