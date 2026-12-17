@@ -776,3 +776,59 @@ class TestPlainWords:
         assert "🚫 Cancel loan" in labels(card)
         confirm = staff_tap(staff_bot, f"a:l:{loan.pk}:cancel")
         assert "✅ Yes, cancel loan" in labels(confirm)
+
+
+def press_for(actions, label) -> str:
+    """The callback of the button shown with this text."""
+    for action in actions:
+        for row in action["params"].get("reply_markup", {}).get("inline_keyboard", []):
+            for button in row:
+                if button["text"] == label:
+                    return button["callback_data"]
+    raise AssertionError(f"no button labelled {label!r}")
+
+
+class TestReviewChanges:
+    """A request is shown whole before it is sent, and one answer can be asked again."""
+
+    @pytest.fixture
+    def writer(self, gateway, member, link):
+        """The committee member, linked with Read and act: they may make a request."""
+        link(member, MEMBER, "wendy_m", access=TokenScope.READ_WRITE)
+        return gateway
+
+    def test_one_answer_can_be_changed_and_the_rest_are_kept(self, writer, member, make_item):
+        make_item("Table", owned=10)
+        ask_for_contact("loan", writer)
+        writer.say("Ada")
+        review = writer.tap("w:s:")  # no purpose: the review
+        assert "Ada" in texts(review)[0] and "✏ Contact" in labels(review)
+        assert "✏ Committee" not in labels(review)  # one committee: there is nothing to choose
+        asked = writer.tap(press_for(review, "✏ Contact"))
+        assert "contact" in texts(asked)[0].lower()
+        again = writer.say("Grace")
+        assert "Grace" in texts(again)[0] and "Ada" not in texts(again)[0]
+        sent = writer.tap(press_for(again, "✅ Send request"))  # the review is the confirmation
+        assert "Done" in texts(sent)[0]
+        assert Loan.objects.get().contact_name == "Grace"
+
+    def test_typing_during_the_review_gets_buttons_not_an_answer(self, writer, member, make_item):
+        make_item("Table", owned=10)
+        ask_for_contact("loan", writer)
+        writer.say("Ada")
+        writer.tap("w:s:")  # no purpose: the review
+        said = writer.say("Something else")
+        assert "Use the buttons" in texts(said)[0]
+        assert not Loan.objects.exists()
+
+    def test_declining_at_the_review_sends_nothing_and_ends_the_form(
+        self, writer, member, make_item
+    ):
+        make_item("Table", owned=10)
+        ask_for_contact("loan", writer)
+        writer.say("Ada")
+        review = writer.tap("w:s:")  # no purpose: the review
+        gone = writer.tap(press_for(review, "✖ Don't send"))
+        assert "Cancelled." in texts(gone)[0]
+        assert not Loan.objects.exists()
+        assert not Conversation.objects.exists()

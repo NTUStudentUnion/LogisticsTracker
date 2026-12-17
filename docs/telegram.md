@@ -36,7 +36,7 @@ Send `/help` in the chat for the list that fits your role. In short:
 | `/storage`, `/entry ST-00001`, `/stored` | Storage requests, one request, and what is in the store room now. |
 | `/find table` | Look for equipment and see how many are available. |
 | `/dashboard` | What needs attention. |
-| `/request` | Ask for equipment or storage, step by step. |
+| `/request` | Ask for equipment or storage, step by step. At the end you see the whole request, and a **Change** button for each answer: tap one to answer that question again, and the rest stay. |
 | `/me` | Who the bot thinks you are, your role and what it may do for you. |
 | `/cancel` | Stop what you were in the middle of. |
 | `/unlink` | Disconnect this Telegram account. |

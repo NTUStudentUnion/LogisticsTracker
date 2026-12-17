@@ -58,10 +58,11 @@ def ask_confirm(
     text: str,
     yes: str = "✅ Yes, do it",
     no: str = "✖ No, go back",
+    extra: list[list[dict[str, str]]] | None = None,
 ) -> None:
     """Show `text` with two buttons, `yes` and `no` (the words say what each does, so the person
-    never has to guess what Cancel means here). Any confirmation still waiting for this chat is
-    withdrawn, so the only button that works is the one on screen."""
+    never has to guess what Cancel means here), and `extra` rows above them. Any confirmation still
+    waiting for this chat is withdrawn, so the only button that works is the one on screen."""
     now = timezone.now()
     Pending.objects.filter(telegram_id=account.telegram_id, consumed_at__isnull=True).update(
         consumed_at=now
@@ -74,7 +75,7 @@ def ask_confirm(
     )
     reply.send(
         f"{text}\n\n<i>Confirm within 10 minutes.</i>",
-        [[btn(yes, f"ok:{pending.pk}"), btn(no, f"no:{pending.pk}")]],
+        [*(extra or []), [btn(yes, f"ok:{pending.pk}"), btn(no, f"no:{pending.pk}")]],
     )
 
 
@@ -94,6 +95,8 @@ def confirm_pressed(account: TelegramAccount, rest: str, reply: Reply, *, confir
         reply.edit("This confirmation has expired.")
         return
     pending = Pending.objects.get(pk=int(rest))
+    # A request waiting on its review is over now, whichever way its confirmation went.
+    Conversation.objects.filter(telegram_id=account.telegram_id, state__review=True).delete()
     if not confirmed:
         return reply.edit("Cancelled.")
     if pending.kind == "unlink":
@@ -777,15 +780,76 @@ def advance(account: TelegramAccount, conversation: Conversation, form: Form, re
         text, keyboard = current.ask(account, state)
         reply.send(text, keyboard)
         return
-    conversation.delete()
+    _review(account, conversation, form, reply)
+
+
+# The words a review's change button uses, by question; a question not listed uses its key.
+CHANGE_LABELS = {
+    "committee_id": "Committee",
+    "direction": "Put in or take out",
+    "name": "Item name",
+    "qty": "Quantity",
+    "location_id": "Location",
+    "lines_done": "Items",
+    "needed_from": "Collect from",
+    "due_date": "Due back",
+    "remove_by": "Remove by",
+    "contact_name": "Contact",
+    "purpose": "Purpose",
+    "remarks": "Remarks",
+}
+# What changing a question clears: a question may own more than its own key.
+CHANGE_CLEARS = {
+    "committee_id": ("committee_id", "committee"),
+    "lines_done": ("lines_done", "lines"),
+}
+
+
+def _review(account: TelegramAccount, conversation: Conversation, form: Form, reply: Reply) -> None:
+    """Every question is answered: show the whole request, with a button for each answer that can
+    be changed, and the confirmation. The conversation is kept (flagged as a review) so a button can
+    ask one question again; it ends when the confirmation is answered or cancelled."""
+    state = conversation.state
+    state["review"] = True
+    conversation.state = state
+    conversation.expires_at = timezone.now() + CONVERSATION_LIFETIME
+    conversation.save()
     tool, args = form.build(state["data"])
+    changes = [
+        btn(f"✏ {CHANGE_LABELS.get(field.key, field.key)}", f"w:x:{index}")
+        for index, field in enumerate(form.fields)
+        if field.key in state["data"] and not field.skip(account, state)
+    ]
     ask_confirm(
         account,
         reply,
         kind="tool",
         payload={"tool": tool, "args": args},
-        text=form.summary(state["data"]),
+        text=f"{form.summary(state['data'])}\n\n<i>To change an answer, tap its button below.</i>",
+        extra=_grid(changes),
+        yes="✅ Send request",
+        no="✖ Don't send",
     )
+
+
+def _change(
+    account: TelegramAccount, conversation: Conversation, form: Form, value: str, reply: Reply
+) -> None:
+    """A review's change button: ask that one question again, keeping every other answer."""
+    state = conversation.state
+    if not state.get("review") or not is_number(value) or int(value) >= len(form.fields):
+        return reply.answer("That button is out of date.")
+    field = form.fields[int(value)]
+    if field.skip(account, state):  # not a question this person is asked (only one committee)
+        return reply.answer("That cannot be changed.", alert=True)
+    for key in CHANGE_CLEARS.get(field.key, (field.key,)):
+        state["data"].pop(key, None)
+    state.update(review=False, sub={})
+    conversation.state = state
+    conversation.expires_at = timezone.now() + CONVERSATION_LIFETIME
+    conversation.save()
+    reply.answer()
+    advance(account, conversation, form, reply)
 
 
 def take(
@@ -801,6 +865,8 @@ def take(
         (f for f in form.fields if f.key not in state["data"] and not f.skip(account, state)), None
     )
     if pending is None:
+        if state.get("review"):  # the request is complete: only its buttons can move it on
+            return reply.send("Use the buttons to send it or change an answer, or send /cancel.")
         conversation.delete()
         return reply.send("That is already done.")
     complaint = pending.take(account, state, kind, value)
@@ -833,6 +899,8 @@ def on_button(account: TelegramAccount, rest: str, reply: Reply) -> None:
     form = FORMS.get(conversation.flow)
     if form is None:
         return reply.answer("That button is out of date.")
+    if code == "x":  # a change button on the review
+        return _change(account, conversation, form, value, reply)
     take(account, conversation, form, code, value, reply)
 
 
