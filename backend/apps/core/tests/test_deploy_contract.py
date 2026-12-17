@@ -333,6 +333,7 @@ def test_the_telegram_bot_token_is_read_only_where_messages_are_sent_and_only_th
     assert senders == {
         "apps/telegram/outbox.py",
         "apps/telegram/replies.py",
+        "apps/telegram/management/commands/telegram_webhook.py",
     }, senders
     # Delivery is called by the worker alone (the web service queues a message and never sends it).
     deliver = r"apps\.telegram\.outbox import deliver_pending|\boutbox\.deliver_pending\("
