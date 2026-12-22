@@ -117,7 +117,7 @@ export function AssistantTutorialPage() {
 
         <nav
           aria-label="Tutorial steps"
-          className="sticky bottom-0 z-10 flex items-center justify-between gap-3 rounded-b-card border-t border-line bg-surface-sunken px-5 py-3 sm:px-7"
+          className="sticky bottom-0 z-10 max-lg:bottom-[57px] flex items-center justify-between gap-3 rounded-b-card border-t border-line bg-surface-sunken px-5 py-3 sm:px-7"
         >
           <Button variant="secondary" disabled={current === 0} onClick={() => go(current - 1)}>
             <ArrowLeft className="size-4" aria-hidden />

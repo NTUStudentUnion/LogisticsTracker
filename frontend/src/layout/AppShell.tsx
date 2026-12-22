@@ -1,15 +1,16 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Bell, LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserRound, X } from "lucide-react";
+import { Bell, LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
 import { AccountAvatar } from "@/components/AccountAvatar";
 import { Logo } from "@/components/Logo";
-import { cn, menuMotionClass, overlayClass } from "@/components/ui";
+import { cn, menuMotionClass } from "@/components/ui";
 import { MasterSearch } from "./MasterSearch";
-import { ADMIN_NAV, MAIN_NAV, type NavItem } from "./navigation";
+import { ADMIN_NAV, MAIN_NAV, visibleNav, type NavItem } from "./navigation";
 import { NotificationsMenu } from "./NotificationsMenu";
+import { MoreSheet, TabBar } from "./TabBar";
 
 /** Tailwind's `lg`: from here the sidebar is permanent and the drawer is not used. */
 const DESKTOP = "(min-width: 64rem)";
@@ -38,19 +39,9 @@ function useSidebarCollapsed() {
   return [collapsed, toggle] as const;
 }
 
-function NavSection({
-  title,
-  items,
-  collapsed,
-  onNavigate,
-}: {
-  title?: string;
-  items: NavItem[];
-  collapsed: boolean;
-  onNavigate: () => void;
-}) {
+function NavSection({ title, items, collapsed }: { title?: string; items: NavItem[]; collapsed: boolean }) {
   const { canAny } = useAuth();
-  const visible = items.filter((item) => !item.anyOf || canAny(...item.anyOf));
+  const visible = visibleNav(items, canAny);
   if (visible.length === 0) return null;
   return (
     <div>
@@ -69,7 +60,6 @@ function NavSection({
             <NavLink
               to={to}
               end={end}
-              onClick={onNavigate}
               // Folded to icons, the name is still the link's text (for screen readers) and a tooltip.
               title={collapsed ? label : undefined}
               className={({ isActive }) =>
@@ -93,11 +83,11 @@ function NavSection({
   );
 }
 
-function SidebarNav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate: () => void }) {
+function SidebarNav({ collapsed }: { collapsed: boolean }) {
   return (
     <nav aria-label="Main" className={cn("flex-1 overflow-y-auto pt-3 pb-4", collapsed ? "px-2" : "px-3")}>
-      <NavSection items={MAIN_NAV} collapsed={collapsed} onNavigate={onNavigate} />
-      <NavSection title="Administration" items={ADMIN_NAV} collapsed={collapsed} onNavigate={onNavigate} />
+      <NavSection items={MAIN_NAV} collapsed={collapsed} />
+      <NavSection title="Administration" items={ADMIN_NAV} collapsed={collapsed} />
     </nav>
   );
 }
@@ -157,19 +147,19 @@ function UserMenu() {
 }
 
 /**
- * The signed-in layout, after Google Cloud's console: a header across the top (menu button, the lockup and
- * product name, the master search, notifications and the account menu), a sidebar under it that folds to
- * its icons on a desktop (remembered in this browser), and the page in a panel beside it. Below `lg` the
- * sidebar is a drawer opened from the same menu button.
+ * The signed-in layout. On a wide screen, after Google Cloud's console: a header across the top (menu
+ * button, the lockup and product name, the master search, notifications and the account menu), a sidebar
+ * under it that folds to its icons (remembered in this browser), and the page in a panel beside it. Below
+ * `lg` there is no sidebar: the main sections are a tab bar along the bottom, and the administration pages
+ * are in a sheet behind its More tab.
  */
 export function AppShell() {
   const [open, setOpen] = useState(false);
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
   const location = useLocation();
-  const close = () => setOpen(false);
 
-  // If the window widens past `lg` while the drawer is open (a rotated tablet, a resized window) the
-  // drawer is hidden but would still be modal and keep the page unusable, so close it.
+  // If the window widens past `lg` while the sheet is open (a rotated tablet, a resized window) the sheet
+  // is hidden but would still be modal and keep the page unusable, so close it.
   useEffect(() => {
     const query = window.matchMedia(DESKTOP);
     const onChange = () => {
@@ -184,67 +174,46 @@ export function AppShell() {
 
   return (
     <div className="min-h-screen bg-canvas lg:bg-sidebar">
-      {/* The mobile drawer is a Radix dialog, so it traps and restores focus, closes on Escape or a tap on
-          the backdrop, and has no focusable backdrop button. Its trigger is the menu button in the header. */}
-      <Dialog.Root open={open} onOpenChange={setOpen}>
-        <header className="fixed inset-x-0 top-0 z-30 flex h-16 items-center gap-2 bg-sidebar px-2 text-sidebar-ink sm:gap-4 sm:px-3">
-          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            <Dialog.Trigger aria-label="Open menu" className={cn(headerButton, "lg:hidden")}>
-              <Menu className="size-6" aria-hidden />
-            </Dialog.Trigger>
-            <button
-              type="button"
-              onClick={toggleCollapsed}
-              aria-label={collapsed ? "Expand menu" : "Collapse menu"}
-              aria-expanded={!collapsed}
-              aria-controls={SIDEBAR_ID}
-              className={cn(headerButton, "hidden lg:block")}
-            >
-              <Menu className="size-6" aria-hidden />
-            </button>
-            <Link
-              to="/"
-              aria-label="NTUSU Logistics Tracker, home"
-              className="flex items-center gap-3 rounded-lg px-1 py-1 focus-visible:outline-sidebar-ink"
-            >
-              {/* The logo is used as supplied: the white lockup on the header's blue, never recoloured. */}
-              <Logo on="sidebar" alt="" className="h-7 w-auto sm:h-8" />
-              <span className="hidden border-l border-sidebar-line pl-3 text-xs font-medium whitespace-nowrap text-sidebar-ink-muted sm:block">
-                Logistics Tracker
-              </span>
-            </Link>
-          </div>
-
-          <div className="flex min-w-0 flex-1 justify-end md:justify-center md:px-4">
-            <MasterSearch />
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            <NotificationsMenu />
-            <UserMenu />
-          </div>
-        </header>
-
-        <Dialog.Portal>
-          <Dialog.Overlay className={cn(overlayClass, "lg:hidden")} />
-          <Dialog.Content
-            aria-describedby={undefined}
-            className={cn(
-              "fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-sidebar text-sidebar-ink lg:hidden",
-              "data-[state=closed]:animate-drawer-out data-[state=open]:animate-drawer-in",
-            )}
+      <header className="fixed inset-x-0 top-0 z-30 flex h-16 items-center gap-2 bg-sidebar px-3 text-sidebar-ink sm:gap-4">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-label={collapsed ? "Expand menu" : "Collapse menu"}
+            aria-expanded={!collapsed}
+            aria-controls={SIDEBAR_ID}
+            className={cn(headerButton, "hidden lg:block")}
           >
-            <Dialog.Title className="sr-only">Menu</Dialog.Title>
-            <div className="flex h-16 shrink-0 items-center justify-between border-b border-sidebar-line px-4">
-              <Logo on="sidebar" alt="NTUSU" className="h-8 w-auto" />
-              {/* The only control before the links, so it is where focus lands when the drawer opens. */}
-              <Dialog.Close aria-label="Close menu" className={headerButton}>
-                <X className="size-5" aria-hidden />
-              </Dialog.Close>
-            </div>
-            <SidebarNav collapsed={false} onNavigate={close} />
-          </Dialog.Content>
-        </Dialog.Portal>
+            <Menu className="size-6" aria-hidden />
+          </button>
+          <Link
+            to="/"
+            aria-label="NTUSU Logistics Tracker, home"
+            className="flex items-center gap-3 rounded-lg px-1 py-1 focus-visible:outline-sidebar-ink"
+          >
+            {/* The logo is used as supplied: the white lockup on the header's blue, never recoloured. */}
+            <Logo on="sidebar" alt="" className="h-7 w-auto sm:h-8" />
+            <span className="hidden border-l border-sidebar-line pl-3 text-sm font-medium whitespace-nowrap text-sidebar-ink-muted sm:block">
+              Logistics Tracker
+            </span>
+          </Link>
+        </div>
+
+        <div className="flex min-w-0 flex-1 justify-end md:justify-center md:px-4">
+          <MasterSearch />
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <NotificationsMenu />
+          <UserMenu />
+        </div>
+      </header>
+
+      {/* The tab bar and its More sheet are one Radix dialog, so the sheet traps and restores focus and
+          closes on Escape or a tap on the backdrop. */}
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <TabBar />
+        <MoreSheet onNavigate={() => setOpen(false)} />
       </Dialog.Root>
 
       {/* Desktop sidebar, under the header. */}
@@ -256,7 +225,7 @@ export function AppShell() {
           collapsed ? "w-16" : "w-64",
         )}
       >
-        <SidebarNav collapsed={collapsed} onNavigate={() => {}} />
+        <SidebarNav collapsed={collapsed} />
         <div className={cn("border-t border-sidebar-line py-2", collapsed ? "px-2" : "px-3")}>
           <button
             type="button"
@@ -283,7 +252,8 @@ export function AppShell() {
         {/* The page sits in a panel with a rounded corner against the header and sidebar, as in the console. */}
         <main
           key={location.pathname}
-          className="min-h-[calc(100dvh-4rem)] animate-fade-in bg-canvas lg:rounded-tl-2xl lg:border-t lg:border-l lg:border-line"
+          // Below `lg` the tab bar lies over the bottom of the window, so the page ends above it.
+          className="min-h-[calc(100dvh-4rem)] animate-fade-in bg-canvas max-lg:pb-[64px] lg:rounded-tl-2xl lg:border-t lg:border-l lg:border-line"
         >
           <div className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8">
             <Outlet />

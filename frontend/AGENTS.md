@@ -69,7 +69,7 @@ light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
 | Brand blue | `brand`, `brand-solid`, `brand-solid-hover`, `on-brand`, `focus` | `brand` for headings, links, icons and ghost buttons; `brand-solid` for a filled control with `on-brand` text on it; `focus` is the focus ring |
 | Brand red | `accent`, `danger`, `danger-solid`, `danger-solid-hover`, `on-danger`, `danger-tint`, `danger-line` | `accent` for strokes and markers (the active tab); `danger` for error text, required marks and destructive actions; a filled danger button; the tinted error notice |
 | Status tones | `tone-<name>` and `tone-<name>-ink` for `neutral`, `blue`, `yellow`, `sky`, `teal`, `red`, `coral`; also `tone-coral-line` | A tint and the text that goes on it: badges, chips, notices. Use `Badge tone=...` for a chip and `Notice` for a tinted message above a record (`warning` is yellow, `alert` coral, `danger` the red rejection note); reach for the tokens directly only when neither fits |
-| Sidebar | `sidebar`, `sidebar-ink`, `sidebar-ink-muted`, `sidebar-hover`, `sidebar-active`, `sidebar-line`, `sidebar-marker` | The header across the top, the navigation sidebar and the mobile drawer. It stays a deep brand blue in both themes; `sidebar-marker` is also the notifications count, with `sidebar` text on it |
+| Sidebar | `sidebar`, `sidebar-ink`, `sidebar-ink-muted`, `sidebar-hover`, `sidebar-active`, `sidebar-line`, `sidebar-marker` | The header across the top and the navigation sidebar. It stays a deep brand blue in both themes; `sidebar-marker` is also the notifications count, with `sidebar` text on it |
 
 The brand accents `secondary-yellow`, `secondary-coral`, `secondary-light-blue` and `secondary-teal` do not
 change with the theme, so components do not use them either (the tone tokens are derived from them).
@@ -114,7 +114,7 @@ it checks what ships. Status tones are also held apart from one another by a col
 | `api/` | `schema.d.ts` (generated), `client.ts` (typed fetch with CSRF + 401 handling), `hooks.ts`, `types.ts` |
 | `auth/` | `AuthContext` (current user, `can()`, `canAny()`, sign-out) |
 | `components/` | `ui.tsx` (the UI kit), `StatusBadge.tsx`, `ItemThumb.tsx` (an item's cover photo as a fixed-size square), `Logo.tsx` (the right lockup for the surface and theme), `CopyButton.tsx` (copy to the clipboard, with the result announced politely), `Combobox.tsx` / `PickerPanel.tsx` / `pickers.tsx` (the searchable pickers for long lists, see "Pickers for long lists" below) |
-| `layout/` | `AppShell` (the header, the collapsible sidebar, the mobile drawer and the account menu), `MasterSearch` (the search in the header), `NotificationsMenu` (the bell) and `navigation.ts` (the menu entries and the pages search can open) |
+| `layout/` | `AppShell` (the header, the collapsible sidebar and the account menu), `TabBar` (the bottom tab bar and its More sheet, below `lg`), `MasterSearch` (the search in the header), `NotificationsMenu` (the bell) and `navigation.ts` (the menu entries and the pages search can open) |
 | `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
 | `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets), `audit.ts` (`parseVia`), `picker.ts` / `divisions.ts` / `itemPicker.ts` (what the pickers show for a search and a category, the five divisions, and equipment as options), `masterSearch.ts` (what the header search looks in and how its results are grouped), `notifications.ts` (what the bell lists, and which of it is new), `telegramLink.ts` (linking Telegram: the code, the steps, the words, the return from Telegram login; see \
 | `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/` (the audit page shows the "via MCP" marker; the Users page shows who has linked Telegram), `settings/` (the profile page, with the appearance, Telegram and AI assistant access cards, and the email and Telegram notification preferences) |
@@ -136,10 +136,10 @@ it checks what ships. Status tones are also held apart from one another by a col
 - **Dialogs** that hold form state are mounted only while open, so they reset each time. Use the
   app's `Modal` / `ConfirmDialog`; never `window.confirm` or `alert`. Dialogs are opened from state, not a Radix
   trigger, so `Modal` (and any other `Dialog.Content`, via `useRestoreFocus()`) puts focus back on the button
-  that opened it when it closes. The mobile navigation drawer in
-  `AppShell` is a Radix `Dialog` too (focus lands on its close button, Tab stays inside, Escape or a tap on
-  the backdrop closes it, focus returns to the menu button, and there is no focusable backdrop button); it
-  closes itself if the window widens past `lg`, so a hidden drawer can never leave the page modal. A
+  that opened it when it closes. The tab bar's More sheet
+  (`layout/TabBar.tsx`) is a Radix `Dialog` too (Tab stays inside, Escape or a tap on the backdrop closes it,
+  focus returns to More); it closes itself if the window widens past `lg`, so a hidden sheet can never leave the
+  page modal. A
   dialog that shows something which cannot be shown again passes `closeOnOutsideClick={false}` to `Modal`
   (Escape and the Close button still work); only the one-time access key uses it so far.
 - **Accessibility.** Label every field, keep focus management to Radix, respect reduced motion. Keep
@@ -152,20 +152,31 @@ it checks what ships. Status tones are also held apart from one another by a col
 
 ### The app shell: header, sidebar, search and notifications (`layout/`)
 
-The layout follows a cloud console: a header in `sidebar` blue across the top, the sidebar under it on the left,
-and each page on a `canvas` panel with a rounded top-left corner.
+On a wide screen the layout follows a cloud console: a header in `sidebar` blue across the top, the sidebar under it
+on the left, and each page on a `canvas` panel with a rounded top-left corner. Below `lg` there is no sidebar; a tab
+bar runs along the bottom instead.
 
-- **Header.** From the left: the menu button, the logo (the `light` lockup, a link home) with "Logistics
+- **Header.** From the left: the menu button (wide screens only), the logo (the `light` lockup, a link home) with "Logistics
   Tracker" from `sm` up, the search in the middle, then the bell and the account menu (`AccountAvatar`: the
   first letter of the person's name without the "#" that wraps NTU account names, or for a committee account
   such as "#Students' Union-Information Technology Committee Chairperson#" its committee's code, from the
   committee list by full name or else the acronym; the rules are `lib/avatar.ts`;
-  it holds their name, email and role, My profile, Email notifications and Sign out). On a desktop the menu
-  button collapses the sidebar; below `lg` it opens the drawer.
+  it holds their name, email and role, My profile, Email notifications and Sign out). The menu
+  button collapses the sidebar.
 - **Sidebar.** The entries are `MAIN_NAV` and `ADMIN_NAV` in `layout/navigation.ts`, each gated by `anyOf`
-  permissions. Collapsed, it is 4 rem of icons: each label stays for screen readers (`sr-only`) and as a
+  permissions (`visibleNav`, shared with the tab bar). Collapsed, it is 4 rem of icons: each label stays for screen readers (`sr-only`) and as a
   `title`, and the Administration heading becomes a rule. The choice is kept in `localStorage`
   (`logistics-tracker-sidebar`), and a second Collapse menu button sits at the bottom of the sidebar.
+- **Tab bar** (`TabBar.tsx`, below `lg`). The `MAIN_NAV` sections the person may use, within reach of a thumb, and
+  a **More** tab, only for someone with an administration page, that opens `ADMIN_NAV` in a sheet. The section you
+  are in has a pill behind its icon, bold text and the brand colour. The bar lies over the bottom of the window:
+  `main` is padded by its height, and anything else pinned to the bottom (toasts, the tutorial's Back / Next bar)
+  moves up by it (`max-lg:bottom-[...]`). It is translucent with a blur, and solid for `prefers-reduced-transparency`.
+- **Motion.** Keyframes and timings are theme variables in `index.css` (`animate-dialog-in`, `animate-sheet-in`,
+  `animate-menu-in`, `animate-toast-in` and their `-out`s). Radix surfaces animate on `data-state`
+  (`overlayClass`, `menuMotionClass` in `ui.tsx`); a `Modal` is a sheet from the bottom edge below `sm` and a dialog
+  above it. Motion shows that something opened, closed or changed, and nothing moves by itself; the
+  reduced-motion rule shortens all of it to nothing.
 - **Master search** (`MasterSearch.tsx`, logic in `lib/masterSearch.ts`). Opened by the header field, `/`
   outside a text field, or Ctrl+K / Cmd+K. It is a Radix `Dialog` with a combobox and a listbox, so the arrow
   keys move the highlight, Enter opens it and Escape closes. Empty, it lists pages to go to. From two

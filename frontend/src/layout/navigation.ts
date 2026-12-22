@@ -64,6 +64,11 @@ export const ADMIN_NAV: NavItem[] = [
   { to: "/admin/settings", label: "Settings", icon: Settings, anyOf: ["settings.manage"], keywords: "site" },
 ];
 
+/** The entries a person's permissions show. */
+export function visibleNav(items: NavItem[], canAny: (...codes: string[]) => boolean): NavItem[] {
+  return items.filter((item) => !item.anyOf || canAny(...item.anyOf));
+}
+
 /** Every page the master search can take a person to, with the permissions that show it. */
 export const SEARCH_PAGES: SearchPage[] = [
   ...MAIN_NAV.map((item) => ({ ...item, section: "Pages" })),

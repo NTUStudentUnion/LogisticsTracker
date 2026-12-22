@@ -13,6 +13,8 @@
  * the semantic tokens below, never in a `dark:` variant on a component.
  */
 @custom-variant dark (&:where(.dark, .dark *));
+/* A blurred, see-through bar turns solid for a person who has asked their device for less transparency. */
+@custom-variant reduced-transparency (@media (prefers-reduced-transparency: reduce));
 
 /*
  * NTUSU colour tokens (brand: https://claude.ai/artifact/Q2sfb6jdRiz8etantp7dVF).
@@ -124,8 +126,6 @@
   --animate-dialog-out: dialog-out 150ms ease-in forwards;
   --animate-sheet-in: sheet-in 340ms var(--ease-settle);
   --animate-sheet-out: sheet-out 200ms ease-in forwards;
-  --animate-drawer-in: drawer-in 300ms var(--ease-settle);
-  --animate-drawer-out: drawer-out 180ms ease-in forwards;
   --animate-menu-in: menu-in 180ms var(--ease-settle);
   --animate-menu-out: fade-out 120ms ease-in forwards;
   --animate-toast-in: toast-in 320ms var(--ease-settle);
@@ -163,16 +163,6 @@
   @keyframes sheet-out {
     to {
       translate: 0 100%;
-    }
-  }
-  @keyframes drawer-in {
-    from {
-      translate: -100% 0;
-    }
-  }
-  @keyframes drawer-out {
-    to {
-      translate: -100% 0;
     }
   }
   @keyframes menu-in {
