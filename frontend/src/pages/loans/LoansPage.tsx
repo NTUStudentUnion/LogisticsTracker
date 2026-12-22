@@ -181,7 +181,7 @@ export function LoansPage() {
               <tbody>
                 {loans.data.results.map((loan) => (
                   <tr key={loan.id} className="hover:bg-surface-hover">
-                    <Td>
+                    <Td className="whitespace-nowrap">
                       <Link to={`/loans/${loan.id}`} className="font-semibold text-brand hover:underline">
                         {loan.reference}
                       </Link>

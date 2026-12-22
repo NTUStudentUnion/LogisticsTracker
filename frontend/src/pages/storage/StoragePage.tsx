@@ -201,7 +201,7 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
               <tbody>
                 {entries.data.results.map((entry) => (
                   <tr key={entry.id} className="hover:bg-surface-hover">
-                    <Td>
+                    <Td className="whitespace-nowrap">
                       <Link
                         to={`/storage/requests/${entry.id}`}
                         className="font-semibold text-brand hover:underline"

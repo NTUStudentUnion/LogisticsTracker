@@ -129,20 +129,20 @@ export function AuditPage() {
               </option>
             ))}
           </Select>
-          <label className="text-sm text-ink-muted">
+          <label className="flex items-center gap-2 text-sm text-ink-muted">
             From
             <Input
               type="date"
-              className="mt-0.5 w-40"
+              className="w-40"
               value={state.after}
               onChange={(event) => set({ after: event.target.value })}
             />
           </label>
-          <label className="text-sm text-ink-muted">
+          <label className="flex items-center gap-2 text-sm text-ink-muted">
             To
             <Input
               type="date"
-              className="mt-0.5 w-40"
+              className="w-40"
               value={state.before}
               onChange={(event) => set({ before: event.target.value })}
             />

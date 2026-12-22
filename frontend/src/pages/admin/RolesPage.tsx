@@ -14,11 +14,15 @@ import {
   Modal,
   PageHeader,
   QueryGate,
+  Row,
+  RowHeading,
+  Rows,
   Table,
   Td,
   Textarea,
   Th,
 } from "@/components/ui";
+import { plural } from "@/lib/format";
 
 const ROLE_KEYS = [["roles"]];
 
@@ -144,6 +148,9 @@ function RoleDialog({ role, onClose }: { role: Role | null; onClose: () => void 
   );
 }
 
+const permissionsAllowed = (role: Role) =>
+  role.grants_all ? "Everything" : `${role.permissions?.length ?? 0} allowed`;
+
 export function RolesPage() {
   const roles = useQuery({ queryKey: ["roles"], queryFn: () => call(api.GET("/api/v1/roles/")) });
   const [editing, setEditing] = useState<Role | "new" | null>(null);
@@ -159,6 +166,19 @@ export function RolesPage() {
     },
   );
 
+  const roleActions = (role: Role) => (
+    <>
+      <Button variant="ghost" size="sm" onClick={() => setEditing(role)}>
+        {role.grants_all ? "View" : "Edit"}
+      </Button>
+      {!role.is_system && (
+        <Button variant="ghost" size="sm" onClick={() => setDeleting(role)}>
+          Delete
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <>
       <PageHeader
@@ -168,7 +188,27 @@ export function RolesPage() {
       />
       <QueryGate query={roles}>
         <Card padded={false}>
-          <Table>
+          <Rows>
+            {roles.data?.map((role) => (
+              <Row key={role.id}>
+                <RowHeading
+                  title={role.name}
+                  aside={
+                    <span className="text-sm text-ink-muted">
+                      {plural(role.user_count, "person", "people")}
+                    </span>
+                  }
+                />
+                <p className="flex flex-wrap items-center gap-2 text-sm">
+                  {role.is_system && <Badge tone="blue">Built in</Badge>}
+                  {permissionsAllowed(role)}
+                </p>
+                {role.description && <p className="text-sm text-ink-muted">{role.description}</p>}
+                <div className="mt-1 -ml-3 flex flex-wrap">{roleActions(role)}</div>
+              </Row>
+            ))}
+          </Rows>
+          <Table from="md">
             <thead>
               <tr>
                 <Th>Role</Th>
@@ -191,17 +231,10 @@ export function RolesPage() {
                       <span className="block text-sm text-ink-muted">{role.description}</span>
                     )}
                   </Td>
-                  <Td>{role.grants_all ? "Everything" : `${role.permissions?.length ?? 0} allowed`}</Td>
+                  <Td>{permissionsAllowed(role)}</Td>
                   <Td align="right">{role.user_count}</Td>
                   <Td align="right" className="whitespace-nowrap">
-                    <Button variant="ghost" size="sm" onClick={() => setEditing(role)}>
-                      {role.grants_all ? "View" : "Edit"}
-                    </Button>
-                    {!role.is_system && (
-                      <Button variant="ghost" size="sm" onClick={() => setDeleting(role)}>
-                        Delete
-                      </Button>
-                    )}
+                    {roleActions(role)}
                   </Td>
                 </tr>
               ))}

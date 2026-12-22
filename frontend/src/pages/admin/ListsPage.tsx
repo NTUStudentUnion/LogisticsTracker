@@ -18,6 +18,9 @@ import {
   Tabs,
   Td,
   Th,
+  Row,
+  RowHeading,
+  Rows,
 } from "@/components/ui";
 import { DIVISIONS, divisionLabel } from "@/lib/divisions";
 import { useUrlState } from "@/lib/urlState";
@@ -30,18 +33,20 @@ type Section = (typeof SECTIONS)[number];
  * Every list on this page is "a few named rows you can add, rename and switch off". Rows are never
  * deleted, because past loans and storage entries refer to them; they are switched off instead.
  */
-function ListEditor<Row extends { id: number; name: string; is_active?: boolean }>({
+function ListEditor<Item extends { id: number; name: string; is_active?: boolean }>({
   query,
   columns,
   dialog,
   noun,
 }: {
-  query: { isPending: boolean; isError: boolean; error: unknown; data?: Row[] };
-  columns: { head: string; cell: (row: Row) => ReactNode }[];
-  dialog: (row: Row | null, close: () => void) => ReactNode;
+  query: { isPending: boolean; isError: boolean; error: unknown; data?: Item[] };
+  columns: { head: string; cell: (row: Item) => ReactNode }[];
+  dialog: (row: Item | null, close: () => void) => ReactNode;
   noun: string;
 }) {
-  const [editing, setEditing] = useState<Row | "new" | null>(null);
+  const [editing, setEditing] = useState<Item | "new" | null>(null);
+  const status = (row: Item) =>
+    row.is_active === false ? <Badge tone="neutral">Switched off</Badge> : <Badge tone="teal">In use</Badge>;
   return (
     <>
       <div className="mb-3 flex justify-end">
@@ -49,7 +54,32 @@ function ListEditor<Row extends { id: number; name: string; is_active?: boolean 
       </div>
       <QueryGate query={query}>
         <Card padded={false}>
-          <Table>
+          <Rows>
+            {query.data?.map((row) => (
+              <Row key={row.id}>
+                <RowHeading title={row.name} aside={status(row)} />
+                {columns.map((column) => {
+                  const value = column.cell(row);
+                  return value === "–" ? null : (
+                    <p key={column.head} className="text-sm">
+                      <span className="text-ink-muted">{column.head}: </span>
+                      {value}
+                    </p>
+                  );
+                })}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="mt-1 -ml-3"
+                  aria-label={`Edit ${row.name}`}
+                  onClick={() => setEditing(row)}
+                >
+                  Edit
+                </Button>
+              </Row>
+            ))}
+          </Rows>
+          <Table from="md">
             <thead>
               <tr>
                 <Th>Name</Th>
@@ -67,13 +97,7 @@ function ListEditor<Row extends { id: number; name: string; is_active?: boolean 
                   {columns.map((column) => (
                     <Td key={column.head}>{column.cell(row)}</Td>
                   ))}
-                  <Td>
-                    {row.is_active === false ? (
-                      <Badge tone="neutral">Switched off</Badge>
-                    ) : (
-                      <Badge tone="teal">In use</Badge>
-                    )}
-                  </Td>
+                  <Td>{status(row)}</Td>
                   <Td align="right">
                     <Button variant="ghost" size="sm" onClick={() => setEditing(row)}>
                       Edit
