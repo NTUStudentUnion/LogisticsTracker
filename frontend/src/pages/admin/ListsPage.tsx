@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, api, call } from "@/api/client";
 import { useApiMutation, useCommittees, useConditions, useLocations } from "@/api/hooks";
 import type { Committee, Condition, Location } from "@/api/types";
@@ -96,6 +96,7 @@ function FormDialog({
   onSubmit,
   loading,
   error,
+  initialFocus,
   children,
 }: {
   title: string;
@@ -103,6 +104,8 @@ function FormDialog({
   onSubmit: () => void;
   loading: boolean;
   error: unknown;
+  /** The field that has focus as the dialog opens (never `autoFocus`: see frontend/AGENTS.md). */
+  initialFocus: { current: HTMLElement | null };
   children: ReactNode;
 }) {
   return (
@@ -110,6 +113,7 @@ function FormDialog({
       open
       onOpenChange={(next) => !next && onClose()}
       title={title}
+      initialFocus={initialFocus}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -141,6 +145,7 @@ const fieldError = (error: unknown, field: string) =>
 
 // --- Committees ----------------------------------------------------------------------------------
 function CommitteeDialog({ row, close }: { row: Committee | null; close: () => void }) {
+  const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(row?.name ?? "");
   const [fullName, setFullName] = useState(row?.full_name ?? "");
   const [division, setDivision] = useState<string>(row?.division ?? "");
@@ -170,6 +175,7 @@ function CommitteeDialog({ row, close }: { row: Committee | null; close: () => v
       onSubmit={() => save.mutate()}
       loading={save.isPending}
       error={save.error}
+      initialFocus={nameRef}
     >
       <Field
         label="Short name"
@@ -177,7 +183,7 @@ function CommitteeDialog({ row, close }: { row: Committee | null; close: () => v
         hint="As it is used on the floor, for example WIC."
         error={fieldError(save.error, "name")}
       >
-        <Input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
+        <Input ref={nameRef} value={name} onChange={(event) => setName(event.target.value)} required />
       </Field>
       <Field
         label="Full name"
@@ -226,6 +232,7 @@ function CommitteeDialog({ row, close }: { row: Committee | null; close: () => v
 
 // --- Locations -----------------------------------------------------------------------------------
 function LocationDialog({ row, close }: { row: Location | null; close: () => void }) {
+  const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(row?.name ?? "");
   const [isActive, setIsActive] = useState(row?.is_active ?? true);
   const save = useApiMutation(
@@ -244,9 +251,10 @@ function LocationDialog({ row, close }: { row: Location | null; close: () => voi
       onSubmit={() => save.mutate()}
       loading={save.isPending}
       error={save.error}
+      initialFocus={nameRef}
     >
       <Field label="Name" required error={fieldError(save.error, "name")}>
-        <Input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
+        <Input ref={nameRef} value={name} onChange={(event) => setName(event.target.value)} required />
       </Field>
       {row && (
         <Checkbox
@@ -268,6 +276,7 @@ const STOCK_EFFECTS = [
 ] as const;
 
 function ConditionDialog({ row, close }: { row: Condition | null; close: () => void }) {
+  const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(row?.name ?? "");
   const [effect, setEffect] = useState<string>(row?.stock_effect ?? "none");
   const [order, setOrder] = useState(String(row?.sort_order ?? 0));
@@ -293,6 +302,7 @@ function ConditionDialog({ row, close }: { row: Condition | null; close: () => v
       onSubmit={() => save.mutate()}
       loading={save.isPending}
       error={save.error}
+      initialFocus={nameRef}
     >
       <Field
         label="Name"
@@ -300,7 +310,7 @@ function ConditionDialog({ row, close }: { row: Condition | null; close: () => v
         hint="For example Good, Damaged, Lost."
         error={fieldError(save.error, "name")}
       >
-        <Input value={name} onChange={(event) => setName(event.target.value)} required autoFocus />
+        <Input ref={nameRef} value={name} onChange={(event) => setName(event.target.value)} required />
       </Field>
       <Field label="What it does to stock" error={fieldError(save.error, "stock_effect")}>
         <Select value={effect} onChange={(event) => setEffect(event.target.value)}>

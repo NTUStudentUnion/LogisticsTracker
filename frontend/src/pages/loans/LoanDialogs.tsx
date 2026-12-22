@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { ApiError, api, call } from "@/api/client";
 import { LOAN_KEYS, useApiMutation, useConditions, useItemOptions } from "@/api/hooks";
 import type { Loan, LoanUpdate } from "@/api/types";
@@ -84,6 +84,7 @@ export function ApproveDialog({ loan, open, onClose }: DialogProps) {
 // --- Reject / cancel -----------------------------------------------------------------------------
 export function RejectDialog({ loan, open, onClose }: DialogProps) {
   const [note, setNote] = useState("");
+  const noteRef = useRef<HTMLTextAreaElement>(null);
   const reject = useApiMutation(
     () => call(api.POST("/api/v1/loans/{id}/reject/", { ...loanPath(loan), body: { note } })),
     { invalidate: LOAN_KEYS, toastError: false, success: "Request rejected.", onSuccess: onClose },
@@ -93,6 +94,7 @@ export function RejectDialog({ loan, open, onClose }: DialogProps) {
       open={open}
       onOpenChange={(next) => !next && onClose()}
       title="Reject this request"
+      initialFocus={noteRef}
       description="The borrower is emailed your reason, so tell them what to change."
       footer={
         <>
@@ -111,7 +113,7 @@ export function RejectDialog({ loan, open, onClose }: DialogProps) {
       }
     >
       <Field label="Reason" required>
-        <Textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} autoFocus />
+        <Textarea ref={noteRef} value={note} onChange={(event) => setNote(event.target.value)} rows={3} />
       </Field>
       <ErrorNote error={reject.error} />
     </Modal>

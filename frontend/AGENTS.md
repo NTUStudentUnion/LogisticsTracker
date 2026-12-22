@@ -508,8 +508,9 @@ A person links their Telegram account on the **Profile page** (`/settings/profil
   button (it comes before the content in the DOM), not the first field. To start on a field, pass
   `initialFocus={ref}` to `Modal` (or `useRestoreFocus(ref)` to a hand-built `Dialog.Content`): it is
   focused from Radix's own `onOpenAutoFocus` (with the opener recorded first, and a text field's text
-  selected), so no `autoFocus` is involved. Only the photo caption dialog does so far; the other `Modal`s
-  still open on the Close button. A Save button that sets `loading` is disabled while it saves, and a
+  selected), so no `autoFocus` is involved. The photo caption dialog, the two rejection dialogs and the
+  Lists page's dialogs do; the other `Modal`s still open on the Close button. `components/dialogFocus.test.ts`
+  fails on an `autoFocus` in a file that draws a dialog. A Save button that sets `loading` is disabled while it saves, and a
   focused button that becomes disabled drops focus to `body`: after a failed save, put it back on the field
   (`CaptionDialog` does, in `onError`).
 - **Vite does not reload `vite.config.ts`.** After changing the OAuth proxy entries restart the `frontend`

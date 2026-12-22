@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { ApiError, api, call } from "@/api/client";
 import { STORAGE_KEYS, useApiMutation, useLocations } from "@/api/hooks";
 import type { StorageEntry, StorageUpdate } from "@/api/types";
@@ -46,6 +46,7 @@ export function ApproveDialog({ entry, open, onClose }: DialogProps) {
 
 export function RejectDialog({ entry, open, onClose }: DialogProps) {
   const [note, setNote] = useState("");
+  const noteRef = useRef<HTMLTextAreaElement>(null);
   const reject = useApiMutation(
     () => call(api.POST("/api/v1/storage/entries/{id}/reject/", { ...entryPath(entry), body: { note } })),
     { invalidate: STORAGE_KEYS, toastError: false, success: "Request rejected.", onSuccess: onClose },
@@ -55,6 +56,7 @@ export function RejectDialog({ entry, open, onClose }: DialogProps) {
       open={open}
       onOpenChange={(next) => !next && onClose()}
       title="Reject this request"
+      initialFocus={noteRef}
       description="The committee is emailed your reason."
       footer={
         <>
@@ -73,7 +75,7 @@ export function RejectDialog({ entry, open, onClose }: DialogProps) {
       }
     >
       <Field label="Reason" required>
-        <Textarea value={note} onChange={(event) => setNote(event.target.value)} rows={3} autoFocus />
+        <Textarea ref={noteRef} value={note} onChange={(event) => setNote(event.target.value)} rows={3} />
       </Field>
       <ErrorNote error={reject.error} />
     </Modal>
