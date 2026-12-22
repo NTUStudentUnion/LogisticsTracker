@@ -91,7 +91,7 @@ export function ItemDialog({ item, onClose }: { item: Item | null; onClose: () =
             maxLength={120}
           />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Belongs to" required error={fieldError("owner")}>
             <CommitteeCombobox
               committees={ownerChoices}
