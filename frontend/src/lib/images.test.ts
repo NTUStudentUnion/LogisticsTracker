@@ -5,6 +5,7 @@ import {
   MAX_UPLOAD_BYTES,
   batchAnnouncement,
   canMove,
+  chosenAnnouncement,
   coarsePercent,
   createAnnouncer,
   formatFileSize,
@@ -475,5 +476,18 @@ describe("moveAnnouncement", () => {
     expect(moveAnnouncement(1, 3, 6)).toBe("Photo moved later. It is now photo 3 of 6.");
     expect(moveAnnouncement(-1, 2, 6)).toBe("Photo moved earlier. It is now photo 2 of 6.");
     expect(moveAnnouncement(-1, 1, 6)).toBe("Photo moved earlier. It is now photo 1 of 6, the cover.");
+  });
+});
+
+describe("choosing photos for a new item", () => {
+  it("says how many are chosen", () => {
+    expect(chosenAnnouncement(0, 0)).toBe("No photos chosen.");
+    expect(chosenAnnouncement(1, 0)).toBe("1 photo chosen.");
+    expect(chosenAnnouncement(3, 0)).toBe("3 photos chosen.");
+  });
+
+  it("says when files were left out", () => {
+    expect(chosenAnnouncement(8, 2)).toBe("8 photos chosen. 2 files not added: the list says why.");
+    expect(chosenAnnouncement(0, 1)).toBe("No photos chosen. 1 file not added: the list says why.");
   });
 });

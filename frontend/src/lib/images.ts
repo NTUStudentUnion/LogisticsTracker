@@ -207,6 +207,12 @@ export function batchAnnouncement(
   return parts.join(" ");
 }
 
+/** What a screen reader hears when photos are chosen for a new item, or one is taken out. */
+export function chosenAnnouncement(total: number, skipped: number): string {
+  const chosen = total === 0 ? "No photos chosen." : `${plural(total, "photo")} chosen.`;
+  return skipped === 0 ? chosen : `${chosen} ${plural(skipped, "file")} not added: the list says why.`;
+}
+
 /**
  * How much of an upload has gone, as a whole percent from 0 to 100. It rounds down, so it is 100 only
  * once every byte has been sent. A size that is not known (zero, not a number) counts as 0.

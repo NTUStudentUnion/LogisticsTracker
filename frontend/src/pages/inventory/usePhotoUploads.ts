@@ -48,6 +48,8 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
   const [announcement, setAnnouncement] = useState("");
   const [announce] = useState(() => createAnnouncer(setAnnouncement));
   const queue = useRef<{ id: number; file: File }[]>([]);
+  /** The file behind each row not yet uploaded, so that one which failed can be sent again. */
+  const files = useRef(new Map<number, File>());
   const running = useRef(false);
   const mounted = useRef(true);
   const nextId = useRef(1);
@@ -96,6 +98,7 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
             queryClient.invalidateQueries({ queryKey: ["item", itemId] }),
             queryClient.invalidateQueries({ queryKey: ["items"] }),
           ]);
+          files.current.delete(id);
           patch(id, { status: "done" });
           announce(uploadedAnnouncement(file.name));
           const timer = window.setTimeout(() => {
@@ -117,9 +120,9 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
   };
 
   /** Check the chosen files and queue the ones that pass. Those that do not are listed with the reason. */
-  const add = (files: File[]) => {
-    if (files.length === 0) return;
-    const plan = planUploads(files, photoCount + entries.filter(isActive).length);
+  const add = (chosen: File[]) => {
+    if (chosen.length === 0) return;
+    const plan = planUploads(chosen, photoCount + entries.filter(isActive).length);
     const { accepted, rejected } = plan;
     const make = (file: File, extra: Partial<UploadEntry>): UploadEntry => ({
       id: nextId.current++,
@@ -133,10 +136,24 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
     );
     const acceptedEntries = accepted.map((file) => make(file, {}));
     setEntries((current) => [...current, ...acceptedEntries, ...rejectedEntries]);
-    queue.current.push(...acceptedEntries.map((entry, index) => ({ id: entry.id, file: accepted[index]! })));
+    const jobs = acceptedEntries.map((entry, index) => ({ id: entry.id, file: accepted[index]! }));
+    jobs.forEach(({ id, file }) => files.current.set(id, file));
+    queue.current.push(...jobs);
 
     // `run` starts the first upload (and announces it) before this returns, so the two are joined.
     announce(batchAnnouncement(plan));
+    void run();
+  };
+
+  /** Send the uploads that failed again. Files refused before being sent are not among them. */
+  const retry = () => {
+    const failed = entries.flatMap((entry) => {
+      const file = entry.status === "error" ? files.current.get(entry.id) : undefined;
+      return file ? [{ id: entry.id, file }] : [];
+    });
+    if (failed.length === 0) return;
+    failed.forEach(({ id }) => patch(id, { status: "waiting", message: undefined, progress: undefined }));
+    queue.current.push(...failed);
     void run();
   };
 
@@ -146,6 +163,7 @@ export function usePhotoUploads(itemId: number, photoCount: number) {
     entries,
     announcement,
     add,
+    retry,
     dismiss: remove,
     clearFinished: () => setEntries((current) => current.filter(isActive)),
     hasFinished: finished.length > 0,

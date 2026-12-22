@@ -327,6 +327,18 @@ lifetime in days) stay native `Select`s: a picker is for lists where finding the
   through `createAnnouncer` (`lib/images.ts`), which joins what is said in one run into a single message.
   Never `setAnnouncement` directly there: the later message would silently replace the earlier one, and a
   refused file has no row in a live region of its own.
+- **Photos for a new item** (`ItemDialog`, `NewItemPhotos`): *Add equipment* takes photos in the same form
+  (*Edit* does not: the item page is where an existing item's photos live). Choose or drag, with the same
+  `planUploads` checks; they show as square tiles, the first marked *Cover*, each removable (focus moves to
+  the tile now in its place). **The previews are drawn on a `<canvas>`** (`createImageBitmap`), never shown
+  through `blob:` addresses: the production policy is `img-src 'self' data:` (`apps/core/spa.py`), which
+  the Vite dev server does not send, so a `blob:` preview would work in development and be blank on the live
+  site. On *Add item* the item is created first, then the photos go up through the same `usePhotoUploads`
+  queue while the dialog shows their rows; it cannot be closed while they are being sent, and it closes by
+  itself (saying "Item added." only then, so the toast does not cover the dialog's buttons) when all are
+  there. If any fails the item already exists, so the form is **not** shown again (that would add it twice):
+  the dialog says so and offers *Try again* (`retry`, the failed files only) or *Close*. There are no
+  captions here; add them on the item page. `useFileDrop` is the drag and drop shared with `PhotoUploader`.
 - **`ItemThumb`** is the small cover photo used in lists and pickers: a fixed-size box (so nothing jumps),
   `loading="lazy"`, alt text the item's name, and a neutral placeholder icon when the item has no photo or
   the picture fails to load. It takes the `cover` URL straight from the API. The inventory list puts it

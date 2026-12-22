@@ -1,5 +1,5 @@
 import { CircleCheck, Clock, ImagePlus, LoaderCircle, TriangleAlert, X } from "lucide-react";
-import { useRef, useState, type DragEvent } from "react";
+import { useRef } from "react";
 import type { ItemDetail } from "@/api/types";
 import { Button, cn } from "@/components/ui";
 import {
@@ -11,9 +11,11 @@ import {
   uploadProgressText,
 } from "@/lib/images";
 import { plural } from "@/lib/format";
+import { useFileDrop } from "./useFileDrop";
 import { usePhotoUploads, type UploadEntry } from "./usePhotoUploads";
 
-function EntryRow({ entry, onDismiss }: { entry: UploadEntry; onDismiss: () => void }) {
+/** One file in an upload list: its state, its progress and, if it failed, why. */
+export function EntryRow({ entry, onDismiss }: { entry: UploadEntry; onDismiss?: () => void }) {
   const icon = {
     waiting: <Clock className="size-4 text-ink-muted" aria-hidden />,
     uploading: <LoaderCircle className="size-4 animate-spin text-brand" aria-hidden />,
@@ -65,7 +67,7 @@ function EntryRow({ entry, onDismiss }: { entry: UploadEntry; onDismiss: () => v
           </div>
         )}
       </div>
-      {entry.status === "error" && (
+      {entry.status === "error" && onDismiss && (
         <button
           type="button"
           aria-label={`Dismiss the message about ${entry.name}`}
@@ -87,34 +89,13 @@ function EntryRow({ entry, onDismiss }: { entry: UploadEntry; onDismiss: () => v
 export function PhotoUploader({ item }: { item: ItemDetail }) {
   const uploads = usePhotoUploads(item.id, item.images.length);
   const inputRef = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
+  const { dragging, handlers } = useFileDrop(uploads.add);
   const full = uploads.remaining === 0;
-
-  const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes("Files");
-  const onDragOver = (event: DragEvent) => {
-    if (!carriesFiles(event)) return;
-    event.preventDefault(); // allows the drop
-    event.dataTransfer.dropEffect = "copy";
-    setDragging(true);
-  };
-  const onDragLeave = (event: DragEvent) => {
-    // Moving between the zone's own children also fires dragleave; only leaving the zone counts.
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
-  };
-  const onDrop = (event: DragEvent) => {
-    if (!carriesFiles(event)) return;
-    event.preventDefault();
-    setDragging(false);
-    uploads.add(Array.from(event.dataTransfer.files));
-  };
 
   return (
     <div className="space-y-3">
       <div
-        onDragEnter={onDragOver}
-        onDragOver={onDragOver}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
+        {...handlers}
         className={cn(
           "rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors",
           dragging ? "border-brand bg-tone-blue" : "border-line-strong bg-surface-sunken",
