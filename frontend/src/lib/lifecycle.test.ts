@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatDateTime } from "./format";
 import { loanSteps, storageSteps, type LoanFacts, type StorageFacts } from "./lifecycle";
 
 const loan = (patch: Partial<LoanFacts>): LoanFacts => ({
@@ -51,7 +52,7 @@ describe("loanSteps", () => {
   it("is done at every step once returned", () => {
     const steps = loanSteps(loan({ status: "returned", returned_at: "2026-12-18T17:00:00+08:00" }));
     expect(steps.every((step) => step.state === "done")).toBe(true);
-    expect(steps[3].lines).toEqual(["18 Dec 2026"]);
+    expect(steps[3].lines).toEqual([formatDateTime("2026-12-18T17:00:00+08:00")]);
   });
 
   it("ends at the rejection, with who and when", () => {
@@ -59,7 +60,7 @@ describe("loanSteps", () => {
       loan({ status: "rejected", decided_at: "2026-12-02T10:00:00+08:00", decided_by_name: "Jamie" }),
     );
     expect(states(steps)).toEqual(["Requested: done", "Rejected: rejected"]);
-    expect(steps[1].lines).toEqual(["2 Dec 2026", "by Jamie"]);
+    expect(steps[1].lines).toEqual([formatDateTime("2026-12-02T10:00:00+08:00"), "by Jamie"]);
   });
 
   it("claims nothing about the decision of a cancelled loan", () => {
@@ -80,6 +81,7 @@ describe("storageSteps", () => {
     decided_at: "2026-12-02T10:00:00+08:00",
     decided_by_name: "Jamie",
     date: null,
+    completed_at: null,
     completed_by_name: "",
     ...patch,
   });
@@ -94,8 +96,15 @@ describe("storageSteps", () => {
     );
   });
 
-  it("is done once the items are recorded, on the day they moved", () => {
-    const steps = storageSteps(entry({ status: "completed", date: "2026-12-05", completed_by_name: "Sam" }));
-    expect(steps[2]).toEqual({ label: "Put in", state: "done", lines: ["5 Dec 2026", "by Sam"] });
+  it("is done once the items are recorded: the day they moved, and when and by whom it was recorded", () => {
+    const recorded = "2026-12-06T08:30:00+08:00";
+    const steps = storageSteps(
+      entry({ status: "completed", date: "2026-12-05", completed_at: recorded, completed_by_name: "Sam" }),
+    );
+    expect(steps[2]).toEqual({
+      label: "Put in",
+      state: "done",
+      lines: ["5 Dec 2026", `Recorded ${formatDateTime(recorded)}`, "by Sam"],
+    });
   });
 });

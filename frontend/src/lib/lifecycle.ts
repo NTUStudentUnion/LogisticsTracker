@@ -10,7 +10,7 @@
  * cancelled: a requester's cancellation keeps the earlier decision's time, and a manager's replaces it.
  */
 import type { Loan, StorageEntry } from "@/api/types";
-import { formatDate, plural } from "./format";
+import { formatDate, formatDateTime, plural } from "./format";
 
 export type StepState = "done" | "current" | "late" | "upcoming" | "rejected" | "cancelled";
 
@@ -23,7 +23,10 @@ export interface Step {
 
 const facts = (...values: (string | false | null | undefined)[]) =>
   values.filter((value): value is string => Boolean(value));
+/** A day something happened on. */
 const on = (value: string | null | undefined) => (value ? formatDate(value) : null);
+/** A moment the server stamped, with its time of day. */
+const at = (value: string | null | undefined) => (value ? formatDateTime(value) : null);
 const by = (name: string | null | undefined) => (name ? `by ${name}` : null);
 
 export type LoanFacts = Pick<
@@ -45,12 +48,12 @@ export function loanSteps(loan: LoanFacts): Step[] {
   const requested: Step = {
     label: "Requested",
     state: "done",
-    lines: facts(on(loan.created_at), by(loan.requested_by_name)),
+    lines: facts(at(loan.created_at), by(loan.requested_by_name)),
   };
   if (loan.status === "rejected") {
     return [
       requested,
-      { label: "Rejected", state: "rejected", lines: facts(on(loan.decided_at), by(loan.decided_by_name)) },
+      { label: "Rejected", state: "rejected", lines: facts(at(loan.decided_at), by(loan.decided_by_name)) },
     ];
   }
   if (loan.status === "cancelled") {
@@ -64,7 +67,7 @@ export function loanSteps(loan: LoanFacts): Step[] {
   const approval: Step =
     loan.status === "requested"
       ? { label: "Decision", state: "current", lines: ["Waiting for approval"] }
-      : { label: "Approved", state: "done", lines: facts(on(loan.decided_at), by(loan.decided_by_name)) };
+      : { label: "Approved", state: "done", lines: facts(at(loan.decided_at), by(loan.decided_by_name)) };
   const handover: Step =
     out || returned
       ? { label: "Handed over", state: "done", lines: facts(on(loan.date_out), by(loan.issued_by_name)) }
@@ -74,7 +77,7 @@ export function loanSteps(loan: LoanFacts): Step[] {
           lines: facts(`Collect from ${formatDate(loan.needed_from)}`),
         };
   const back: Step = returned
-    ? { label: "Returned", state: "done", lines: facts(on(loan.returned_at)) }
+    ? { label: "Returned", state: "done", lines: facts(at(loan.returned_at)) }
     : {
         label: "Return",
         state: out ? (loan.is_overdue ? "late" : "current") : "upcoming",
@@ -96,6 +99,7 @@ export type StorageFacts = Pick<
   | "decided_at"
   | "decided_by_name"
   | "date"
+  | "completed_at"
   | "completed_by_name"
 >;
 
@@ -103,12 +107,12 @@ export function storageSteps(entry: StorageFacts): Step[] {
   const requested: Step = {
     label: "Requested",
     state: "done",
-    lines: facts(on(entry.created_at), by(entry.requested_by_name)),
+    lines: facts(at(entry.created_at), by(entry.requested_by_name)),
   };
   if (entry.status === "rejected") {
     return [
       requested,
-      { label: "Rejected", state: "rejected", lines: facts(on(entry.decided_at), by(entry.decided_by_name)) },
+      { label: "Rejected", state: "rejected", lines: facts(at(entry.decided_at), by(entry.decided_by_name)) },
     ];
   }
   if (entry.status === "cancelled") {
@@ -119,13 +123,17 @@ export function storageSteps(entry: StorageFacts): Step[] {
   const approval: Step =
     entry.status === "requested"
       ? { label: "Decision", state: "current", lines: ["Waiting for approval"] }
-      : { label: "Approved", state: "done", lines: facts(on(entry.decided_at), by(entry.decided_by_name)) };
+      : { label: "Approved", state: "done", lines: facts(at(entry.decided_at), by(entry.decided_by_name)) };
   const carriedOut: Step =
     entry.status === "completed"
       ? {
           label: putIn ? "Put in" : "Taken out",
           state: "done",
-          lines: facts(on(entry.date), by(entry.completed_by_name)),
+          lines: facts(
+            on(entry.date),
+            entry.completed_at && `Recorded ${formatDateTime(entry.completed_at)}`,
+            by(entry.completed_by_name),
+          ),
         }
       : {
           label: putIn ? "To be put in" : "To be taken out",
