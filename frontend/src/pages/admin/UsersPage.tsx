@@ -202,6 +202,24 @@ export function UsersPage() {
       .map((id) => committees.data?.find((committee) => committee.id === id)?.name)
       .filter(Boolean)
       .join(", ") || "–";
+  /** A person's phone and Telegram, or nothing. The table and the narrow rows both show it. */
+  const contact = (user: User) =>
+    user.phone || user.telegram || user.telegram_linked ? (
+      <>
+        {user.phone && <span className="block">{user.phone}</span>}
+        {(user.telegram || user.telegram_linked) && (
+          <span className="flex flex-wrap items-center gap-1.5">
+            {user.telegram ? <span>{user.telegram}</span> : <span className="text-ink-muted">Telegram</span>}
+            {user.telegram_linked && (
+              <Badge tone={user.telegram_verified ? "teal" : "blue"}>
+                <span className="sr-only">Telegram </span>
+                {user.telegram_verified ? "Verified" : "Linked"}
+              </Badge>
+            )}
+          </span>
+        )}
+      </>
+    ) : null;
   const [editing, setEditing] = useState<User | "new" | null>(null);
   const [addingMany, setAddingMany] = useState(false);
   const [withdrawing, setWithdrawing] = useState<User | null>(null);
@@ -378,8 +396,11 @@ export function UsersPage() {
                   <p className="text-sm break-all text-ink-muted">{user.email}</p>
                   <p className="text-sm">
                     {user.role_name}
-                    {committeeNames(user) && <span className="text-ink-muted">, {committeeNames(user)}</span>}
+                    {committeeNames(user) !== "–" && (
+                      <span className="text-ink-muted">, {committeeNames(user)}</span>
+                    )}
                   </p>
+                  {contact(user) && <div className="text-sm">{contact(user)}</div>}
                   <div className="mt-1 -ml-3 flex flex-wrap">{userActions(user)}</div>
                 </Row>
               ))}
@@ -405,30 +426,7 @@ export function UsersPage() {
                     </Td>
                     <Td>{user.role_name}</Td>
                     <Td className="max-w-56">{committeeNames(user)}</Td>
-                    <Td className="text-sm">
-                      {user.phone || user.telegram || user.telegram_linked ? (
-                        <>
-                          {user.phone && <span className="block">{user.phone}</span>}
-                          {(user.telegram || user.telegram_linked) && (
-                            <span className="flex flex-wrap items-center gap-1.5">
-                              {user.telegram ? (
-                                <span>{user.telegram}</span>
-                              ) : (
-                                <span className="text-ink-muted">Telegram</span>
-                              )}
-                              {user.telegram_linked && (
-                                <Badge tone={user.telegram_verified ? "teal" : "blue"}>
-                                  <span className="sr-only">Telegram </span>
-                                  {user.telegram_verified ? "Verified" : "Linked"}
-                                </Badge>
-                              )}
-                            </span>
-                          )}
-                        </>
-                      ) : (
-                        <span className="text-ink-muted">–</span>
-                      )}
-                    </Td>
+                    <Td className="text-sm">{contact(user) ?? <span className="text-ink-muted">–</span>}</Td>
                     <Td className="whitespace-nowrap">{signIn(user)}</Td>
                     <Td align="right" className="whitespace-nowrap">
                       {userActions(user)}

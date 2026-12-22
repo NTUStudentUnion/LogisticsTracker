@@ -65,6 +65,17 @@ export function EmailsPage() {
     { invalidate: EMAIL_KEYS, success: "Email cancelled." },
   );
 
+  /** Where delivery has got to, beyond the status: the next attempt's number, or when it was sent. */
+  const delivery = (email: { status: string; attempts: number; sent_at: string | null }) => {
+    if (email.status === "pending" && email.attempts > 0) {
+      return <span className="mt-1 block text-xs text-ink-muted">Attempt {email.attempts + 1}</span>;
+    }
+    if (email.status === "sent" && email.sent_at) {
+      return <span className="mt-1 block text-xs text-ink-muted">Sent {formatDateTime(email.sent_at)}</span>;
+    }
+    return null;
+  };
+
   const emailActions = (email: EmailMessage) => (
     <>
       {(email.status === "failed" || email.status === "cancelled") && (
@@ -117,8 +128,13 @@ export function EmailsPage() {
                     title={<span className="font-medium">{email.subject}</span>}
                     aside={<Badge tone={STATUS_TONE[email.status]}>{TAB_LABELS[email.status]}</Badge>}
                   />
-                  <p className="text-sm break-all text-ink-muted">To {email.to_name || email.to_email}</p>
+                  <p className="text-sm break-words text-ink-muted">
+                    To {email.to_name ? `${email.to_name}, ` : ""}
+                    <span className="break-all">{email.to_email}</span>
+                  </p>
                   <p className="text-sm text-ink-muted">{formatDateTime(email.created_at)}</p>
+                  <p className="text-xs break-words text-ink-muted">{email.event}</p>
+                  {delivery(email)}
                   {email.status === "failed" && email.last_error && (
                     <p className="mt-1 text-xs break-words text-danger">{email.last_error}</p>
                   )}
@@ -155,16 +171,7 @@ export function EmailsPage() {
                     </Td>
                     <Td>
                       <Badge tone={STATUS_TONE[email.status]}>{TAB_LABELS[email.status]}</Badge>
-                      {email.status === "pending" && email.attempts > 0 && (
-                        <span className="mt-1 block text-xs text-ink-muted">
-                          Attempt {email.attempts + 1}
-                        </span>
-                      )}
-                      {email.status === "sent" && email.sent_at && (
-                        <span className="mt-1 block text-xs text-ink-muted">
-                          {formatDateTime(email.sent_at)}
-                        </span>
-                      )}
+                      {delivery(email)}
                     </Td>
                     <Td align="right" className="whitespace-nowrap">
                       {emailActions(email)}

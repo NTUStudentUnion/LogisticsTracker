@@ -66,7 +66,8 @@ function viewQuery(view: View): {
 }
 
 function itemsSummary(loan: Loan): string {
-  const parts = loan.lines.map((line) => `${line.item_name} × ${line.qty}`);
+  // The quantity stays with its sign: a non-breaking space, so a number is never left on a line by itself.
+  const parts = loan.lines.map((line) => `${line.item_name} ×\u00a0${line.qty}`);
   return parts.length <= 2 ? parts.join(", ") : `${parts.slice(0, 2).join(", ")} +${parts.length - 2} more`;
 }
 
@@ -161,7 +162,10 @@ export function LoansPage() {
                   />
                   <p className="mt-0.5">{itemsSummary(loan)}</p>
                   <p className={cn("text-sm", loan.is_overdue ? "text-danger" : "text-ink-muted")}>
-                    Due back {formatDate(loan.due_date)}
+                    {(loan.status === "requested" || loan.status === "approved") &&
+                      `Collect from ${formatDate(loan.needed_from)}, `}
+                    {loan.status === "requested" || loan.status === "approved" ? "due back " : "Due back "}
+                    {formatDate(loan.due_date)}
                     {loan.is_overdue && `, ${dueLabel(loan.due_date)}`}
                   </p>
                 </Row>

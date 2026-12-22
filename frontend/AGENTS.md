@@ -150,8 +150,8 @@ it checks what ships. Status tones are also held apart from one another by a col
 - **A list is a table on a wide screen and rows on a narrow one.** A table on a phone runs off the side and hides
   what a person came for, so put `Rows` (of `Row`, `RowHeading`) beside the `Table` and give both the same `from`
   (`md`, or `lg` for a table of many columns). A `Row` with `to` is one large link; a row with its own buttons has
-  no `to`. A new column goes in both. `SearchInput` is the search box above a list and `ListSkeleton` its
-  loading state.
+  no `to`. A new column goes in both; a row may leave one out only when a tap on the row leads to a page that
+  shows it. `SearchInput` is the search box above a list and `ListSkeleton` its loading state.
 - **Dialogs** that hold form state are mounted only while open, so they reset each time. Use the
   app's `Modal` / `ConfirmDialog`; never `window.confirm` or `alert`. Dialogs are opened from state, not a Radix
   trigger, so `Modal` (and any other `Dialog.Content`, via `useRestoreFocus()`) puts focus back on the button
