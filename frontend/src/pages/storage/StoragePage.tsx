@@ -115,7 +115,12 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
 
   return (
     <>
-      <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="Request views">
+      {/* One line that scrolls sideways; the padding keeps the focus ring from being cut off. */}
+      <div
+        className="-mx-1 mb-2 flex [scrollbar-width:none] gap-2 overflow-x-auto p-1"
+        role="group"
+        aria-label="Request views"
+      >
         {VIEWS.map((value) => (
           <button
             key={value}
@@ -124,8 +129,8 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
             onClick={() => set({ view: value })}
             className={
               view === value
-                ? "rounded-full border border-brand-solid bg-brand-solid px-3 py-1 text-sm font-medium text-on-brand"
-                : "rounded-full border border-line-strong bg-surface px-3 py-1 text-sm font-medium text-ink-muted hover:bg-surface-hover"
+                ? "shrink-0 rounded-full border border-brand-solid bg-brand-solid px-3 py-1 text-sm font-medium whitespace-nowrap text-on-brand pointer-coarse:min-h-[36px]"
+                : "shrink-0 rounded-full border border-line-strong bg-surface px-3 py-1 text-sm font-medium whitespace-nowrap text-ink-muted hover:bg-surface-hover pointer-coarse:min-h-[36px]"
             }
           >
             {VIEW_LABELS[value]}

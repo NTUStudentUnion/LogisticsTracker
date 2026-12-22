@@ -17,6 +17,7 @@ import {
   useCallback,
   useContext,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
@@ -556,7 +557,10 @@ export function Pagination({
   );
 }
 
-/** Tabs whose selection lives in the URL (the caller owns the state), so a tab can be linked to. */
+/**
+ * Tabs whose selection lives in the URL (the caller owns the state), so a tab can be linked to. They stay on
+ * one line and scroll sideways when they do not fit, and the marker slides to the one chosen.
+ */
 export function Tabs<T extends string>({
   tabs,
   value,
@@ -568,8 +572,36 @@ export function Tabs<T extends string>({
   onChange: (value: T) => void;
   label: string;
 }) {
+  const list = useRef<HTMLDivElement>(null);
+  const [marker, setMarker] = useState<{ left: number; width: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const strip = list.current;
+    const active = strip?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!strip || !active) return;
+    const measure = () => {
+      setMarker({ left: active.offsetLeft, width: active.offsetWidth });
+      // Bring the chosen tab into the strip without moving the page.
+      const past = active.offsetLeft + active.offsetWidth - (strip.scrollLeft + strip.clientWidth);
+      if (past > 0) strip.scrollLeft += past;
+      else if (active.offsetLeft < strip.scrollLeft) strip.scrollLeft = active.offsetLeft;
+    };
+    measure();
+    // A web font arriving or a larger text size changes where the tab is.
+    void document.fonts.ready.then(measure);
+    const observer = new ResizeObserver(measure);
+    observer.observe(active);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [value, tabs.length]);
+
   return (
-    <div role="tablist" aria-label={label} className="mb-4 flex flex-wrap gap-1 border-b border-line">
+    <div
+      ref={list}
+      role="tablist"
+      aria-label={label}
+      className="relative mb-4 flex [scrollbar-width:none] gap-1 overflow-x-auto border-b border-line"
+    >
       {tabs.map((tab) => {
         const active = tab.value === value;
         return (
@@ -580,8 +612,9 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(tab.value)}
             className={cn(
-              "-mb-px border-b-2 px-4 py-2 font-medium transition-colors",
-              active ? "border-accent text-brand" : "border-transparent text-ink-muted hover:text-brand",
+              "shrink-0 px-4 py-2 font-medium whitespace-nowrap transition-colors pointer-coarse:min-h-[44px]",
+              "focus-visible:-outline-offset-2",
+              active ? "text-brand" : "text-ink-muted hover:text-brand",
             )}
           >
             {tab.label}
@@ -591,6 +624,13 @@ export function Tabs<T extends string>({
           </button>
         );
       })}
+      {marker && (
+        <span
+          aria-hidden
+          className="absolute bottom-0 h-0.5 rounded-full bg-accent transition-[left,width] duration-300 ease-settle"
+          style={marker}
+        />
+      )}
     </div>
   );
 }

@@ -114,7 +114,7 @@ export function LoansPage() {
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
           <SearchInput
             label="Search loans"
-            placeholder="Search by contact, item or purpose"
+            placeholder="Contact, item or purpose"
             value={state.q}
             onChange={(event) => set({ q: event.target.value })}
           />

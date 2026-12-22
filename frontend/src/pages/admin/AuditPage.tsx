@@ -112,7 +112,7 @@ export function AuditPage() {
         <div className="flex flex-wrap items-end gap-3 border-b border-line p-4">
           <SearchInput
             label="Search the audit log"
-            placeholder="Search by person, access key or what happened"
+            placeholder="Person, key or what happened"
             value={state.q}
             onChange={(event) => set({ q: event.target.value })}
           />
