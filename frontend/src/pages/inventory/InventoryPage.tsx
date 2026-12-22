@@ -129,7 +129,8 @@ export function InventoryPage() {
                 <Row
                   key={item.id}
                   to={`/inventory/${item.id}`}
-                  leading={<ItemThumb src={item.cover} name={item.name} />}
+                  // The name is written beside it, so the picture is not read out twice.
+                  leading={<ItemThumb src={item.cover} name="" />}
                 >
                   <RowHeading
                     title={<span className="text-brand">{item.name}</span>}
@@ -168,7 +169,7 @@ export function InventoryPage() {
                   <tr key={item.id} className="hover:bg-surface-hover">
                     <Td className="font-medium">
                       <div className="flex items-start gap-3">
-                        <ItemThumb src={item.cover} name={item.name} />
+                        <ItemThumb src={item.cover} name="" />
                         <div className="min-w-0 pt-0.5">
                           <Link to={`/inventory/${item.id}`} className="text-brand hover:underline">
                             {item.name}

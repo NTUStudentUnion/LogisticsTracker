@@ -96,7 +96,7 @@ export function Combobox({
             id={id}
             type="button"
             disabled={disabled}
-            aria-label={label ? `${label}: ${hasValue ? text : "none chosen"}` : undefined}
+            aria-label={label ? `${label}: ${text}` : undefined}
             aria-labelledby={!label && fieldLabelId ? `${fieldLabelId} ${valueId}` : undefined}
             onKeyDown={onTriggerKey}
             className={cn(controlClass, "flex items-center gap-2 text-left", !hasValue && "text-ink-subtle")}

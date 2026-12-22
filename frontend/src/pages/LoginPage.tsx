@@ -111,7 +111,7 @@ export function LoginPage() {
   const message = errorCode ? (SIGN_IN_ERRORS[errorCode] ?? "Sign-in failed. Please try again.") : null;
 
   return (
-    <div className="grid min-h-screen place-items-center bg-sidebar px-4 py-10">
+    <main className="grid min-h-screen place-items-center bg-sidebar px-4 py-10">
       {/* The card edge is `line-strong`, not `line`: in the dark theme the card (surface) is nearly the
           backdrop's colour, so the edge is what separates them and has to reach 3:1 (contrast.test.ts). */}
       <div className="w-full max-w-md overflow-hidden rounded-card border border-line-strong bg-surface shadow-xl">
@@ -152,6 +152,6 @@ export function LoginPage() {
           {config.data?.dev_login_enabled && <DevSignIn next={next} />}
         </div>
       </div>
-    </div>
+    </main>
   );
 }

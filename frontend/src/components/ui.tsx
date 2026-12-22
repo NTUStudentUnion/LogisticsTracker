@@ -498,7 +498,8 @@ export function Th({
         className,
       )}
     >
-      {children}
+      {/* A column of buttons has no visible heading, but it still needs a name. */}
+      {children ?? <span className="sr-only">Actions</span>}
     </th>
   );
 }
