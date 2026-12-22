@@ -4,6 +4,7 @@ import {
   PHONE_MAX_LENGTH,
   TELEGRAM_MAX_LENGTH,
   needsProfileSetup,
+  profileSection,
   normaliseTelegram,
   phoneProblem,
   shapeTelegramInput,
@@ -206,5 +207,24 @@ describe("shapeTelegramInput", () => {
     for (const text of ["example", "@example", "@@example", "https://t.me/example", "ex@ample"]) {
       expect(normaliseTelegram(shapeTelegramInput(text).value)).toBe(shapeTelegramInput(text).value);
     }
+  });
+});
+
+describe("the tab of the profile page", () => {
+  it("is the one the address asks for, and the details otherwise", () => {
+    expect(profileSection("details", false, true)).toBe("details");
+    expect(profileSection("telegram", false, true)).toBe("telegram");
+    expect(profileSection("assistants", false, false)).toBe("assistants");
+    expect(profileSection("nonsense", false, true)).toBe("details");
+  });
+
+  it("is Telegram's on the way back from Telegram login, whatever the address asks for", () => {
+    expect(profileSection("details", true, true)).toBe("telegram");
+    expect(profileSection("assistants", true, true)).toBe("telegram");
+  });
+
+  it("is never Telegram's while there is nothing to show there", () => {
+    expect(profileSection("telegram", false, false)).toBe("details");
+    expect(profileSection("details", true, false)).toBe("details");
   });
 });

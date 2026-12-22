@@ -48,7 +48,7 @@ You only see what you could see on the site: your own committees' loans and stor
 
 ## Making changes: Read only, or Read and act
 
-By default the bot is **read only**: it can look things up and nothing else. To let it make changes for you, open the Telegram card on your **Profile** page and choose **Read and act**. You can switch back whenever you like, and the bot tells you in the chat whenever this changes.
+By default the bot is **read only**: it can look things up and nothing else. To let it make changes for you, open the **Telegram** tab of your **Profile** page and choose **Read and act**. You can switch back whenever you like, and the bot tells you in the chat whenever this changes.
 
 With Read and act the bot can do what **your role** allows on the site, no more: members can ask for equipment and cancel their own requests; Operations Support Committee staff can also approve, reject, hand over, record returns and complete storage requests. It never edits equipment, lists, people, roles or settings.
 
@@ -62,7 +62,7 @@ Everything the site would email you, you also get on Telegram: loan updates and 
 
 Reminders before something is due, removal reminders and the weekly digest arrive **silently**: no sound or buzz, but they stay in the chat to read later. Overdue loans, new requests, decisions and stock alerts make a sound. A Telegram message is a **short summary**: the reference, committee, items and dates, and a button to open the record on the site. It leaves out contact details and the long notes people typed (a long reason is cut short). Telegram chats are stored on Telegram's servers and are not end-to-end encrypted, which is why.
 
-If you block the bot, delete the chat or have never opened it, Telegram refuses the message; the Telegram card says "The bot can't message you yet". Open the bot and press Start (or write anything to it).
+If you block the bot, delete the chat or have never opened it, Telegram refuses the message; the Telegram tab of your Profile page says "The bot can't message you yet". Open the bot and press Start (or write anything to it).
 
 ## If something is wrong
 

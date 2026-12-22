@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, ExternalLink } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { TELEGRAM_KEY, TELEGRAM_PREFERENCES_KEY, useApiMutation, useTelegramStatus } from "@/api/hooks";
 import type { TelegramAccess, TelegramAccount, TelegramLinked, TelegramStatus } from "@/api/types";
@@ -11,7 +11,6 @@ import { CHANGING_PERMISSIONS } from "@/lib/assistantAccess";
 import {
   ACCESS_CHOICES,
   DEFAULT_ACCESS,
-  accountName,
   atName,
   botAddress,
   handleChoiceCopy,
@@ -28,7 +27,7 @@ import { useFocusRescue } from "./focus";
 import { TelegramLinkFlow } from "./TelegramLinkFlow";
 
 /**
- * The Profile page's Telegram card: link a Telegram account so the bot can work as you and message you, choose
+ * The Profile page's Telegram tab: link a Telegram account so the bot can work as you and message you, choose
  * what it may do, and unlink. Anyone signed in may use it; there is no permission to hold. It is not drawn at
  * all when the site has Telegram switched off and the person has nothing linked.
  *
@@ -65,7 +64,10 @@ export function TelegramCard() {
     const key = searchParams.toString();
     if (handledReturn.current === key) return; // StrictMode runs this twice
     handledReturn.current = key;
-    setSearchParams(withoutReturn(searchParams), { replace: true });
+    const tidied = withoutReturn(searchParams);
+    // The return opened the Telegram tab by itself: keep it open now the parameters that did so are gone.
+    if (visible) tidied.set("section", "telegram");
+    setSearchParams(tidied, { replace: true });
     const told = returnNotice(returned, data.linked);
     if (!told) return;
     if (returned.outcome === "mismatch" && data.handle_state === "mismatch") setChoosing(true);
@@ -108,36 +110,43 @@ export function TelegramCard() {
   if (!visible) return null;
 
   const account = data.account;
+  const linked = data.linked && account;
   return (
     <Card padded={false}>
       <section aria-labelledby={headingId} className="divide-y divide-line">
-        <div className="space-y-2 p-5">
-          <h2 id={headingId} ref={heading} tabIndex={-1} className="section-title">
-            Telegram
-          </h2>
-          <p>
-            Link your Telegram account to look things up and act from Telegram as yourself, and to get
-            reminders there. The bot can only look things up until you switch on “Read and act” here.
-          </p>
-          <p className="text-sm text-ink-muted">
-            Changes it makes are recorded under your name, marked “via Telegram”. Messages to and from the bot
-            travel through Telegram.
-          </p>
+        <div className="p-5">
+          {linked ? (
+            <LinkedAccount
+              headingId={headingId}
+              headingRef={heading}
+              status={data}
+              account={account}
+              choosing={choosing}
+              onChose={() => setChoosing(false)}
+              onUnlink={() => {
+                unlink.reset();
+                setUnlinking(true);
+              }}
+            />
+          ) : (
+            <div className="space-y-2">
+              <h2 id={headingId} ref={heading} tabIndex={-1} className="section-title">
+                Telegram
+              </h2>
+              <p>
+                Link your account to look things up, act and get reminders from Telegram. The bot only looks
+                things up until you choose “Read and act”.
+              </p>
+            </div>
+          )}
           {/* Always on the page, so a screen reader announces a note when it appears. */}
-          <div role="status">{notice && <ReturnNote notice={notice} />}</div>
+          <div role="status" className="[&>*]:mt-3">
+            {notice && <ReturnNote notice={notice} />}
+          </div>
         </div>
 
-        {data.linked && account ? (
-          <LinkedAccount
-            status={data}
-            account={account}
-            choosing={choosing}
-            onChose={() => setChoosing(false)}
-            onUnlink={() => {
-              unlink.reset();
-              setUnlinking(true);
-            }}
-          />
+        {linked ? (
+          <AccessChoice account={account} />
         ) : (
           <TelegramLinkFlow
             status={data}
@@ -150,6 +159,21 @@ export function TelegramCard() {
             }}
           />
         )}
+
+        <Footnote>
+          Changes it makes are recorded under your name, marked “via Telegram”. Messages to and from the bot
+          travel through Telegram.
+          {linked && (
+            <>
+              {" "}
+              Reminders arrive there too:{" "}
+              <Link to="/settings/notifications" className="font-medium text-brand underline">
+                choose which
+              </Link>
+              .
+            </>
+          )}
+        </Footnote>
       </section>
 
       {unlinking && (
@@ -184,24 +208,32 @@ function ReturnNote({ notice }: { notice: ReturnNotice }) {
   );
 }
 
-/** A linked account: who, what the bot may do, whether it can message them, the handle, and unlinking. */
+function Footnote({ children }: { children: ReactNode }) {
+  return <p className="px-5 py-4 text-sm text-ink-muted">{children}</p>;
+}
+
+/** A linked account: who it is, anything that needs attention about it, and unlinking. */
 function LinkedAccount({
+  headingId,
+  headingRef,
   status,
   account,
   choosing,
   onChose,
   onUnlink,
 }: {
+  headingId: string;
+  headingRef: RefObject<HTMLHeadingElement | null>;
   status: TelegramStatus;
   account: TelegramAccount;
   choosing: boolean;
   onChose: () => void;
   onUnlink: () => void;
 }) {
-  const accountId = useId();
   const verified = status.handle_state === "verified";
   const mismatch = status.handle_state === "mismatch";
-  const line = handleLine(status.handle_state, status.handle, account.username);
+  // A verified handle is already said by the badge.
+  const line = verified ? null : handleLine(status.handle_state, status.handle, account.username);
   const bot = botAddress(status.bot_username);
   const toast = useToast();
 
@@ -219,90 +251,82 @@ function LinkedAccount({
   );
 
   return (
-    <>
-      <div role="group" aria-labelledby={accountId} className="space-y-3 p-5">
-        <div>
-          <h3 id={accountId} className="font-medium">
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <h2 id={headingId} ref={headingRef} tabIndex={-1} className="section-title">
             Linked account
-          </h3>
+          </h2>
           <p className="mt-1 flex flex-wrap items-center gap-2">
             <span className={cn("text-lg font-medium break-all", !account.username && "text-ink-muted")}>
               {account.username ? atName(account.username) : "No username"}
             </span>
             {verified && <Badge tone="teal">Verified</Badge>}
           </p>
-          <p className="mt-1 text-sm text-ink-muted">{linkedSummary(account)}</p>
+          <p className="text-sm text-ink-muted">{linkedSummary(account)}</p>
         </div>
-
-        {!status.available && (
-          <Notice tone="warning">
-            The Telegram bot is switched off for now, so it will not answer or send anything until it is back
-            on.
-          </Notice>
-        )}
-        {!account.can_message && (
-          <Notice tone="warning">
-            The bot can’t message you yet. Open the bot in Telegram and press Start.
-            {bot && (
-              <>
-                {" "}
-                <a
-                  href={bot}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-medium underline"
-                >
-                  Open the bot
-                  <ExternalLink className="size-3.5" aria-hidden />
-                  <span className="sr-only"> (opens in a new tab)</span>
-                </a>
-              </>
-            )}
-          </Notice>
-        )}
-
-        {mismatch && choosing ? (
-          <HandleChoice
-            handle={status.handle}
-            username={account.username}
-            loading={chooseHandle.isPending}
-            variables={chooseHandle.variables}
-            error={chooseHandle.error}
-            onChoose={(choice) => chooseHandle.mutate(choice)}
-          />
-        ) : (
-          line && (
-            <div className="space-y-2">
-              <p className="text-sm text-ink-muted">{line}</p>
-              {mismatch && (
-                <>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={chooseHandle.isPending}
-                    onClick={() => chooseHandle.mutate("telegram")}
-                  >
-                    Use {atName(account.username)}
-                  </Button>
-                  <ErrorNote error={chooseHandle.error} />
-                </>
-              )}
-            </div>
-          )
-        )}
-      </div>
-
-      <AccessChoice account={account} />
-
-      <div className="flex flex-wrap items-center justify-between gap-3 p-5">
-        <p className="text-sm text-ink-muted">
-          Unlinking stops the bot answering {accountName(account.username)}. You can link again later.
-        </p>
-        <Button variant="secondary" onClick={onUnlink}>
+        <Button variant="secondary" size="sm" onClick={onUnlink}>
           Unlink Telegram
         </Button>
       </div>
-    </>
+
+      {!status.available && (
+        <Notice tone="warning">
+          The Telegram bot is switched off for now, so it will not answer or send anything until it is back
+          on.
+        </Notice>
+      )}
+      {!account.can_message && (
+        <Notice tone="warning">
+          The bot can’t message you yet. Open the bot in Telegram and press Start.
+          {bot && (
+            <>
+              {" "}
+              <a
+                href={bot}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-medium underline"
+              >
+                Open the bot
+                <ExternalLink className="size-3.5" aria-hidden />
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            </>
+          )}
+        </Notice>
+      )}
+
+      {mismatch && choosing ? (
+        <HandleChoice
+          handle={status.handle}
+          username={account.username}
+          loading={chooseHandle.isPending}
+          variables={chooseHandle.variables}
+          error={chooseHandle.error}
+          onChoose={(choice) => chooseHandle.mutate(choice)}
+        />
+      ) : (
+        line && (
+          <div className="space-y-2">
+            <p className="text-sm text-ink-muted">{line}</p>
+            {mismatch && (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={chooseHandle.isPending}
+                  onClick={() => chooseHandle.mutate("telegram")}
+                >
+                  Use {atName(account.username)}
+                </Button>
+                <ErrorNote error={chooseHandle.error} />
+              </>
+            )}
+          </div>
+        )
+      )}
+    </div>
   );
 }
 
@@ -374,7 +398,7 @@ function AccessChoice({ account }: { account: TelegramAccount }) {
     <div className="p-5">
       <fieldset>
         <legend className="mb-2 font-medium">What the bot may do</legend>
-        <div className="grid gap-2">
+        <div className="grid gap-2 sm:grid-cols-2">
           {ACCESS_CHOICES.map((choice) => (
             <label
               key={choice.value}

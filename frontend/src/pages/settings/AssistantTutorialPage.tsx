@@ -57,7 +57,7 @@ export function AssistantTutorialPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <Link
-        to="/settings/profile"
+        to="/settings/profile?section=assistants"
         className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-brand hover:underline"
       >
         <ArrowLeft className="size-4" aria-hidden />
@@ -127,7 +127,7 @@ export function AssistantTutorialPage() {
             Step {current + 1} of {TUTORIAL_STEPS.length}
           </span>
           {last || !next ? (
-            <LinkButton to="/settings/profile">Back to your profile</LinkButton>
+            <LinkButton to="/settings/profile?section=assistants">Back to your profile</LinkButton>
           ) : (
             <Button onClick={() => go(current + 1)}>
               Next<span className="sr-only">: {next.short}</span>

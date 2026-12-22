@@ -1,4 +1,4 @@
-// Linking a Telegram account (the Profile page's Telegram card): the code a person types, the steps from
+// Linking a Telegram account (the Profile page's Telegram tab): the code a person types, the steps from
 // "start" to "linked", what to say when Telegram login sends the browser back, and how to word what linking
 // did to the handle typed on the profile. All pure, so it can be tested without a browser. The server is the
 // authority on every rule here (apps/telegram/linking.py); these only give a quicker, friendlier answer and

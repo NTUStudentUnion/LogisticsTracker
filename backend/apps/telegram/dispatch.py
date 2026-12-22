@@ -598,9 +598,9 @@ def _button_menu(account: TelegramAccount, rest: str, reply: Reply) -> None:
         return flows.start_request(account, reply)
     if rest == "access":  # from the message that says the account is linked
         return reply.send(
-            "Read and act is your choice, on your Profile page on the site: open Profile, find the "
-            "Telegram card and choose <b>Read and act</b>. Until you do, I can only look things up "
-            "for you. You can change it back there at any time."
+            "Read and act is your choice, on your Profile page on the site: open the Telegram tab "
+            "there and choose <b>Read and act</b>. Until you do, I can only look things up for you. "
+            "You can change it back there at any time."
         )
     reply.answer("That button is out of date.")
 

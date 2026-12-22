@@ -569,7 +569,13 @@ export function Tabs<T extends string>({
   value,
   onChange,
   label,
+  id,
 }: {
+  /**
+   * For a page that draws a `TabPanel` for each tab (with the same `id`): each tab then says which panel it
+   * controls.
+   */
+  id?: string;
   tabs: { value: T; label: string; count?: number }[];
   value: T;
   onChange: (value: T) => void;
@@ -612,6 +618,8 @@ export function Tabs<T extends string>({
             key={tab.value}
             role="tab"
             type="button"
+            id={id && `${id}-tab-${tab.value}`}
+            aria-controls={id && `${id}-panel-${tab.value}`}
             aria-selected={active}
             onClick={() => onChange(tab.value)}
             className={cn(
@@ -634,6 +642,35 @@ export function Tabs<T extends string>({
           style={marker}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * What one tab of a `Tabs` with the same `id` shows. Every panel stays on the page and the others are hidden,
+ * so something half done in one (an unsaved name, a Telegram link waiting for its code) survives a look at
+ * another.
+ */
+export function TabPanel({
+  id,
+  value,
+  current,
+  children,
+}: {
+  id: string;
+  value: string;
+  current: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      id={`${id}-panel-${value}`}
+      role="tabpanel"
+      aria-labelledby={`${id}-tab-${value}`}
+      hidden={value !== current}
+      className="space-y-4"
+    >
+      {children}
     </div>
   );
 }

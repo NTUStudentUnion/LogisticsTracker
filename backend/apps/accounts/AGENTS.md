@@ -92,7 +92,7 @@ and is not part of the REST API.
   `DELETE` to revoke, for any signed-in person's *own* keys (other people's are a `404`). It names
   `SessionAuthentication401` as its only authentication class, so a key can never mint, list or
   revoke keys. The create response is the only place the key appears and is sent `Cache-Control:
-  no-store`. See `backend/AGENTS.md` (API conventions) for the shapes. The web app's screens for it (the *AI assistant access* card
+  no-store`. See `backend/AGENTS.md` (API conventions) for the shapes. The web app's screens for it (the *AI assistants* tab
   on the Profile page, and the "via MCP" marker on the Audit page) are described in `frontend/AGENTS.md`.
 - **Keys are useless on the REST API, and a test enforces it.** `test_token_api.py` walks every DRF
   endpoint under `/api/v1/` and `/api/auth/` (`EndpointEnumerator`, so a new route is covered without

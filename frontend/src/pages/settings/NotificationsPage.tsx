@@ -176,7 +176,7 @@ export function NotificationsPage() {
           {status.data?.available && !linked && (
             <p className="border-t border-line px-5 py-3 text-sm text-ink-muted">
               Want these on Telegram as well?{" "}
-              <Link to="/settings/profile" className="font-medium text-brand underline">
+              <Link to="/settings/profile?section=telegram" className="font-medium text-brand underline">
                 Link your Telegram account
               </Link>{" "}
               on your profile.

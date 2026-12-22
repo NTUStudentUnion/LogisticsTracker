@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, call } from "@/api/client";
 import { ACCESS_KEYS_KEY, useAccessKeys, useApiMutation } from "@/api/hooks";
 import type { AccessKey, AccessKeyScope, AccessKeyStatus } from "@/api/types";
-import { Badge, Button, ConfirmDialog, ErrorNote, Spinner, cn, type Tone } from "@/components/ui";
+import { Badge, Button, ConfirmDialog, ErrorNote, Spinner, type Tone } from "@/components/ui";
 import {
   LAST_USED_NOTE,
   MAX_ACTIVE_KEYS,
@@ -151,18 +151,7 @@ function KeyRow({
           <Badge tone={STATUS_TONE[status]}>{statusLabel(status)}</Badge>
         </div>
         <p className="font-mono text-sm text-ink-muted">{displayPrefix(key.prefix)}</p>
-        <dl
-          className={cn(
-            "grid grid-cols-2 gap-x-6 gap-y-2 text-sm",
-            facts.length > 3 ? "sm:grid-cols-4" : "sm:grid-cols-3",
-          )}
-        >
-          {facts.map((fact) => (
-            <Fact key={fact.label} label={fact.label}>
-              {fact.value}
-            </Fact>
-          ))}
-        </dl>
+        <Facts facts={facts} />
       </div>
       {status === "active" && (
         <Button
@@ -179,11 +168,16 @@ function KeyRow({
   );
 }
 
-export function Fact({ label, children }: { label: string; children: ReactNode }) {
+/** A few short facts about a key or a connection, on one line where they fit: "Last used Never". */
+export function Facts({ facts }: { facts: { label: string; value: ReactNode }[] }) {
   return (
-    <div>
-      <dt className="text-xs font-semibold text-ink-muted">{label}</dt>
-      <dd className="mt-0.5">{children}</dd>
-    </div>
+    <dl className="flex flex-wrap gap-x-4 gap-y-0.5 text-sm">
+      {facts.map((fact) => (
+        <div key={fact.label} className="flex gap-1.5">
+          <dt className="text-ink-muted">{fact.label}</dt>
+          <dd>{fact.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

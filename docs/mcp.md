@@ -90,7 +90,7 @@ For an assistant that cannot sign in (Claude Code, an editor, a script).
 
 1. Sign in to the tracker, open the account menu at the top right (your initial) and choose **My
    profile**.
-2. In the **AI assistant access** card, open **Use an access key instead**, then choose **Create key**.
+2. On the **AI assistants** tab, open **Use an access key instead**, then choose **Create key**.
 3. Give it a **Name** that says where it will be used, such as "Laptop assistant". You will see it in
    the key list and in the audit log.
 4. Choose what the assistant may do:

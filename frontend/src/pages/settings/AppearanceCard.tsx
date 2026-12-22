@@ -3,7 +3,7 @@ import { useId } from "react";
 import { api, call } from "@/api/client";
 import { useApiMutation } from "@/api/hooks";
 import { ME_KEY, useAuth } from "@/auth/AuthContext";
-import { Card } from "@/components/ui";
+import { Card, cn } from "@/components/ui";
 import { THEME_MUTATION_KEY, useTheme, type ResolvedTheme, type ThemePreference } from "@/theme";
 
 const CHOICES: {
@@ -16,19 +16,19 @@ const CHOICES: {
     value: "system",
     label: "System",
     icon: Monitor,
-    describe: (device) => `Match this device. It is using the ${device} theme right now.`,
+    describe: (device) => `Matches this device, which is using the ${device} theme.`,
   },
   {
     value: "light",
     label: "Light",
     icon: Sun,
-    describe: () => "Dark text on a light background. Easiest to read in a bright room.",
+    describe: () => "Dark text on a light background.",
   },
   {
     value: "dark",
     label: "Dark",
     icon: Moon,
-    describe: () => "Light text on a dark background. Easier on the eyes in a dim room.",
+    describe: () => "Light text on a dark background.",
   },
 ];
 
@@ -60,26 +60,33 @@ export function AppearanceCard() {
     save.mutate(next);
   };
 
+  const index = CHOICES.findIndex((choice) => choice.value === preference);
   return (
     <Card>
-      <section aria-labelledby={headingId}>
+      <section aria-labelledby={headingId} className="space-y-3">
         <h2 id={headingId} className="section-title">
           Appearance
         </h2>
-        <p id={hintId} className="mt-1 text-ink-muted">
-          Choose how the tracker looks. Your choice is saved to your account, so it follows you to other
-          devices.
-        </p>
         <div
           role="radiogroup"
           aria-labelledby={headingId}
           aria-describedby={hintId}
-          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3"
+          className="relative grid max-w-md grid-cols-3 rounded-lg bg-surface-sunken p-1"
         >
-          {CHOICES.map(({ value, label, icon: Icon, describe }) => (
+          {/* The chosen one's marker slides to it. It is drawn under the labels and says nothing itself. */}
+          <span
+            aria-hidden
+            className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-md border border-brand bg-surface shadow-card transition-transform duration-300 ease-settle"
+            style={{ transform: `translateX(${index * 100}%)` }}
+          />
+          {CHOICES.map(({ value, label, icon: Icon }) => (
             <label
               key={value}
-              className="flex cursor-pointer items-start gap-3 rounded-lg border border-line-strong bg-surface p-3 hover:bg-surface-hover has-[:checked]:border-brand has-[:checked]:bg-surface-hover"
+              className={cn(
+                "relative flex cursor-pointer flex-col items-center justify-center gap-1 rounded-md px-1 py-2 font-medium sm:flex-row sm:gap-2 pointer-coarse:min-h-[44px]",
+                "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus",
+                preference === value ? "text-brand" : "text-ink-muted hover:text-brand",
+              )}
             >
               <input
                 type="radio"
@@ -87,19 +94,16 @@ export function AppearanceCard() {
                 value={value}
                 checked={preference === value}
                 onChange={() => choose(value)}
-                className="mt-1 size-4 shrink-0 accent-brand"
+                className="sr-only"
               />
-              <span className="min-w-0">
-                <span className="flex items-center gap-2 font-medium">
-                  <Icon className="size-4 shrink-0" aria-hidden />
-                  {label}
-                  {value === "system" && <span className="text-xs font-normal text-ink-muted">Default</span>}
-                </span>
-                <span className="mt-0.5 block text-sm text-ink-muted">{describe(systemTheme)}</span>
-              </span>
+              <Icon className="size-4 shrink-0" aria-hidden />
+              {label}
             </label>
           ))}
         </div>
+        <p id={hintId} className="text-sm text-ink-muted">
+          {CHOICES[index]?.describe(systemTheme)} Your choice follows you to your other devices.
+        </p>
       </section>
     </Card>
   );

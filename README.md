@@ -41,7 +41,7 @@ To start again from an empty database (and no photos): `docker compose down -v`.
 ## Use it from an AI assistant
 
 Any signed-in person can let an AI assistant that speaks the Model Context Protocol (MCP) act **as them**,
-with their role and committees and nothing more, from the *AI assistant access* card under *My profile*.
+with their role and committees and nothing more, from the *AI assistants* tab under *My profile*.
 For Claude it is a connector: paste the tracker's address into Claude's *Add custom connector*, sign in, and
 choose *Read only* (chosen for you) or *Read and act* on the consent screen; the card has a step-by-step
 tutorial. For Claude Code, VS Code, Cursor, the MCP Inspector or the official SDKs, which cannot sign in,

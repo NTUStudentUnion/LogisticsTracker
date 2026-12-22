@@ -123,7 +123,7 @@ it checks what ships. Status tones are also held apart from one another by a col
 | `layout/` | `AppShell` (the header, the collapsible sidebar and the account menu), `TabBar` (the bottom tab bar and its More sheet, below `lg`), `MasterSearch` (the search in the header), `NotificationsMenu` (the bell) and `navigation.ts` (the menu entries and the pages search can open) |
 | `theme/` | `theme.ts` (preference type, `resolveTheme`, localStorage mirror), `applyTheme.ts`, `ThemeProvider.tsx` (`useTheme`); tests, including the contrast checks |
 | `lib/` | `format.ts` (dates, plurals), `urlState.ts` (filters and page in the URL), `images.ts` (photo limits, upload checks, reorder helpers), `accessKeys.ts` (access key limits, names, status, setup snippets), `audit.ts` (`parseVia`), `picker.ts` / `divisions.ts` / `itemPicker.ts` (what the pickers show for a search and a category, the five divisions, and equipment as options), `masterSearch.ts` (what the header search looks in and how its results are grouped), `notifications.ts` (what the bell lists, and which of it is new), `telegramLink.ts` (linking Telegram: the code, the steps, the words, the return from Telegram login; see \
-| `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/` (the audit page shows the "via MCP" marker; the Users page shows who has linked Telegram), `settings/` (the profile page, with the appearance, Telegram and AI assistant access cards, and the email and Telegram notification preferences) |
+| `pages/` | one folder per feature: `loans/`, `storage/`, `inventory/` (the list, the item page with its photo gallery and lightbox), `admin/` (the audit page shows the "via MCP" marker; the Users page shows who has linked Telegram), `settings/` (the profile page and its tabs, see "The profile page" below, and the email and Telegram notification preferences) |
 | `router.tsx` | routes, `RequireAuth` (which shows `pages/WelcomePage.tsx` instead of the page asked for while `needsProfileSetup(user)`: the name is still a guess, `display_name_confirmed` false, or the profile has not been completed, `profile_completed` false; the page follows at the same address once they save), `RequirePermission`, lazy pages, error screen |
 
 ### Frontend conventions
@@ -341,18 +341,32 @@ lifetime in days) stay native `Select`s: a picker is for lists where finding the
   `uploadingAnnouncement`, `uploadedAnnouncement`, `uploadFailedAnnouncement`, `moveAnnouncement`) with
   `createAnnouncer`, which joins the messages of one run. The server remains the authority.
 
+### The profile page (`pages/settings/ProfilePage.tsx`)
+
+**One thing at a time, and each thing said once.** At the top is who is signed in (avatar, name, email, role
+and committees: what a person cannot change here is shown there and nowhere else, not as disabled fields).
+Below it, `Tabs` with a `TabPanel` each: *Details* (name, phone and Telegram handle, then Appearance),
+*Telegram* (only while there is something to show: the bot is available or an account is linked, or the status
+could not be read) and *AI assistants*. The tab is in the address (`?section=telegram`, `?section=assistants`;
+the details have none) and is chosen by `profileSection` in `lib/profile.ts`, which also opens the Telegram tab
+on the way back from Telegram login. Link to the tab, not only to the page. **Every panel stays mounted** and
+the others are `hidden`, so an unsaved name or a half-finished Telegram link survives a look at another tab.
+Keep it quiet: a sentence of explanation belongs in a tab only if a person needs it to decide something;
+the rest goes in the tutorial or `docs/`.
+
 ### AI assistant access in the UI (`pages/settings/`, `pages/oauth/`)
 
-The *AI assistant access* card sits at the bottom of the Profile page (`/settings/profile`). It needs no
+The *AI assistants* tab of the Profile page (`/settings/profile?section=assistants`). It needs no
 permission: any signed-in person manages their own connections and keys, through the session-only API in
 `backend/AGENTS.md` (API conventions). It is on the Profile page, not a page of its own, because a connection is part of *you* (it
-acts as you). **The card is deliberately short**: two plain sentences, then the easy way, then the folded-away
-keys, then what is connected. Do not grow the intro again; put detail in the tutorial or `docs/mcp.md`.
+acts as you). **The tab is deliberately short**: what is connected, then the easy way, then the folded-away
+keys, then one muted note about what an assistant may do. Do not grow an intro; put detail in the tutorial or
+`docs/mcp.md`.
 
 | File | Role |
 |---|---|
-| `AssistantAccessCard.tsx` | The card, in four parts: a short intro; **Connect Claude** (three steps in a sentence each, the connector address `{origin}/api/mcp` in a read-only field with a *Copy address* button, a *View tutorial* button, and a link to Claude's connector settings in a new tab; on a development site it says Claude cannot reach it); a `<details>` "Use an access key instead" (for Claude Code, editors and scripts) that holds `AccessKeysSection`; and **Connected assistants** (`useConnections`, query key `CONNECTIONS_KEY`, refetched every minute like the keys; one row per connection: name, access and status badges, Connected, Last used and Ends, and *Disconnect* with a `ConfirmDialog`). The keys sit above the connected list because the owner asked for that order. |
-| `AccessKeysSection.tsx` | The keys, unchanged in behaviour (the card of the same list it was): the plain-words explanation, the list of keys (`useAccessKeys`, query key `ACCESS_KEYS_KEY` = `["access-keys"]`), the empty state, *Create key* and *Revoke* (`ConfirmDialog`). Also exports `useNow`, the badge tone maps and `Fact`, which the connections list reuses. |
+| `AssistantAccessCard.tsx` | The tab, in this order: **Connected assistants** (`useConnections`, query key `CONNECTIONS_KEY`, refetched every minute like the keys; one row per connection: name, access badge, Connected, Last used and Ends, and *Disconnect* with a `ConfirmDialog`; only working connections are listed, so there is no status badge); **Connect Claude** (what to choose in Claude in one sentence, the connector address `{origin}/api/mcp` in a read-only field with a *Copy address* button, a *View tutorial* button, and a link to Claude's connector settings in a new tab; on a development site it says Claude cannot reach it); a `<details>` "Use an access key instead" (for Claude Code, editors and scripts) that holds `AccessKeysSection`; and the note (acts as you, changes marked "via MCP", what it reads goes to the AI service). |
+| `AccessKeysSection.tsx` | The keys, unchanged in behaviour (the card of the same list it was): the plain-words explanation, the list of keys (`useAccessKeys`, query key `ACCESS_KEYS_KEY` = `["access-keys"]`), the empty state, *Create key* and *Revoke* (`ConfirmDialog`). Also exports `useNow`, the badge tone maps and `Facts` (a row's short labelled facts, on one line where they fit), which the connections list reuses. |
 | `focus.ts` | `useFocusRescue(heading, busy)`: after a dialog closes, if focus fell to the page (the row's button is gone) it goes to the section's heading. Both lists use it. |
 | `components/AccessScopeChoice.tsx` | The *What the assistant may do* radio group and its warning, used by the key dialog **and** the consent screen so both say the same things in the same words. *Read only* is the default and says "Recommended"; the warning sits in an always-present `role="status"` wrapper. |
 | `pages/oauth/ConsentPage.tsx` | The consent screen (below). |
@@ -360,7 +374,6 @@ keys, then what is connected. Do not grow the intro again; put detail in the tut
 | `lib/assistantAccess.ts` | The pure helpers, with `assistantAccess.test.ts`: `connectorAddress`, `isLocalOrigin`, `authorizeParams` (the eight fields the consent page copies from its address to the server: keep `AUTHORIZE_FIELDS` equal to `REQUEST_FIELDS` in `apps/accounts/oauth_api.py`), `destinationLabel`, `connectionStatus` (worked out from `expires_at` again), `connectionFacts`, `endsOn`, `CHANGING_PERMISSIONS`, `MAX_CONNECTIONS`, `CLAUDE_CONNECTORS_URL`, `TUTORIAL_PATH` (the server's discovery document names it as its documentation). |
 | `lib/tutorial.ts` | The tutorial's steps (`title`, `short` for the progress row, `body`, and `visuals`: `trail`, `address` or `screenshot`) and troubleshooting as data, `CONNECTOR_NAME`, `STEP_PARAM`, `stepIndex` / `stepValue`, and `screenshotUrl` (finds a file in `src/assets/tutorial/` by name with `import.meta.glob`; null while it is missing). `tutorial.test.ts` holds the wording to the rules (every step has words and something to look at, steps are short, no address typed into a step, every screenshot described, captioned, used once and committed). |
 | `src/assets/tutorial/*.png` | The tutorial's screenshots. This site's own screens, from the dev stack: `consent-screen.png`, `connected-assistants.png`. Claude's, taken by the owner on 15 Dec 2026 in claude.ai and cropped to the menu or dialog: `claude-add-menu.png`, `claude-add-connector.png`, `claude-connector-details.png`, `claude-connect.png`. **A screenshot is served to every person, so it shows only a development account's placeholder data (`admin@example.com`) or the production connector's public address, never a real person, an organisation's name, a chat title or anything else from Claude's own pages that is personal.** |
-| `AccessKeysCard.tsx` (gone) | Replaced by `AccessKeysSection.tsx` inside the new card. |
 | `CreateKeyDialog.tsx` | One `Modal` with two stages: the form (name, access, lifetime), then the one-time reveal (the key, the address, the four setup snippets). The reveal is a second stage, not a second dialog, because one dialog keeps one "who opened me" for `useRestoreFocus`: closing it returns focus to *Create key* with no race between a closing dialog and an opening one. |
 | `components/CopyButton.tsx` | `CopyButton` and `copyToClipboard`: the button, and a polite live region beside it that says "Key copied."; `onCopied` tells a caller a copy worked. |
 | `lib/accessKeys.ts` | The pure helpers, with `accessKeys.test.ts`: the limits (`KEY_PREFIX`, `MAX_ACTIVE_KEYS`, `KEY_NAME_MAX_LENGTH`; keep them equal to `apps/accounts/tokens.py` and `services.py`), `EXPIRY_CHOICES` (30, 90 default, 365), `SCOPE_CHOICES` / `scopeLabel`, `keyStatus` / `statusLabel`, `activeKeyCount` / `atKeyLimit`, `lastUsedLabel` ("Never"), `keyFacts` (the labelled dates of a row), `LAST_USED_RESOLUTION_MS` (keep equal to `LAST_USED_RESOLUTION` in `apps/accounts/services.py`), `KEY_LIST_REFRESH_MS` and `LAST_USED_NOTE` (how often the list is fetched again, and what it tells people about "Last used"), `displayPrefix`, `keyNameProblem`, `warnBeforeClosing` (whether closing the reveal must ask first), and the snippet builders `mcpUrl`, `claudeCodeCommand`, `jsonConfig`, `curlCommand` (with `shellQuote`) and `powerShellCommand` (with `powerShellQuote`). |
@@ -406,8 +419,7 @@ keys, then what is connected. Do not grow the intro again; put detail in the tut
   with the same labels in the same order: *Created*, *Last used* (or "Never") and *Expires*, plus *Revoked*
   for a key that has been (so a revoked key keeps its expiry, which is still true, and a column never
   changes meaning from row to row; the label stays *Expires* after the date has passed, as the *Expired*
-  badge already says so; the row is a four-column grid when there is a *Revoked* date, three otherwise,
-  and two columns on a phone). *Revoke* is offered for active keys only. The status is worked out by
+  badge already says so; `Facts` sets them on one line and wraps where they do not fit). *Revoke* is offered for active keys only. The status is worked out by
   `keyStatus` from `expires_at` and `revoked_at`, refreshed every minute, not read from `status`, so a key
   that runs out while the page is open shows as *Expired* and stops counting towards the limit.
   **The list is fetched again every minute** (`useAccessKeys` sets `refetchInterval` to
@@ -480,7 +492,7 @@ keys, then what is connected. Do not grow the intro again; put detail in the tut
 
 ### Telegram in the UI (`pages/settings/`, `pages/admin/UsersPage.tsx`)
 
-A person links their Telegram account on the **Profile page** (`/settings/profile`), in a *Telegram* card above the AI assistant card, so the bot can work as them and message them. It needs no permission (any signed-in person manages their own link, through the session-only API in `backend/AGENTS.md`, "Telegram"). The server's rules are `backend/apps/telegram/AGENTS.md`; this is only the screens.
+A person links their Telegram account on the **Profile page** (`/settings/profile`), in its *Telegram* tab (`?section=telegram`), so the bot can work as them and message them. It needs no permission (any signed-in person manages their own link, through the session-only API in `backend/AGENTS.md`, "Telegram"). The server's rules are `backend/apps/telegram/AGENTS.md`; this is only the screens.
 
 | File | Role |
 |---|---|

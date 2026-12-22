@@ -94,3 +94,22 @@ export function phoneProblem(value: string): string | null {
   }
   return null;
 }
+
+/** The tabs of the Profile page. The chosen one is kept in the address (`?section=telegram`). */
+export const PROFILE_SECTIONS = ["details", "telegram", "assistants"] as const;
+export type ProfileSection = (typeof PROFILE_SECTIONS)[number];
+
+/**
+ * Which tab the Profile page shows. It is the one in the address, with two exceptions: a return from Telegram
+ * login is always Telegram's (that is where what happened is said), and Telegram's tab exists only while it has
+ * something to show, so an old link to it opens the details instead.
+ */
+export function profileSection(
+  requested: string,
+  returningFromTelegram: boolean,
+  telegramShown: boolean,
+): ProfileSection {
+  if (returningFromTelegram && telegramShown) return "telegram";
+  if (requested === "telegram") return telegramShown ? "telegram" : "details";
+  return requested === "assistants" ? "assistants" : "details";
+}

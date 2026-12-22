@@ -140,7 +140,7 @@ export const TUTORIAL_TROUBLESHOOTING: readonly { question: string; answer: stri
   {
     question: "My assistant cannot sign in at all",
     answer:
-      "Claude Code, editors and scripts use an access key instead. Make one under “Use an access key instead” on your profile page.",
+      "Claude Code, editors and scripts use an access key instead. Make one under “Use an access key instead” on the AI assistants tab of your profile.",
   },
 ];
 

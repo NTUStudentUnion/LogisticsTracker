@@ -1320,7 +1320,7 @@ applied. Nothing before step 6 turns anything on.
    answers a few words pointing to the site, and the service's log has a line that starts `Telegram update handled:`
    (section 4 shows how to read it). A `401` means the bot holds a different secret from the site's; a `503` (with "has
    no secret configured" in the log), that the site has no real gateway secret yet.
-10. **Try linking.** As yourself, open **My profile**, the Telegram card, and link by code or with Telegram login. Then
+10. **Try linking.** As yourself, open **My profile**, the Telegram tab, and link by code or with Telegram login. Then
     make something that sends a notification and look for it in Telegram (the worker's log names a refusal;
     section 12).
 

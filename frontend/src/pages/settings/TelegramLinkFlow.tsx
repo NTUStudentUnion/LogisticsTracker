@@ -211,7 +211,7 @@ export function TelegramLinkFlow({
 
   return (
     <div className="space-y-5 p-5">
-      <h3 ref={startHeading} tabIndex={-1} className="font-medium">
+      <h3 ref={startHeading} tabIndex={-1} className="sr-only focus-visible:not-sr-only">
         Link your Telegram account
       </h3>
       <ErrorNote error={ended} />

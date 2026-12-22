@@ -1,4 +1,4 @@
-import { ExternalLink } from "lucide-react";
+import { ChevronDown, ExternalLink } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { api, call } from "@/api/client";
 import { CONNECTIONS_KEY, useAccessKeys, useApiMutation, useConnections } from "@/api/hooks";
@@ -14,9 +14,8 @@ import {
   LinkButton,
   Spinner,
   buttonClass,
-  cn,
 } from "@/components/ui";
-import { activeKeyCount, scopeLabel, statusLabel } from "@/lib/accessKeys";
+import { activeKeyCount, scopeLabel } from "@/lib/accessKeys";
 import {
   CLAUDE_CONNECTORS_URL,
   CONNECTION_NOTE,
@@ -26,63 +25,47 @@ import {
   connectorAddress,
   isLocalOrigin,
 } from "@/lib/assistantAccess";
-import { AccessKeysSection, Fact, SCOPE_TONE, STATUS_TONE, useNow } from "./AccessKeysSection";
+import { AccessKeysSection, Facts, SCOPE_TONE, useNow } from "./AccessKeysSection";
 import { useFocusRescue } from "./focus";
 
 /**
- * The Profile page's "AI assistant access": a few plain words, the easy way to connect Claude (an address to
- * paste and a step-by-step tutorial), the access keys for assistants that cannot sign in (folded away), and
- * the assistants that are connected. Anyone signed in may use it; there is no permission to hold.
+ * The Profile page's "AI assistants" tab: the assistants that are connected, the easy way to connect Claude (an
+ * address to paste and a step-by-step tutorial), and the access keys for assistants that cannot sign in (folded
+ * away). Anyone signed in may use it; there is no permission to hold.
  */
 export function AssistantAccessCard() {
-  const headingId = useId();
   return (
     <Card padded={false}>
-      <section aria-labelledby={headingId} className="divide-y divide-line">
-        <div className="space-y-2 p-5">
-          <h2 id={headingId} className="section-title">
-            AI assistant access
-          </h2>
-          <p>
-            Let an AI assistant, such as Claude, look things up in the tracker and make requests for you. It
-            acts as you: your role and your committees, and nothing more.
-          </p>
-          <p className="text-sm text-ink-muted">
-            Changes it makes are recorded under your name, marked “via MCP”. What it looks up is sent to the
-            AI service you use it with.
-          </p>
-        </div>
+      <div className="divide-y divide-line">
+        <Connections />
         <ConnectClaude />
         <MoreWays />
-        <Connections />
-      </section>
+        <p className="px-5 py-4 text-sm text-ink-muted">
+          An assistant acts as you: your role and your committees, and nothing more. Changes it makes are
+          recorded under your name, marked “via MCP”. What it looks up is sent to the AI service you use it
+          with.
+        </p>
+      </div>
     </Card>
   );
 }
 
-/** The easy way: three steps, the address to paste, and the tutorial. */
+/** The easy way: what to do in Claude, the address to paste, and the tutorial. */
 function ConnectClaude() {
   const headingId = useId();
   const origin = window.location.origin;
   const address = connectorAddress(origin);
   return (
-    <div aria-labelledby={headingId} role="group" className="space-y-3 p-5">
-      <h3 id={headingId} className="font-medium">
+    <section aria-labelledby={headingId} className="space-y-3 p-5">
+      <h2 id={headingId} className="section-title">
         Connect Claude
-      </h3>
-      <ol className="list-decimal space-y-1 pl-5">
-        <li>
-          In Claude, open <strong className="font-medium">Settings</strong>, then{" "}
-          <strong className="font-medium">Plugins</strong>, and choose{" "}
-          <strong className="font-medium">Add</strong>, then{" "}
-          <strong className="font-medium">Add custom connector</strong>.
-        </li>
-        <li>Paste this address, choose Continue, and add it. Claude fills in the rest.</li>
-        <li>
-          Choose <strong className="font-medium">Connect</strong>, and sign in here. You decide what Claude
-          may do.
-        </li>
-      </ol>
+      </h2>
+      <p>
+        In Claude, open <strong className="font-medium">Settings</strong>,{" "}
+        <strong className="font-medium">Plugins</strong>, <strong className="font-medium">Add</strong>, then{" "}
+        <strong className="font-medium">Add custom connector</strong>, and paste this address. Then choose{" "}
+        <strong className="font-medium">Connect</strong> and sign in here: you decide what Claude may do.
+      </p>
       <div>
         <label htmlFor="connector-address" className="mb-1 block text-sm font-medium">
           Connector address
@@ -93,7 +76,7 @@ function ConnectClaude() {
             readOnly
             value={address}
             spellCheck={false}
-            className="min-w-0 flex-1 font-mono text-sm"
+            className="min-w-[min(16rem,100%)] flex-1 font-mono text-sm"
             onFocus={(event) => event.currentTarget.select()}
           />
           <CopyButton text={address} label="Copy address" what="Address" />
@@ -118,7 +101,7 @@ function ConnectClaude() {
           <span className="sr-only"> (opens in a new tab)</span>
         </a>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -148,16 +131,14 @@ function Connections() {
 
   const working = (connections.data ?? []).filter((c) => connectionStatus(c, now) === "active");
   return (
-    <div className="space-y-3 p-5">
-      <h3 id={headingId} ref={heading} tabIndex={-1} className="font-medium">
+    <section aria-labelledby={headingId} className="space-y-3 p-5">
+      <h2 id={headingId} ref={heading} tabIndex={-1} className="section-title">
         Connected assistants
-      </h3>
+      </h2>
       {connections.isPending && <Spinner label="Loading your connections" />}
       {connections.isError && <ErrorNote error={connections.error} />}
       {connections.data && working.length === 0 && (
-        <p className="text-ink-muted">
-          Nothing is connected yet. Claude will appear here once you connect it.
-        </p>
+        <p className="text-ink-muted">Nothing is connected yet.</p>
       )}
       {working.length > 0 && (
         <>
@@ -169,7 +150,6 @@ function Connections() {
               <ConnectionRow
                 key={connection.id}
                 connection={connection}
-                now={now}
                 onEnd={() => setEnding(connection)}
               />
             ))}
@@ -191,43 +171,21 @@ function Connections() {
           }}
         />
       )}
-    </div>
+    </section>
   );
 }
 
-function ConnectionRow({
-  connection,
-  now,
-  onEnd,
-}: {
-  connection: AssistantConnection;
-  now: Date;
-  onEnd: () => void;
-}) {
-  const status = connectionStatus(connection, now);
+function ConnectionRow({ connection, onEnd }: { connection: AssistantConnection; onEnd: () => void }) {
   return (
-    <li className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
-      <div className="min-w-0 space-y-2">
+    <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-medium break-words">{connection.name}</span>
           <Badge tone={SCOPE_TONE[connection.scope]}>{scopeLabel(connection.scope)}</Badge>
-          <Badge tone={STATUS_TONE[status]}>{statusLabel(status)}</Badge>
         </div>
-        <dl className={cn("grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3")}>
-          {connectionFacts(connection).map((fact) => (
-            <Fact key={fact.label} label={fact.label}>
-              {fact.value}
-            </Fact>
-          ))}
-        </dl>
+        <Facts facts={connectionFacts(connection)} />
       </div>
-      <Button
-        variant="secondary"
-        size="sm"
-        className="self-start"
-        onClick={onEnd}
-        aria-label={`Disconnect ${connection.name}`}
-      >
+      <Button variant="secondary" size="sm" onClick={onEnd} aria-label={`Disconnect ${connection.name}`}>
         Disconnect
       </Button>
     </li>
@@ -240,20 +198,19 @@ function MoreWays() {
   const active = keys.data ? activeKeyCount(keys.data) : 0;
   return (
     <details className="group">
-      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 p-5 marker:hidden">
-        <span>
-          <span className="font-medium">Use an access key instead</span>
-          <span className="ml-2 text-sm text-ink-muted">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-5 marker:hidden hover:bg-surface-hover">
+        <span className="min-w-0">
+          <span className="block font-medium">Use an access key instead</span>
+          <span className="block text-sm text-ink-muted">
             For Claude Code, editors and scripts, which cannot sign in
           </span>
         </span>
-        <span className="text-sm text-ink-muted">
-          {active > 0 ? `${active} active · ` : ""}
-          <span className="group-open:hidden">Show</span>
-          <span className="hidden group-open:inline">Hide</span>
+        <span className="flex shrink-0 items-center gap-2 text-sm text-ink-muted">
+          {active > 0 && `${active} active`}
+          <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden />
         </span>
       </summary>
-      <div className="px-5 pb-5">
+      <div className="px-5 pt-1 pb-5">
         <AccessKeysSection />
       </div>
     </details>
