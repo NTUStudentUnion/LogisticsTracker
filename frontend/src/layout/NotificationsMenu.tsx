@@ -1,10 +1,11 @@
 import * as Popover from "@radix-ui/react-popover";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, CircleAlert, Clock, Settings, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Bell, Settings } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { useAuth } from "@/auth/AuthContext";
+import { NotificationIcon } from "@/components/NotificationIcon";
 import { cn, menuMotionClass } from "@/components/ui";
 import {
   badgeText,
@@ -14,14 +15,7 @@ import {
   seenKey,
   serialiseSeen,
   unseenCount,
-  type NotificationTone,
 } from "@/lib/notifications";
-
-const TONE: Record<NotificationTone, { icon: LucideIcon; className: string }> = {
-  alert: { icon: CircleAlert, className: "bg-tone-coral text-tone-coral-ink" },
-  warning: { icon: TriangleAlert, className: "bg-tone-yellow text-tone-yellow-ink" },
-  info: { icon: Clock, className: "bg-tone-blue text-tone-blue-ink" },
-};
 
 function readStored(key: string | null): Set<string> {
   if (!key) return new Set();
@@ -124,7 +118,6 @@ export function NotificationsMenu() {
             ) : (
               <ul className="divide-y divide-line">
                 {notifications.map((notification) => {
-                  const { icon: Icon, className } = TONE[notification.tone];
                   const isNew = newWhenOpened.has(notification.id);
                   return (
                     <li key={notification.id}>
@@ -133,11 +126,7 @@ export function NotificationsMenu() {
                           to={notification.to}
                           className="flex gap-3 px-4 py-3 hover:bg-surface-hover focus-visible:-outline-offset-2"
                         >
-                          <span
-                            className={cn("grid size-8 shrink-0 place-items-center rounded-full", className)}
-                          >
-                            <Icon className="size-4" aria-hidden />
-                          </span>
+                          <NotificationIcon tone={notification.tone} />
                           <span className="min-w-0 flex-1">
                             <span className="block font-medium">
                               {notification.title}

@@ -1,76 +1,184 @@
 import { useQuery } from "@tanstack/react-query";
+import { ChevronRight } from "lucide-react";
+import { useId, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, call } from "@/api/client";
-import type { LoanStatus } from "@/api/types";
+import type { Dashboard } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
-import { LoanStatusBadge } from "@/components/StatusBadge";
-import { Card, EmptyState, LinkButton, PageHeader, QueryGate, cn } from "@/components/ui";
-import { formatDate, plural } from "@/lib/format";
+import { NotificationIcon } from "@/components/NotificationIcon";
+import { Badge, Card, EmptyState, LinkButton, PageHeader, QueryGate, cn } from "@/components/ui";
+import { attentionList, dashboardSummary, moreToSee } from "@/lib/dashboard";
+import { plural } from "@/lib/format";
 
-function Stat({
-  label,
-  value,
-  to,
-  tone = "default",
-}: {
-  label: string;
-  value: number;
-  to: string;
-  tone?: "default" | "alert";
-}) {
+/** A card with a heading and, optionally, the way to the whole list. */
+function Panel({ title, to, children }: { title: string; to?: string; children: ReactNode }) {
+  const headingId = useId();
   return (
-    <Link
-      to={to}
-      className={cn(
-        "block rounded-card border bg-surface p-4 shadow-card transition-colors hover:bg-surface-hover",
-        tone === "alert" && value > 0 ? "border-tone-coral-line" : "border-line",
-      )}
-    >
-      <span
-        className={cn(
-          "block font-heading text-3xl font-black",
-          tone === "alert" && value > 0 ? "text-danger" : "text-brand",
-        )}
-      >
-        {value}
-      </span>
-      <span className="mt-1 block text-sm text-ink-muted">{label}</span>
-    </Link>
-  );
-}
-
-function ListCard({ title, to, children }: { title: string; to?: string; children: React.ReactNode }) {
-  return (
-    <Card padded={false}>
-      <div className="flex items-center justify-between border-b border-line px-5 py-3">
-        <h2 className="section-title">{title}</h2>
-        {to && (
-          <Link to={to} className="text-sm font-medium text-brand hover:underline">
-            View all
-          </Link>
-        )}
-      </div>
-      {children}
+    <Card padded={false} className="overflow-hidden">
+      <section aria-labelledby={headingId}>
+        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
+          <h2 id={headingId} className="section-title">
+            {title}
+          </h2>
+          {to && (
+            <Link to={to} className="text-sm font-medium text-brand hover:underline">
+              View all
+            </Link>
+          )}
+        </div>
+        {children}
+      </section>
     </Card>
   );
 }
 
+/** A count that links to what it counts. */
+function CountRow({
+  to,
+  label,
+  note,
+  value,
+  alert = false,
+}: {
+  to: string;
+  label: string;
+  note?: string;
+  value: number;
+  alert?: boolean;
+}) {
+  return (
+    <li>
+      <Link
+        to={to}
+        className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-surface-hover focus-visible:-outline-offset-2"
+      >
+        <span className="min-w-0">
+          <span className="block">{label}</span>
+          {note && <span className="block text-sm text-ink-muted">{note}</span>}
+        </span>
+        <span
+          className={cn(
+            "font-heading text-2xl font-black tabular-nums",
+            alert && value > 0 ? "text-danger" : "text-brand",
+          )}
+        >
+          {value}
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+const chipLink = "relative z-10 inline-flex items-center rounded-full pointer-coarse:min-h-[32px]";
+
+/** The life of a loan from left to right: asked for, approved, out. Each count opens that list. */
+function LoanFlow({ loans }: { loans: NonNullable<Dashboard["loans"]> }) {
+  const stages = [
+    { label: "Waiting for a decision", value: loans.waiting, to: "/loans?view=requested" },
+    { label: "Approved, to hand over", value: loans.to_hand_over, to: "/loans?view=approved" },
+    { label: "Out on loan", value: loans.out, to: "/loans?view=out" },
+  ];
+  return (
+    <Panel title="Loans" to="/loans">
+      <ol className="grid grid-cols-3 divide-x divide-line">
+        {stages.map((stage, index) => (
+          <li key={stage.to} className="relative p-4 hover:bg-surface-hover sm:px-6">
+            {index > 0 && (
+              <span
+                aria-hidden
+                className="absolute top-8 -left-3 grid size-6 place-items-center rounded-full border border-line bg-surface text-ink-muted"
+              >
+                <ChevronRight className="size-4" />
+              </span>
+            )}
+            {/* The link is stretched over the whole column; the badges below sit above it. */}
+            <Link to={stage.to} className="block after:absolute after:inset-0">
+              <span className="block font-heading text-4xl font-black text-brand tabular-nums">
+                {stage.value}
+              </span>
+              <span className="block text-sm text-ink-muted">{stage.label}</span>
+            </Link>
+            {stage.to === "/loans?view=out" && (loans.overdue > 0 || loans.due_soon > 0) && (
+              <p className="mt-2 flex flex-wrap gap-1.5">
+                {loans.overdue > 0 && (
+                  <Link to="/loans?view=overdue" className={chipLink}>
+                    <Badge tone="coral">{loans.overdue} overdue</Badge>
+                  </Link>
+                )}
+                {loans.due_soon > 0 && (
+                  <Link to="/loans?view=out" className={chipLink}>
+                    <Badge tone="yellow">{loans.due_soon} due soon</Badge>
+                  </Link>
+                )}
+              </p>
+            )}
+          </li>
+        ))}
+      </ol>
+    </Panel>
+  );
+}
+
+function NeedsAttention({ data }: { data: Dashboard }) {
+  const entries = attentionList(data);
+  const more = moreToSee(data);
+  return (
+    <Panel title="Needs attention">
+      {entries.length === 0 ? (
+        <EmptyState title="Nothing needs you right now">
+          Overdue loans, requests waiting for a decision and loans to hand over show up here.
+        </EmptyState>
+      ) : (
+        <ul className="divide-y divide-line">
+          {entries.map((entry) => (
+            <li key={entry.id}>
+              <Link
+                to={entry.to}
+                className="flex items-center gap-3 px-5 py-3 hover:bg-surface-hover focus-visible:-outline-offset-2"
+              >
+                <NotificationIcon tone={entry.tone} />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{entry.title}</span>
+                  <span className="block text-sm text-ink-muted">{entry.detail}</span>
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-ink-muted" aria-hidden />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {more.length > 0 && (
+        <p className="flex flex-wrap gap-x-5 gap-y-1 border-t border-line px-5 py-3">
+          {more.map(({ to, label }) => (
+            <Link key={to} to={to} className="text-sm font-medium text-brand hover:underline">
+              {label}
+            </Link>
+          ))}
+        </p>
+      )}
+    </Panel>
+  );
+}
+
 export function DashboardPage() {
-  const { user, can, canAny } = useAuth();
+  const { user, can } = useAuth();
   const dashboard = useQuery({
     queryKey: ["dashboard"],
     queryFn: () => call(api.GET("/api/v1/dashboard/")),
     refetchInterval: 60_000,
   });
+  const data = dashboard.data;
 
   const canRequestLoan = can("loans.request") || can("loans.manage");
   const canRequestStorage = can("storage.request") || can("storage.manage");
+  const lowStock = can("inventory.view") && data?.inventory?.low_stock_count ? data.inventory : null;
+  const main = data && (data.loans || data.storage);
 
   return (
     <>
       <PageHeader
         title="Dashboard"
-        subtitle={`Welcome back, ${user?.display_name ?? ""}.`}
+        subtitle={`Welcome back, ${user?.display_name ?? ""}. ${data ? dashboardSummary(data) : ""}`}
         actions={
           <>
             {canRequestLoan && <LinkButton to="/loans/new">New loan</LinkButton>}
@@ -83,167 +191,64 @@ export function DashboardPage() {
         }
       />
       <QueryGate query={dashboard}>
-        {dashboard.data && (
+        {data && (
           <div className="space-y-6">
-            {dashboard.data.loans && (
-              <section aria-labelledby="loans-heading">
-                <h2 id="loans-heading" className="section-title mb-3">
-                  Loans
-                </h2>
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-                  <Stat
-                    label="Waiting for a decision"
-                    value={dashboard.data.loans.waiting}
-                    to="/loans?view=requested"
-                  />
-                  <Stat
-                    label="Approved, to hand over"
-                    value={dashboard.data.loans.to_hand_over}
-                    to="/loans?view=approved"
-                  />
-                  <Stat label="Out on loan" value={dashboard.data.loans.out} to="/loans?view=out" />
-                  <Stat label="Due back soon" value={dashboard.data.loans.due_soon} to="/loans?view=out" />
-                  <Stat
-                    label="Overdue"
-                    value={dashboard.data.loans.overdue}
-                    to="/loans?view=overdue"
-                    tone="alert"
-                  />
+            {data.loans && <LoanFlow loans={data.loans} />}
+
+            <div className="grid items-start gap-6 lg:grid-cols-3">
+              {main && (
+                <div className="lg:col-span-2">
+                  <NeedsAttention data={data} />
                 </div>
-              </section>
-            )}
-
-            <div className="grid gap-6 lg:grid-cols-2">
-              {dashboard.data.loans && (
-                <ListCard title="Overdue loans" to="/loans?view=overdue">
-                  {dashboard.data.loans.overdue_list.length === 0 ? (
-                    <EmptyState title="Nothing overdue">
-                      Every loan that is out is within its due date.
-                    </EmptyState>
-                  ) : (
+              )}
+              <div className="space-y-6">
+                {data.storage && (
+                  <Panel title="Storage" to="/storage">
                     <ul className="divide-y divide-line">
-                      {dashboard.data.loans.overdue_list.map((loan) => (
-                        <li key={loan.id}>
+                      <CountRow
+                        to="/storage?tab=requests&view=requested"
+                        label="Requests waiting"
+                        value={data.storage.waiting}
+                      />
+                      <CountRow
+                        to="/storage?tab=stored"
+                        label="Items in storage"
+                        note={plural(data.storage.stored_qty, "unit")}
+                        value={data.storage.stored_items}
+                      />
+                      <CountRow
+                        to="/storage?tab=stored"
+                        label="Past removal date"
+                        value={data.storage.past_removal}
+                        alert
+                      />
+                    </ul>
+                  </Panel>
+                )}
+                {lowStock && (
+                  <Panel title="Low on stock" to="/inventory">
+                    <ul className="divide-y divide-line">
+                      {lowStock.low_stock.map((item) => (
+                        <li key={item.id}>
                           <Link
-                            to={`/loans/${loan.id}`}
-                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-surface-hover"
+                            to={`/inventory/${item.id}`}
+                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-surface-hover focus-visible:-outline-offset-2"
                           >
-                            <span>
-                              <span className="block font-medium">
-                                {loan.reference} · {loan.committee_name}
-                              </span>
-                              <span className="block text-sm text-ink-muted">
-                                Due {formatDate(loan.due_date)} · {plural(loan.days_overdue, "day")} late
-                              </span>
+                            <span className="min-w-0">
+                              <span className="block font-medium">{item.name}</span>
+                              <span className="block text-sm text-ink-muted">{item.location_name}</span>
                             </span>
-                            <LoanStatusBadge status={loan.status as LoanStatus} overdue />
+                            <span className="shrink-0 font-medium text-danger">{item.in_room} usable</span>
                           </Link>
                         </li>
                       ))}
                     </ul>
-                  )}
-                </ListCard>
-              )}
-
-              {dashboard.data.loans && (
-                <ListCard title="Loan requests waiting" to="/loans?view=requested">
-                  {dashboard.data.loans.waiting_list.length === 0 ? (
-                    <EmptyState title="No requests waiting" />
-                  ) : (
-                    <ul className="divide-y divide-line">
-                      {dashboard.data.loans.waiting_list.map((loan) => (
-                        <li key={loan.id}>
-                          <Link
-                            to={`/loans/${loan.id}`}
-                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-surface-hover"
-                          >
-                            <span className="font-medium">
-                              {loan.reference} · {loan.committee_name}
-                            </span>
-                            <span className="text-sm text-ink-muted">
-                              Due back {formatDate(loan.due_date)}
-                            </span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </ListCard>
-              )}
+                  </Panel>
+                )}
+              </div>
             </div>
 
-            {dashboard.data.storage && (
-              <section aria-labelledby="storage-heading">
-                <h2 id="storage-heading" className="section-title mb-3">
-                  Storage
-                </h2>
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                  <Stat
-                    label="Requests waiting"
-                    value={dashboard.data.storage.waiting}
-                    to="/storage?tab=requests&view=requested"
-                  />
-                  <Stat
-                    label="Items in storage"
-                    value={dashboard.data.storage.stored_items}
-                    to="/storage?tab=stored"
-                  />
-                  <Stat
-                    label="Units in storage"
-                    value={dashboard.data.storage.stored_qty}
-                    to="/storage?tab=stored"
-                  />
-                  <Stat
-                    label="Past removal date"
-                    value={dashboard.data.storage.past_removal}
-                    to="/storage?tab=stored"
-                    tone="alert"
-                  />
-                </div>
-                {dashboard.data.storage.waiting_list.length > 0 && (
-                  <Card padded={false} className="mt-4">
-                    <ul className="divide-y divide-line">
-                      {dashboard.data.storage.waiting_list.map((entry) => (
-                        <li key={entry.id}>
-                          <Link
-                            to={`/storage/requests/${entry.id}`}
-                            className="flex items-center justify-between gap-3 px-5 py-3 hover:bg-surface-hover"
-                          >
-                            <span className="font-medium">
-                              {entry.reference} · {entry.committee_name}
-                            </span>
-                            <span className="text-sm text-ink-muted">
-                              {entry.direction === "put_in" ? "Put in" : "Take out"} {entry.qty} ×{" "}
-                              {entry.name}
-                            </span>
-                          </Link>
-                        </li>
-                      ))}
-                    </ul>
-                  </Card>
-                )}
-              </section>
-            )}
-
-            {dashboard.data.inventory &&
-              canAny("inventory.view") &&
-              dashboard.data.inventory.low_stock_count > 0 && (
-                <ListCard title="Low on stock" to="/inventory">
-                  <ul className="divide-y divide-line">
-                    {dashboard.data.inventory.low_stock.map((item) => (
-                      <li key={item.id} className="flex items-center justify-between px-5 py-3">
-                        <span>
-                          <span className="font-medium">{item.name}</span>
-                          <span className="ml-2 text-sm text-ink-muted">{item.location_name}</span>
-                        </span>
-                        <span className="font-medium text-danger">{item.in_room} usable</span>
-                      </li>
-                    ))}
-                  </ul>
-                </ListCard>
-              )}
-
-            {!dashboard.data.loans && !dashboard.data.storage && !dashboard.data.inventory && (
+            {!data.loans && !data.storage && !data.inventory && (
               <Card>
                 <EmptyState title="Nothing to show yet">
                   Your role does not include access to loans, storage or inventory. Ask the Operations Support

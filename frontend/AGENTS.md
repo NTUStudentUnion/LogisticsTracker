@@ -133,6 +133,10 @@ it checks what ships. Status tones are also held apart from one another by a col
 - **Permissions in the UI mirror the server and are never the only check.** Gate navigation and
   routes with `can()` / `RequirePermission`; the API enforces regardless. Show only the workflow
   actions the API's `actions` flags allow.
+- **The dashboard** leads with what to do: a sentence in the heading, the loan flow (waiting, to hand over, out,
+  each a link, with overdue and due-soon badges), then "Needs attention", which is the bell's list
+  (`lib/notifications.ts`, without low stock) so the two never disagree. Storage and low stock are a side column.
+  Its words and lists come from `lib/dashboard.ts`.
 - **A record's progress** (loan and storage detail) is `Lifecycle`, fed by `lib/lifecycle.ts`: down the page on a
   phone, across it from `sm`. A step that happened is named for it ("Returned"), one that has not for what is to
   come ("Return"). It says only what the server records, so a cancelled record claims no approval. A new status
