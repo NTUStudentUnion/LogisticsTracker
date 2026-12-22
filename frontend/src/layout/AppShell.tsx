@@ -12,7 +12,7 @@ import { ADMIN_NAV, MAIN_NAV, visibleNav, type NavItem } from "./navigation";
 import { NotificationsMenu } from "./NotificationsMenu";
 import { MoreSheet, TabBar } from "./TabBar";
 
-/** Tailwind's `lg`: from here the sidebar is permanent and the drawer is not used. */
+/** Tailwind's `lg`: from here there is a sidebar, and no tab bar or More sheet. */
 const DESKTOP = "(min-width: 64rem)";
 /** Whether the desktop sidebar is folded to its icons, remembered in this browser. */
 const SIDEBAR_KEY = "logistics-tracker-sidebar";
