@@ -3,9 +3,11 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { useAuth } from "@/auth/AuthContext";
+import { Lifecycle } from "@/components/Lifecycle";
 import { DirectionBadge, StorageStatusBadge } from "@/components/StatusBadge";
 import { Button, Card, Detail, Notice, PageHeader, QueryGate } from "@/components/ui";
 import { formatDate, formatDateTime } from "@/lib/format";
+import { storageSteps } from "@/lib/lifecycle";
 import { ApproveDialog, CancelDialog, CompleteDialog, EditDialog, RejectDialog } from "./StorageDialogs";
 
 type DialogName = "approve" | "reject" | "cancel" | "complete" | "edit";
@@ -96,6 +98,10 @@ export function StorageDetailPage() {
               </Notice>
             )}
 
+            <Card className="mb-6 max-w-3xl">
+              <Lifecycle label="Progress of this request" steps={storageSteps(entry)} />
+            </Card>
+
             <Card className="max-w-3xl">
               <dl className="grid gap-5 sm:grid-cols-2">
                 <Detail label="Item">
@@ -113,31 +119,19 @@ export function StorageDetailPage() {
                 <Detail label="Expected removal">
                   {entry.remove_by ? formatDate(entry.remove_by) : null}
                 </Detail>
-                <Detail label={entry.direction === "put_in" ? "Put in on" : "Taken out on"}>
-                  {entry.date ? formatDate(entry.date) : null}
-                </Detail>
                 <Detail label="Remarks">{entry.remarks}</Detail>
                 {entry.status !== "rejected" && entry.status !== "cancelled" && (
                   <Detail label="Note from the Operations Support Committee">{entry.decision_note}</Detail>
                 )}
-                <Detail label="Requested">
-                  {formatDateTime(entry.created_at)}
-                  {entry.requested_by_name && (
-                    <span className="block text-sm text-ink-muted">by {entry.requested_by_name}</span>
-                  )}
-                </Detail>
-                <Detail label="Decided">
-                  {entry.decided_at ? formatDateTime(entry.decided_at) : null}
-                  {entry.decided_by_name && (
-                    <span className="block text-sm text-ink-muted">by {entry.decided_by_name}</span>
-                  )}
-                </Detail>
-                <Detail label="Recorded">
-                  {entry.completed_at ? formatDateTime(entry.completed_at) : null}
-                  {entry.completed_by_name && (
-                    <span className="block text-sm text-ink-muted">by {entry.completed_by_name}</span>
-                  )}
-                </Detail>
+                {/* A cancelled request's rail cannot say when or by whom it was last decided. */}
+                {entry.status === "cancelled" && (
+                  <Detail label="Last decision">
+                    {entry.decided_at ? formatDateTime(entry.decided_at) : null}
+                    {entry.decided_by_name && (
+                      <span className="block text-sm text-ink-muted">by {entry.decided_by_name}</span>
+                    )}
+                  </Detail>
+                )}
               </dl>
             </Card>
 

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { useAuth } from "@/auth/AuthContext";
+import { Lifecycle } from "@/components/Lifecycle";
 import { LoanStatusBadge } from "@/components/StatusBadge";
 import {
   Button,
@@ -20,6 +21,7 @@ import {
   Th,
 } from "@/components/ui";
 import { dueLabel, formatDate, formatDateTime } from "@/lib/format";
+import { loanSteps } from "@/lib/lifecycle";
 import {
   ApproveDialog,
   CancelDialog,
@@ -119,6 +121,10 @@ export function LoanDetailPage() {
               </Notice>
             )}
 
+            <Card className="mb-6">
+              <Lifecycle label="Progress of this loan" steps={loanSteps(loan)} />
+            </Card>
+
             <div className="grid gap-6 lg:grid-cols-3">
               <div className="space-y-6 lg:col-span-2">
                 <Card padded={false}>
@@ -167,59 +173,62 @@ export function LoanDetailPage() {
                   </Table>
                 </Card>
 
-                <Card padded={false}>
-                  <h2 className="section-title border-b border-line px-5 py-3">Returns</h2>
-                  {loan.returns.length === 0 ? (
-                    <EmptyState title="Nothing returned yet" />
-                  ) : (
-                    <>
-                      <Rows>
-                        {loan.returns.map((record) => (
-                          <Row key={record.id}>
-                            <RowHeading
-                              title={<span className="font-medium">{record.item_name}</span>}
-                              aside={<span className="font-semibold tabular-nums">× {record.qty}</span>}
-                            />
-                            <p className="text-sm text-ink-muted">
-                              {formatDate(record.date)}, {record.condition_name}
-                              {record.recorded_by_name && `, by ${record.recorded_by_name}`}
-                            </p>
-                            {record.remarks && <p className="text-sm">{record.remarks}</p>}
-                          </Row>
-                        ))}
-                      </Rows>
-                      <Table from="md">
-                        <thead>
-                          <tr>
-                            <Th>Date</Th>
-                            <Th>Item</Th>
-                            <Th align="right">Qty</Th>
-                            <Th>Condition</Th>
-                            <Th>Remarks</Th>
-                          </tr>
-                        </thead>
-                        <tbody>
+                {/* Nothing can have come back from a loan that was never handed over. */}
+                {(loan.date_out || loan.returns.length > 0) && (
+                  <Card padded={false}>
+                    <h2 className="section-title border-b border-line px-5 py-3">Returns</h2>
+                    {loan.returns.length === 0 ? (
+                      <EmptyState title="Nothing returned yet" />
+                    ) : (
+                      <>
+                        <Rows>
                           {loan.returns.map((record) => (
-                            <tr key={record.id}>
-                              <Td className="whitespace-nowrap">{formatDate(record.date)}</Td>
-                              <Td>{record.item_name}</Td>
-                              <Td align="right">{record.qty}</Td>
-                              <Td>{record.condition_name}</Td>
-                              <Td>
-                                {record.remarks}
-                                {record.recorded_by_name && (
-                                  <span className="block text-xs text-ink-muted">
-                                    by {record.recorded_by_name}
-                                  </span>
-                                )}
-                              </Td>
-                            </tr>
+                            <Row key={record.id}>
+                              <RowHeading
+                                title={<span className="font-medium">{record.item_name}</span>}
+                                aside={<span className="font-semibold tabular-nums">× {record.qty}</span>}
+                              />
+                              <p className="text-sm text-ink-muted">
+                                {formatDate(record.date)}, {record.condition_name}
+                                {record.recorded_by_name && `, by ${record.recorded_by_name}`}
+                              </p>
+                              {record.remarks && <p className="text-sm">{record.remarks}</p>}
+                            </Row>
                           ))}
-                        </tbody>
-                      </Table>
-                    </>
-                  )}
-                </Card>
+                        </Rows>
+                        <Table from="md">
+                          <thead>
+                            <tr>
+                              <Th>Date</Th>
+                              <Th>Item</Th>
+                              <Th align="right">Qty</Th>
+                              <Th>Condition</Th>
+                              <Th>Remarks</Th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {loan.returns.map((record) => (
+                              <tr key={record.id}>
+                                <Td className="whitespace-nowrap">{formatDate(record.date)}</Td>
+                                <Td>{record.item_name}</Td>
+                                <Td align="right">{record.qty}</Td>
+                                <Td>{record.condition_name}</Td>
+                                <Td>
+                                  {record.remarks}
+                                  {record.recorded_by_name && (
+                                    <span className="block text-xs text-ink-muted">
+                                      by {record.recorded_by_name}
+                                    </span>
+                                  )}
+                                </Td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </Table>
+                      </>
+                    )}
+                  </Card>
+                )}
               </div>
 
               <Card className="h-fit">
@@ -236,28 +245,20 @@ export function LoanDetailPage() {
                   </Detail>
                   <Detail label="Collect from">{formatDate(loan.needed_from)}</Detail>
                   <Detail label="Due back">{formatDate(loan.due_date)}</Detail>
-                  <Detail label="Handed over">{loan.date_out ? formatDate(loan.date_out) : null}</Detail>
-                  <Detail label="Fully returned">
-                    {loan.returned_at ? formatDateTime(loan.returned_at) : null}
-                  </Detail>
                   <Detail label="What it is for">{loan.purpose}</Detail>
                   <Detail label="Remarks">{loan.remarks}</Detail>
                   {loan.status !== "rejected" && loan.status !== "cancelled" && (
                     <Detail label="Note from the Operations Support Committee">{loan.decision_note}</Detail>
                   )}
-                  <Detail label="Requested">
-                    {formatDateTime(loan.created_at)}
-                    {loan.requested_by_name && (
-                      <span className="block text-sm text-ink-muted">by {loan.requested_by_name}</span>
-                    )}
-                  </Detail>
-                  <Detail label="Decided">
-                    {loan.decided_at ? formatDateTime(loan.decided_at) : null}
-                    {loan.decided_by_name && (
-                      <span className="block text-sm text-ink-muted">by {loan.decided_by_name}</span>
-                    )}
-                  </Detail>
-                  <Detail label="Handed over by">{loan.issued_by_name}</Detail>
+                  {/* A cancelled loan's rail cannot say when or by whom it was last decided. */}
+                  {loan.status === "cancelled" && (
+                    <Detail label="Last decision">
+                      {loan.decided_at ? formatDateTime(loan.decided_at) : null}
+                      {loan.decided_by_name && (
+                        <span className="block text-sm text-ink-muted">by {loan.decided_by_name}</span>
+                      )}
+                    </Detail>
+                  )}
                 </dl>
               </Card>
             </div>

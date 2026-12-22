@@ -133,6 +133,10 @@ it checks what ships. Status tones are also held apart from one another by a col
 - **Permissions in the UI mirror the server and are never the only check.** Gate navigation and
   routes with `can()` / `RequirePermission`; the API enforces regardless. Show only the workflow
   actions the API's `actions` flags allow.
+- **A record's progress** (loan and storage detail) is `Lifecycle`, fed by `lib/lifecycle.ts`: down the page on a
+  phone, across it from `sm`. A step that happened is named for it ("Returned"), one that has not for what is to
+  come ("Return"). It says only what the server records, so a cancelled record claims no approval. A new status
+  needs a case there and in `StatusBadge`.
 - **A list is a table on a wide screen and rows on a narrow one.** A table on a phone runs off the side and hides
   what a person came for, so put `Rows` (of `Row`, `RowHeading`) beside the `Table` and give both the same `from`
   (`md`, or `lg` for a table of many columns). A `Row` with `to` is one large link; a row with its own buttons has
