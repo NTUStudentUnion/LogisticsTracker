@@ -1,5 +1,4 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { useCommittees } from "@/api/hooks";
@@ -11,11 +10,15 @@ import {
   Card,
   EmptyState,
   ErrorNote,
-  Input,
+  SearchInput,
   LinkButton,
   PageHeader,
   Pagination,
-  Spinner,
+  Row,
+  RowHeading,
+  Rows,
+  ListSkeleton,
+  cn,
   Table,
   Td,
   Th,
@@ -109,20 +112,12 @@ export function LoansPage() {
       />
       <Card padded={false}>
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
-          <div className="relative min-w-56 flex-1">
-            <Search
-              className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted"
-              aria-hidden
-            />
-            <Input
-              type="search"
-              aria-label="Search loans"
-              placeholder="Search by contact, item or purpose"
-              className="pl-9"
-              value={state.q}
-              onChange={(event) => set({ q: event.target.value })}
-            />
-          </div>
+          <SearchInput
+            label="Search loans"
+            placeholder="Search by contact, item or purpose"
+            value={state.q}
+            onChange={(event) => set({ q: event.target.value })}
+          />
           {seesEveryCommittee && (
             <CommitteeCombobox
               label="Committee"
@@ -135,7 +130,7 @@ export function LoansPage() {
           )}
         </div>
 
-        {loans.isPending && <Spinner />}
+        {loans.isPending && <ListSkeleton />}
         {loans.isError && (
           <div className="p-4">
             <ErrorNote error={loans.error} />
@@ -150,7 +145,29 @@ export function LoansPage() {
         )}
         {loans.data && loans.data.results.length > 0 && (
           <>
-            <Table>
+            <Rows>
+              {loans.data.results.map((loan) => (
+                <Row key={loan.id} to={`/loans/${loan.id}`}>
+                  <RowHeading
+                    title={
+                      <>
+                        <span className="text-brand">{loan.reference}</span>
+                        {seesEveryCommittee && (
+                          <span className="ml-2 font-normal text-ink-muted">{loan.committee_name}</span>
+                        )}
+                      </>
+                    }
+                    aside={<LoanStatusBadge status={loan.status} overdue={loan.is_overdue} />}
+                  />
+                  <p className="mt-0.5">{itemsSummary(loan)}</p>
+                  <p className={cn("text-sm", loan.is_overdue ? "text-danger" : "text-ink-muted")}>
+                    Due back {formatDate(loan.due_date)}
+                    {loan.is_overdue && `, ${dueLabel(loan.due_date)}`}
+                  </p>
+                </Row>
+              ))}
+            </Rows>
+            <Table from="md">
               <thead>
                 <tr>
                   <Th>Reference</Th>

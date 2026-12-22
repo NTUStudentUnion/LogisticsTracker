@@ -1,6 +1,15 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { clsx, type ClassValue } from "clsx";
-import { ChevronLeft, ChevronRight, CircleCheck, LoaderCircle, TriangleAlert, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleCheck,
+  LoaderCircle,
+  Search,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import {
   Children,
   createContext,
@@ -104,16 +113,40 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   return <input ref={ref} className={cn(controlClass, className)} {...rest} />;
 });
 
+/** A native select with the same chevron as the pickers. `className` goes on the box around it. */
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(function Select(
   { className, children, ...rest },
   ref,
 ) {
   return (
-    <select ref={ref} className={cn(controlClass, "pr-8", className)} {...rest}>
-      {children}
-    </select>
+    <span className={cn("relative block w-full", className)}>
+      <select ref={ref} className={cn(controlClass, "appearance-none pr-9")} {...rest}>
+        {children}
+      </select>
+      <ChevronDown
+        className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-ink-muted"
+        aria-hidden
+      />
+    </span>
   );
 });
+
+/** The search box above a list: it takes the width that is left beside the filters. */
+export function SearchInput({
+  label,
+  className,
+  ...rest
+}: { label: string } & InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <div className={cn("relative min-w-56 flex-1", className)}>
+      <Search
+        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-muted"
+        aria-hidden
+      />
+      <Input type="search" aria-label={label} className="pl-9" {...rest} />
+    </div>
+  );
+}
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(
   function Textarea({ className, rows = 3, ...rest }, ref) {
@@ -300,6 +333,25 @@ export function Spinner({ label = "Loading" }: { label?: string }) {
   );
 }
 
+/** Rows that are on their way, in the shape of a list, so the page does not jump when they arrive. */
+export function ListSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div role="status" className="divide-y divide-line">
+      <span className="sr-only">Loading…</span>
+      {Array.from({ length: rows }, (_, row) => (
+        <div key={row} aria-hidden className="flex animate-pulse items-center gap-4 px-4 py-4">
+          <span className="size-9 shrink-0 rounded-lg bg-surface-hover" />
+          <span className="flex-1 space-y-2">
+            <span className="block h-3 w-2/5 rounded-full bg-surface-hover" />
+            <span className="block h-2.5 w-1/4 rounded-full bg-surface-hover" />
+          </span>
+          <span className="h-3 w-16 rounded-full bg-surface-hover" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function ErrorNote({ error, className }: { error: unknown; className?: string }) {
   if (!error) return null;
   const message = error instanceof Error ? error.message : String(error);
@@ -361,10 +413,66 @@ export function Detail({ label, children }: { label: string; children: ReactNode
 }
 
 // --- Tables --------------------------------------------------------------------------------------
-export function Table({ children, className }: { children: ReactNode; className?: string }) {
+/** Where a list stops being rows and becomes a table: `lg` for the tables with many columns. */
+type TableFrom = "md" | "lg";
+const rowsOnly: Record<TableFrom, string> = { md: "md:hidden", lg: "lg:hidden" };
+const tableOnly: Record<TableFrom, string> = { md: "max-md:hidden", lg: "max-lg:hidden" };
+
+/** `from` hides the table on a narrower screen, where `Rows` with the same `from` shows the list instead. */
+export function Table({
+  children,
+  className,
+  from,
+}: {
+  children: ReactNode;
+  className?: string;
+  from?: TableFrom;
+}) {
   return (
-    <div className="overflow-x-auto">
+    <div className={cn("overflow-x-auto", from && tableOnly[from])}>
       <table className={cn("w-full border-collapse text-left", className)}>{children}</table>
+    </div>
+  );
+}
+
+/**
+ * A list as rows, for a screen too narrow for its table: a table there runs off the side and hides the
+ * column a person came for. Give it the same `from` as the `Table` beside it.
+ */
+export function Rows({ children, from = "md" }: { children: ReactNode; from?: TableFrom }) {
+  return <ul className={cn("divide-y divide-line", rowsOnly[from])}>{children}</ul>;
+}
+
+/** One row. With `to` the whole row is the link, so there is nothing small to aim at. */
+export function Row({ to, leading, children }: { to?: string; leading?: ReactNode; children: ReactNode }) {
+  const inside = (
+    <>
+      {leading}
+      <div className="min-w-0 flex-1">{children}</div>
+    </>
+  );
+  return (
+    <li>
+      {to ? (
+        <Link
+          to={to}
+          className="flex gap-3 px-4 py-3 focus-visible:-outline-offset-2 active:bg-surface-hover"
+        >
+          {inside}
+        </Link>
+      ) : (
+        <div className="flex gap-3 px-4 py-3">{inside}</div>
+      )}
+    </li>
+  );
+}
+
+/** The first line of a row: what it is on the left, its status or key number on the right. */
+export function RowHeading({ title, aside }: { title: ReactNode; aside?: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <span className="min-w-0 font-semibold">{title}</span>
+      {aside && <span className="shrink-0">{aside}</span>}
     </div>
   );
 }

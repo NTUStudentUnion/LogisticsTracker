@@ -1,5 +1,4 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Search } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, call } from "@/api/client";
@@ -14,11 +13,14 @@ import {
   Card,
   EmptyState,
   ErrorNote,
-  Input,
+  SearchInput,
   PageHeader,
   Pagination,
+  Row,
+  RowHeading,
+  Rows,
+  ListSkeleton,
   Select,
-  Spinner,
   Table,
   Td,
   Th,
@@ -64,20 +66,12 @@ export function InventoryPage() {
       />
       <Card padded={false}>
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
-          <div className="relative min-w-56 flex-1">
-            <Search
-              className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted"
-              aria-hidden
-            />
-            <Input
-              type="search"
-              aria-label="Search equipment"
-              placeholder="Search equipment"
-              className="pl-9"
-              value={state.q}
-              onChange={(event) => set({ q: event.target.value })}
-            />
-          </div>
+          <SearchInput
+            label="Search equipment"
+            placeholder="Search equipment"
+            value={state.q}
+            onChange={(event) => set({ q: event.target.value })}
+          />
           <CommitteeCombobox
             label="Owner"
             className="sm:w-60"
@@ -113,7 +107,7 @@ export function InventoryPage() {
           )}
         </div>
 
-        {items.isPending && <Spinner />}
+        {items.isPending && <ListSkeleton />}
         {items.isError && (
           <div className="p-4">
             <ErrorNote error={items.error} />
@@ -130,7 +124,32 @@ export function InventoryPage() {
         )}
         {items.data && items.data.results.length > 0 && (
           <>
-            <Table>
+            <Rows from="lg">
+              {items.data.results.map((item) => (
+                <Row
+                  key={item.id}
+                  to={`/inventory/${item.id}`}
+                  leading={<ItemThumb src={item.cover} name={item.name} />}
+                >
+                  <RowHeading
+                    title={<span className="text-brand">{item.name}</span>}
+                    aside={
+                      <span className="block text-right">
+                        <span className="block text-lg leading-tight font-semibold tabular-nums">
+                          {item.available}
+                        </span>
+                        <span className="block text-xs text-ink-muted">available</span>
+                      </span>
+                    }
+                  />
+                  <p className="text-sm text-ink-muted">
+                    {item.location_name}, {item.owner_name}
+                  </p>
+                  {!item.is_active && <Badge tone="neutral">Retired</Badge>}
+                </Row>
+              ))}
+            </Rows>
+            <Table from="lg">
               <thead>
                 <tr>
                   <Th>Item</Th>

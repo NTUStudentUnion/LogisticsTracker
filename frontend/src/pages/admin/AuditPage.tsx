@@ -1,5 +1,4 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Search } from "lucide-react";
 import { Fragment, useState } from "react";
 import { api, call } from "@/api/client";
 import { PAGE_SIZE } from "@/api/types";
@@ -10,10 +9,13 @@ import {
   EmptyState,
   ErrorNote,
   Input,
+  SearchInput,
   PageHeader,
   Pagination,
+  Row,
+  Rows,
+  ListSkeleton,
   Select,
-  Spinner,
   Table,
   Td,
   Th,
@@ -108,20 +110,12 @@ export function AuditPage() {
       />
       <Card padded={false}>
         <div className="flex flex-wrap items-end gap-3 border-b border-line p-4">
-          <div className="relative min-w-56 flex-1">
-            <Search
-              className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted"
-              aria-hidden
-            />
-            <Input
-              type="search"
-              aria-label="Search the audit log"
-              placeholder="Search by person, access key or what happened"
-              className="pl-9"
-              value={state.q}
-              onChange={(event) => set({ q: event.target.value })}
-            />
-          </div>
+          <SearchInput
+            label="Search the audit log"
+            placeholder="Search by person, access key or what happened"
+            value={state.q}
+            onChange={(event) => set({ q: event.target.value })}
+          />
           <Select
             aria-label="Kind"
             className="w-44"
@@ -155,7 +149,7 @@ export function AuditPage() {
           </label>
         </div>
 
-        {entries.isPending && <Spinner />}
+        {entries.isPending && <ListSkeleton />}
         {entries.isError && (
           <div className="p-4">
             <ErrorNote error={entries.error} />
@@ -166,7 +160,32 @@ export function AuditPage() {
         )}
         {entries.data && entries.data.results.length > 0 && (
           <>
-            <Table>
+            <Rows from="lg">
+              {entries.data.results.map((entry) => (
+                <Row key={entry.id}>
+                  <p className="font-medium">{entry.summary}</p>
+                  <p className="text-sm text-ink-muted">
+                    {entry.actor_label || "System"}, {formatDateTime(entry.created_at)}
+                  </p>
+                  <ViaMarker via={entry.via} />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="mt-1 -ml-3"
+                    aria-expanded={open === entry.id}
+                    onClick={() => setOpen(open === entry.id ? null : entry.id)}
+                  >
+                    {open === entry.id ? "Hide details" : "Details"}
+                  </Button>
+                  {open === entry.id && (
+                    <div className="mt-2 rounded-lg bg-surface-sunken p-3">
+                      <ChangeList changes={entry.changes} />
+                    </div>
+                  )}
+                </Row>
+              ))}
+            </Rows>
+            <Table from="lg">
               <thead>
                 <tr>
                   <Th>When</Th>

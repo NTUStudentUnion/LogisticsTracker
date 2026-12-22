@@ -1,5 +1,4 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Search } from "lucide-react";
 import { api, call } from "@/api/client";
 import { useApiMutation } from "@/api/hooks";
 import { PAGE_SIZE, type EmailMessage } from "@/api/types";
@@ -9,10 +8,13 @@ import {
   Card,
   EmptyState,
   ErrorNote,
-  Input,
+  SearchInput,
   PageHeader,
   Pagination,
-  Spinner,
+  Row,
+  RowHeading,
+  Rows,
+  ListSkeleton,
   Table,
   Tabs,
   Td,
@@ -63,6 +65,21 @@ export function EmailsPage() {
     { invalidate: EMAIL_KEYS, success: "Email cancelled." },
   );
 
+  const emailActions = (email: EmailMessage) => (
+    <>
+      {(email.status === "failed" || email.status === "cancelled") && (
+        <Button variant="ghost" size="sm" onClick={() => retry.mutate(email)}>
+          Send again
+        </Button>
+      )}
+      {(email.status === "pending" || email.status === "failed") && (
+        <Button variant="ghost" size="sm" onClick={() => cancel.mutate(email)}>
+          Cancel
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <>
       <PageHeader
@@ -77,22 +94,14 @@ export function EmailsPage() {
       />
       <Card padded={false}>
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
-          <div className="relative min-w-56 flex-1">
-            <Search
-              className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted"
-              aria-hidden
-            />
-            <Input
-              type="search"
-              aria-label="Search emails"
-              placeholder="Search by recipient or subject"
-              className="pl-9"
-              value={state.q}
-              onChange={(event) => set({ q: event.target.value })}
-            />
-          </div>
+          <SearchInput
+            label="Search emails"
+            placeholder="Search by recipient or subject"
+            value={state.q}
+            onChange={(event) => set({ q: event.target.value })}
+          />
         </div>
-        {emails.isPending && <Spinner />}
+        {emails.isPending && <ListSkeleton />}
         {emails.isError && (
           <div className="p-4">
             <ErrorNote error={emails.error} />
@@ -101,7 +110,23 @@ export function EmailsPage() {
         {emails.data && emails.data.results.length === 0 && <EmptyState title="No emails here" />}
         {emails.data && emails.data.results.length > 0 && (
           <>
-            <Table>
+            <Rows from="lg">
+              {emails.data.results.map((email) => (
+                <Row key={email.id}>
+                  <RowHeading
+                    title={<span className="font-medium">{email.subject}</span>}
+                    aside={<Badge tone={STATUS_TONE[email.status]}>{TAB_LABELS[email.status]}</Badge>}
+                  />
+                  <p className="text-sm break-all text-ink-muted">To {email.to_name || email.to_email}</p>
+                  <p className="text-sm text-ink-muted">{formatDateTime(email.created_at)}</p>
+                  {email.status === "failed" && email.last_error && (
+                    <p className="mt-1 text-xs break-words text-danger">{email.last_error}</p>
+                  )}
+                  <div className="-ml-3 flex flex-wrap">{emailActions(email)}</div>
+                </Row>
+              ))}
+            </Rows>
+            <Table from="lg">
               <thead>
                 <tr>
                   <Th>Created</Th>
@@ -142,16 +167,7 @@ export function EmailsPage() {
                       )}
                     </Td>
                     <Td align="right" className="whitespace-nowrap">
-                      {(email.status === "failed" || email.status === "cancelled") && (
-                        <Button variant="ghost" size="sm" onClick={() => retry.mutate(email)}>
-                          Send again
-                        </Button>
-                      )}
-                      {(email.status === "pending" || email.status === "failed") && (
-                        <Button variant="ghost" size="sm" onClick={() => cancel.mutate(email)}>
-                          Cancel
-                        </Button>
-                      )}
+                      {emailActions(email)}
                     </Td>
                   </tr>
                 ))}

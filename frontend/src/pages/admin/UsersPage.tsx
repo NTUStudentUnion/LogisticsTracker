@@ -1,5 +1,4 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { ApiError, api, call } from "@/api/client";
 import { useApiMutation, useCommittees, useRoles } from "@/api/hooks";
@@ -17,11 +16,15 @@ import {
   ErrorNote,
   Field,
   Input,
+  SearchInput,
   Modal,
   PageHeader,
   Pagination,
+  Row,
+  RowHeading,
+  Rows,
+  ListSkeleton,
   Select,
-  Spinner,
   Table,
   Td,
   Th,
@@ -253,6 +256,55 @@ export function UsersPage() {
     },
   );
 
+  /** What can be done to one person: the same buttons in the table and in the rows. */
+  const userActions = (user: User) => (
+    <>
+      {user.invitation_pending && user.is_active && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => resend.mutate(user)}
+          loading={resend.isPending && resend.variables?.id === user.id}
+        >
+          Resend invite
+        </Button>
+      )}
+      <Button variant="ghost" size="sm" onClick={() => setEditing(user)}>
+        Edit
+      </Button>
+      {user.telegram_linked && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            unlinkTelegram.reset();
+            setUnlinking(user);
+          }}
+          aria-label={`Unlink Telegram for ${user.display_name}`}
+        >
+          Unlink Telegram
+        </Button>
+      )}
+      {user.invitation_pending && user.id !== me?.id && (
+        <Button variant="ghost" size="sm" onClick={() => setWithdrawing(user)}>
+          Withdraw
+        </Button>
+      )}
+    </>
+  );
+
+  /** Where the person stands: switched off, invited and yet to sign in, or when they last did. */
+  const signIn = (user: User) =>
+    !user.is_active ? (
+      <Badge tone="neutral">Deactivated</Badge>
+    ) : user.invitation_pending ? (
+      <Badge tone="yellow">Invited</Badge>
+    ) : user.last_login ? (
+      formatDateTime(user.last_login)
+    ) : (
+      "–"
+    );
+
   return (
     <>
       <PageHeader
@@ -269,20 +321,12 @@ export function UsersPage() {
       />
       <Card padded={false}>
         <div className="flex flex-wrap gap-3 border-b border-line p-4">
-          <div className="relative min-w-56 flex-1">
-            <Search
-              className="pointer-events-none absolute top-2.5 left-3 size-4 text-ink-muted"
-              aria-hidden
-            />
-            <Input
-              type="search"
-              aria-label="Search users"
-              placeholder="Search by name or email"
-              className="pl-9"
-              value={state.q}
-              onChange={(event) => set({ q: event.target.value })}
-            />
-          </div>
+          <SearchInput
+            label="Search users"
+            placeholder="Search by name or email"
+            value={state.q}
+            onChange={(event) => set({ q: event.target.value })}
+          />
           <Select
             aria-label="Role"
             className="w-48"
@@ -308,7 +352,7 @@ export function UsersPage() {
           </Select>
         </div>
 
-        {users.isPending && <Spinner />}
+        {users.isPending && <ListSkeleton />}
         {users.isError && (
           <div className="p-4">
             <ErrorNote error={users.error} />
@@ -317,7 +361,30 @@ export function UsersPage() {
         {users.data && users.data.results.length === 0 && <EmptyState title="No users found" />}
         {users.data && users.data.results.length > 0 && (
           <>
-            <Table>
+            <Rows from="lg">
+              {users.data.results.map((user) => (
+                <Row key={user.id}>
+                  <RowHeading
+                    title={
+                      <>
+                        {user.display_name}
+                        {user.id === me?.id && (
+                          <span className="ml-1 text-xs font-normal text-ink-muted">(you)</span>
+                        )}
+                      </>
+                    }
+                    aside={<span className="text-sm text-ink-muted">{signIn(user)}</span>}
+                  />
+                  <p className="text-sm break-all text-ink-muted">{user.email}</p>
+                  <p className="text-sm">
+                    {user.role_name}
+                    {committeeNames(user) && <span className="text-ink-muted">, {committeeNames(user)}</span>}
+                  </p>
+                  <div className="mt-1 -ml-3 flex flex-wrap">{userActions(user)}</div>
+                </Row>
+              ))}
+            </Rows>
+            <Table from="lg">
               <thead>
                 <tr>
                   <Th>Name</Th>
@@ -362,49 +429,9 @@ export function UsersPage() {
                         <span className="text-ink-muted">–</span>
                       )}
                     </Td>
-                    <Td className="whitespace-nowrap">
-                      {!user.is_active ? (
-                        <Badge tone="neutral">Deactivated</Badge>
-                      ) : user.invitation_pending ? (
-                        <Badge tone="yellow">Invited</Badge>
-                      ) : user.last_login ? (
-                        formatDateTime(user.last_login)
-                      ) : (
-                        "–"
-                      )}
-                    </Td>
+                    <Td className="whitespace-nowrap">{signIn(user)}</Td>
                     <Td align="right" className="whitespace-nowrap">
-                      {user.invitation_pending && user.is_active && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => resend.mutate(user)}
-                          loading={resend.isPending && resend.variables?.id === user.id}
-                        >
-                          Resend invite
-                        </Button>
-                      )}
-                      <Button variant="ghost" size="sm" onClick={() => setEditing(user)}>
-                        Edit
-                      </Button>
-                      {user.telegram_linked && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            unlinkTelegram.reset();
-                            setUnlinking(user);
-                          }}
-                          aria-label={`Unlink Telegram for ${user.display_name}`}
-                        >
-                          Unlink Telegram
-                        </Button>
-                      )}
-                      {user.invitation_pending && user.id !== me?.id && (
-                        <Button variant="ghost" size="sm" onClick={() => setWithdrawing(user)}>
-                          Withdraw
-                        </Button>
-                      )}
+                      {userActions(user)}
                     </Td>
                   </tr>
                 ))}

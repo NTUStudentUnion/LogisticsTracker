@@ -12,6 +12,9 @@ import {
   Notice,
   PageHeader,
   QueryGate,
+  Row,
+  RowHeading,
+  Rows,
   Table,
   Td,
   Th,
@@ -120,7 +123,23 @@ export function LoanDetailPage() {
               <div className="space-y-6 lg:col-span-2">
                 <Card padded={false}>
                   <h2 className="section-title border-b border-line px-5 py-3">Items</h2>
-                  <Table>
+                  <Rows>
+                    {loan.lines.map((line) => (
+                      <Row key={line.id}>
+                        <RowHeading
+                          title={<span className="font-medium">{line.item_name}</span>}
+                          aside={<span className="font-semibold tabular-nums">× {line.qty}</span>}
+                        />
+                        <p className="text-sm text-ink-muted">{line.location_name}</p>
+                        {(loan.status === "on_loan" || loan.status === "partly_returned") && (
+                          <p className="text-sm text-ink-muted">
+                            {line.returned_qty} returned, {line.outstanding} still out
+                          </p>
+                        )}
+                      </Row>
+                    ))}
+                  </Rows>
+                  <Table from="md">
                     <thead>
                       <tr>
                         <Th>Item</Th>
@@ -153,35 +172,52 @@ export function LoanDetailPage() {
                   {loan.returns.length === 0 ? (
                     <EmptyState title="Nothing returned yet" />
                   ) : (
-                    <Table>
-                      <thead>
-                        <tr>
-                          <Th>Date</Th>
-                          <Th>Item</Th>
-                          <Th align="right">Qty</Th>
-                          <Th>Condition</Th>
-                          <Th>Remarks</Th>
-                        </tr>
-                      </thead>
-                      <tbody>
+                    <>
+                      <Rows>
                         {loan.returns.map((record) => (
-                          <tr key={record.id}>
-                            <Td className="whitespace-nowrap">{formatDate(record.date)}</Td>
-                            <Td>{record.item_name}</Td>
-                            <Td align="right">{record.qty}</Td>
-                            <Td>{record.condition_name}</Td>
-                            <Td>
-                              {record.remarks}
-                              {record.recorded_by_name && (
-                                <span className="block text-xs text-ink-muted">
-                                  by {record.recorded_by_name}
-                                </span>
-                              )}
-                            </Td>
-                          </tr>
+                          <Row key={record.id}>
+                            <RowHeading
+                              title={<span className="font-medium">{record.item_name}</span>}
+                              aside={<span className="font-semibold tabular-nums">× {record.qty}</span>}
+                            />
+                            <p className="text-sm text-ink-muted">
+                              {formatDate(record.date)}, {record.condition_name}
+                              {record.recorded_by_name && `, by ${record.recorded_by_name}`}
+                            </p>
+                            {record.remarks && <p className="text-sm">{record.remarks}</p>}
+                          </Row>
                         ))}
-                      </tbody>
-                    </Table>
+                      </Rows>
+                      <Table from="md">
+                        <thead>
+                          <tr>
+                            <Th>Date</Th>
+                            <Th>Item</Th>
+                            <Th align="right">Qty</Th>
+                            <Th>Condition</Th>
+                            <Th>Remarks</Th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {loan.returns.map((record) => (
+                            <tr key={record.id}>
+                              <Td className="whitespace-nowrap">{formatDate(record.date)}</Td>
+                              <Td>{record.item_name}</Td>
+                              <Td align="right">{record.qty}</Td>
+                              <Td>{record.condition_name}</Td>
+                              <Td>
+                                {record.remarks}
+                                {record.recorded_by_name && (
+                                  <span className="block text-xs text-ink-muted">
+                                    by {record.recorded_by_name}
+                                  </span>
+                                )}
+                              </Td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </Table>
+                    </>
                   )}
                 </Card>
               </div>
