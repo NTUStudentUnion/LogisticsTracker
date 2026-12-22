@@ -57,7 +57,7 @@ export function Lifecycle({ steps, label }: { steps: Step[]; label: string }) {
                   "absolute top-7 bottom-1 left-[calc(0.75rem-1px)] w-0.5 rounded-full",
                   "sm:top-[calc(0.75rem-1px)] sm:right-2 sm:bottom-auto sm:left-8 sm:h-0.5 sm:w-auto",
                   reached
-                    ? "origin-top animate-rail-down bg-brand-solid sm:origin-left sm:animate-rail-across"
+                    ? "origin-top animate-grow-down bg-brand-solid sm:origin-left sm:animate-grow-across"
                     : "bg-line",
                 )}
                 style={{ animationDelay: `${index * 140}ms` }}

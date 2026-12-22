@@ -56,6 +56,11 @@ need("focus", SURFACES, GRAPHIC, "focus ring, including on menu items");
 for (const tone of TONES) need(`tone-${tone}-ink`, [`tone-${tone}`], TEXT, `${tone} badge text`);
 need("tone-coral-ink", ["surface", "surface-raised"], TEXT, "overdue notice text on a card");
 
+// The parts of the stock bar against the card they are drawn on.
+for (const part of ["available", "reserved", "out", "damaged"]) {
+  need(`meter-${part}`, ["surface", "surface-raised"], GRAPHIC, "stock bar segment");
+}
+
 // The sidebar and mobile top bar.
 need("sidebar-ink", SIDEBAR, TEXT, "sidebar text");
 need("sidebar-ink", SIDEBAR, GRAPHIC, "sidebar focus ring (drawn in the text colour)");

@@ -15,47 +15,42 @@ import {
   QueryGate,
   cn,
 } from "@/components/ui";
+import { StockMeter, StockSwatch } from "@/components/StockMeter";
 import { formatDate } from "@/lib/format";
+import { stockParts } from "@/lib/stock";
 import { ItemDialog } from "./ItemDialog";
 import { ItemGallery } from "./ItemGallery";
 
-/** One number in the stock panel. */
-function Stat({
-  label,
-  value,
-  strong,
-  warn,
-}: {
-  label: string;
-  value: number;
-  strong?: boolean;
-  warn?: boolean;
-}) {
-  return (
-    <div className="rounded-lg bg-surface-sunken px-3 py-2">
-      <dt className="text-xs font-semibold text-ink-muted">{label}</dt>
-      <dd className={cn("mt-0.5 text-xl", strong && "font-semibold", warn && value > 0 && "text-danger")}>
-        {value}
-      </dd>
-    </div>
-  );
-}
-
 function StockCard({ item }: { item: ItemDetail }) {
+  const parts = stockParts(item);
   return (
     <Card>
-      <h2 className="section-title mb-3">Stock</h2>
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-2">
-        <Stat label="Available" value={item.available} strong />
-        <Stat label="In the room" value={item.in_room} />
-        <Stat label="Owned" value={item.owned_qty ?? 0} />
-        <Stat label="On loan" value={item.on_loan} />
-        <Stat label="Reserved" value={item.reserved} />
-        <Stat label="Damaged" value={item.damaged_qty ?? 0} warn />
-      </dl>
-      <p className="mt-3 text-sm text-ink-muted">
-        Available is what is in the room, less what is already promised to approved loans.
+      <h2 className="section-title mb-2">Stock</h2>
+      <p>
+        <span className="font-heading text-4xl font-black text-brand tabular-nums">{item.available}</span>{" "}
+        <span className="text-ink-muted">of {item.owned_qty ?? 0} available to borrow</span>
       </p>
+      <StockMeter parts={parts} className="mt-3" />
+      <dl className="mt-3 divide-y divide-line">
+        {parts.map((part) => (
+          <div key={part.key} className="flex items-center gap-2 py-2">
+            <StockSwatch part={part.key} />
+            <dt className="flex-1">{part.label}</dt>
+            <dd
+              className={cn(
+                "font-semibold tabular-nums",
+                part.key === "damaged" && part.value > 0 && "text-danger",
+              )}
+            >
+              {part.value}
+            </dd>
+          </div>
+        ))}
+        <div className="flex items-center gap-2 py-2 text-ink-muted">
+          <dt className="flex-1">In the room, including reserved</dt>
+          <dd className="tabular-nums">{item.in_room}</dd>
+        </div>
+      </dl>
     </Card>
   );
 }

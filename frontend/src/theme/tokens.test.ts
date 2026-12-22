@@ -93,7 +93,7 @@ describe("no hard-coded colours in components", () => {
   it("only names colour tokens that exist", () => {
     // Tailwind generates nothing for `text-ink-mutd`, so a typo would not fail anywhere: the element
     // would just lose its colour in both themes. Check every token-family utility against index.css.
-    const family = "(?:canvas|surface|line|ink|brand|accent|danger|tone|sidebar|focus|on|scrim)";
+    const family = "(?:canvas|surface|line|ink|brand|accent|danger|tone|sidebar|meter|focus|on|scrim)";
     const pattern = new RegExp(`(?<![\\w-])${UTILITY}-(${family}[a-z0-9-]*)(?:/\\d+)?(?![\\w-])`, "g");
     const unknown = files.flatMap((path) =>
       readFileSync(SRC + path, "utf8")

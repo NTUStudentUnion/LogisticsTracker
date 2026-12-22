@@ -70,13 +70,14 @@ light value in `@theme static` and a dark value in `.dark` in `src/index.css`.
 | Brand red | `accent`, `danger`, `danger-solid`, `danger-solid-hover`, `on-danger`, `danger-tint`, `danger-line` | `accent` for strokes and markers (the active tab); `danger` for error text, required marks and destructive actions; a filled danger button; the tinted error notice |
 | Status tones | `tone-<name>` and `tone-<name>-ink` for `neutral`, `blue`, `yellow`, `sky`, `teal`, `red`, `coral`; also `tone-coral-line` | A tint and the text that goes on it: badges, chips, notices. Use `Badge tone=...` for a chip and `Notice` for a tinted message above a record (`warning` is yellow, `alert` coral, `danger` the red rejection note); reach for the tokens directly only when neither fits |
 | Sidebar | `sidebar`, `sidebar-ink`, `sidebar-ink-muted`, `sidebar-hover`, `sidebar-active`, `sidebar-line`, `sidebar-marker` | The header across the top and the navigation sidebar. It stays a deep brand blue in both themes; `sidebar-marker` is also the notifications count, with `sidebar` text on it |
+| Stock bar | `meter-available`, `meter-reserved`, `meter-out`, `meter-damaged` | The parts of `StockMeter` on an item's page, always listed with their names and numbers. The four were checked in both themes to stay apart for people with a colour-vision deficiency; check again before changing one |
 
 The brand accents `secondary-yellow`, `secondary-coral`, `secondary-light-blue` and `secondary-teal` do not
 change with the theme, so components do not use them either (the tone tokens are derived from them).
 The pre-token names (`ink-500`, `ink-300`, `primary-blue`, `primary-red`, `blue-50`, `page`) are gone.
 Tailwind generates nothing for an unknown colour name, so a typo such as `text-ink-mutd` would leave an
 element without a colour and fail nowhere; the same test therefore also checks that every colour
-utility in a token family (`surface`, `ink`, `line`, `brand`, `tone`, `sidebar` ...) names a token that
+utility in a token family (`surface`, `ink`, `line`, `brand`, `tone`, `sidebar`, `meter` ...) names a token that
 exists. Outside the two token blocks, `index.css` may only read `var(--color-*)` (also checked).
 
 **Adding or changing a token.** Add the light value to `@theme static` and the dark value to `.dark`, add
@@ -185,6 +186,8 @@ bar runs along the bottom instead.
   are in has a pill behind its icon, bold text and the brand colour. The bar lies over the bottom of the window:
   `main` is padded by its height, and anything else pinned to the bottom (toasts, the tutorial's Back / Next bar)
   moves up by it (`max-lg:bottom-[...]`). It is translucent with a blur, and solid for `prefers-reduced-transparency`.
+- **Stock.** An item's page divides what is owned into available, reserved, on loan and damaged (`lib/stock.ts`,
+  `StockMeter`).
 - **Motion.** Keyframes and timings are theme variables in `index.css` (`animate-dialog-in`, `animate-sheet-in`,
   `animate-menu-in`, `animate-toast-in` and their `-out`s). Radix surfaces animate on `data-state`
   (`overlayClass`, `menuMotionClass` in `ui.tsx`); a `Modal` is a sheet from the bottom edge below `sm` and a dialog

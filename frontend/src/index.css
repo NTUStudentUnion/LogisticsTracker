@@ -88,6 +88,12 @@
   --color-tone-coral-ink: #a3301d;
   --color-tone-coral-line: #f15a42;
 
+  /* The parts of the stock bar (`StockMeter`): told apart by people with a colour-vision deficiency too. */
+  --color-meter-available: #00897b;
+  --color-meter-reserved: #a87400;
+  --color-meter-out: #4a54c4;
+  --color-meter-damaged: #c2412d;
+
   /* The navigation sidebar and mobile top bar, always a deep brand blue. */
   --color-sidebar: #171b60;
   --color-sidebar-ink: #ffffff;
@@ -130,8 +136,8 @@
   --animate-menu-out: fade-out 120ms ease-in forwards;
   --animate-toast-in: toast-in 320ms var(--ease-settle);
   --animate-toast-out: toast-out 180ms ease-in forwards;
-  --animate-rail-across: rail-across 320ms var(--ease-settle) backwards;
-  --animate-rail-down: rail-down 320ms var(--ease-settle) backwards;
+  --animate-grow-across: grow-across 320ms var(--ease-settle) backwards;
+  --animate-grow-down: grow-down 320ms var(--ease-settle) backwards;
 
   /* `scale` and `translate` are their own properties, so these compose with the utilities that place a
      dialog in the middle of the screen. */
@@ -180,12 +186,12 @@
       scale: 0.96;
     }
   }
-  @keyframes rail-across {
+  @keyframes grow-across {
     from {
       scale: 0 1;
     }
   }
-  @keyframes rail-down {
+  @keyframes grow-down {
     from {
       scale: 1 0;
     }
@@ -250,6 +256,11 @@
     --color-tone-coral: #5e2610;
     --color-tone-coral-ink: #ffb594;
     --color-tone-coral-line: #ff8a6b;
+
+    --color-meter-available: #0f9e90;
+    --color-meter-reserved: #b98a12;
+    --color-meter-out: #7b84f0;
+    --color-meter-damaged: #e0654a;
 
     --color-sidebar: #121650;
     --color-sidebar-ink: #ffffff;
