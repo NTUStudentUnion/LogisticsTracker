@@ -28,7 +28,7 @@ export function StorageDetailPage() {
   return (
     <>
       <p className="mb-2">
-        <Link to="/storage" className="text-[13px] font-medium text-brand hover:underline">
+        <Link to="/storage" className="text-sm font-medium text-brand hover:underline">
           ← Storage
         </Link>
       </p>
@@ -123,19 +123,19 @@ export function StorageDetailPage() {
                 <Detail label="Requested">
                   {formatDateTime(entry.created_at)}
                   {entry.requested_by_name && (
-                    <span className="block text-[13px] text-ink-muted">by {entry.requested_by_name}</span>
+                    <span className="block text-sm text-ink-muted">by {entry.requested_by_name}</span>
                   )}
                 </Detail>
                 <Detail label="Decided">
                   {entry.decided_at ? formatDateTime(entry.decided_at) : null}
                   {entry.decided_by_name && (
-                    <span className="block text-[13px] text-ink-muted">by {entry.decided_by_name}</span>
+                    <span className="block text-sm text-ink-muted">by {entry.decided_by_name}</span>
                   )}
                 </Detail>
                 <Detail label="Recorded">
                   {entry.completed_at ? formatDateTime(entry.completed_at) : null}
                   {entry.completed_by_name && (
-                    <span className="block text-[13px] text-ink-muted">by {entry.completed_by_name}</span>
+                    <span className="block text-sm text-ink-muted">by {entry.completed_by_name}</span>
                   )}
                 </Detail>
               </dl>

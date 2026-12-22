@@ -155,7 +155,7 @@ export function BulkInviteDialog({ onClose }: { onClose: () => void }) {
           <Textarea
             ref={textarea}
             rows={6}
-            className="font-mono text-[13px]"
+            className="font-mono text-sm"
             value={text}
             spellCheck={false}
             placeholder={EXAMPLE}
@@ -182,7 +182,7 @@ export function BulkInviteDialog({ onClose }: { onClose: () => void }) {
           <Button variant="secondary" size="sm" onClick={() => fileInput.current?.click()}>
             <Upload className="size-4" aria-hidden /> Choose a CSV file
           </Button>
-          {fileName && <span className="text-[13px] text-ink-muted">Read {fileName}.</span>}
+          {fileName && <span className="text-sm text-ink-muted">Read {fileName}.</span>}
         </div>
         {fileProblem && <ErrorNote error={fileProblem} />}
 
@@ -204,7 +204,7 @@ export function BulkInviteDialog({ onClose }: { onClose: () => void }) {
             </Select>
           </Field>
           <div>
-            <p className="mb-1 text-[13px] font-medium">Committees for everyone</p>
+            <p className="mb-1 text-sm font-medium">Committees for everyone</p>
             <CommitteeMultiPicker
               label="Committees for everyone"
               committees={committeeChoices}
@@ -267,17 +267,15 @@ export function BulkInviteDialog({ onClose }: { onClose: () => void }) {
                         <Td className="whitespace-nowrap text-ink-muted">{row.line}</Td>
                         <Td className="min-w-52">
                           <span className="font-medium">{row.display_name || "Name left blank"}</span>
-                          <span className="block text-[13px] break-all text-ink-muted">
-                            {row.email || "–"}
-                          </span>
+                          <span className="block text-sm break-all text-ink-muted">{row.email || "–"}</span>
                         </Td>
                         <Td>
                           {row.roleName || "–"}
-                          <span className="block text-[13px] text-ink-muted">
+                          <span className="block text-sm text-ink-muted">
                             {row.committeeNames.length > 0 ? row.committeeNames.join(", ") : "No committees"}
                           </span>
                         </Td>
-                        <Td className="text-[13px]">
+                        <Td className="text-sm">
                           {row.phone || row.telegram ? (
                             <>
                               {row.phone && <span className="block">{row.phone}</span>}
@@ -287,7 +285,7 @@ export function BulkInviteDialog({ onClose }: { onClose: () => void }) {
                             "–"
                           )}
                         </Td>
-                        <Td className="text-[13px]">
+                        <Td className="text-sm">
                           {problems.length === 0 ? (
                             <Badge tone={row.needsRole ? "yellow" : "teal"}>
                               {row.needsRole ? "Needs a role" : "Ready"}

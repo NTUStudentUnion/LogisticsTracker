@@ -109,7 +109,7 @@ export function StorageFormPage() {
       <form onSubmit={submit} className="max-w-3xl space-y-6">
         <Card className="space-y-4">
           <fieldset>
-            <legend className="mb-2 text-[13px] font-medium">What do you want to do?</legend>
+            <legend className="mb-2 text-sm font-medium">What do you want to do?</legend>
             <div className="flex gap-3">
               {(
                 [

@@ -19,6 +19,15 @@ block for the dark ones).
   Black. To switch, drop the files and a CSS file declaring `@font-face` into `frontend/src/fonts/garet/`
   (see the README there); `src/fonts/index.ts` loads them automatically and the `--font-heading`
   stack already names Garet first.
+- **Type scale and corners.** `html` is `font-size: 87.5%`, so the root is 14px at the browser's default and
+  grows with a person who has asked for larger text; **never set a `px` font size** on the root or a component.
+  `text-xs` is 12px and is the smallest size in the app (`text-sm` is 13px). Labels, table headings and group
+  names are sentence case: upper case is for the page title only. On a touch screen (`pointer: coarse`) form
+  fields are at least 16px (a phone browser zooms into anything smaller) and buttons are 44px high, 36px for
+  the small ones in a row; give a new control the same with `pointer-coarse:min-h-[44px]` (in `px`: the
+  spacing scale is in `rem` and would come out smaller). A card (`rounded-card`) is rounder than the controls
+  in it (`rounded-lg`), and chips and badges are pills. `PageHeader record` sets the title as written
+  (`.record-title`) for the name of one record, such as an item.
 - **Logos** (`public/brand/`) are copied untouched from the design system. Never recolour, crop or
   restyle them. Choose between the existing files: the `light` (white) lockup on the blue sidebar and
   on any dark surface, the `colour` one on a light surface (`dark` is the black mono version).

@@ -72,7 +72,7 @@ export function CopyButton({
       </Button>
       {/* Always in the page, so the change of text is announced. A second press repeats the same words, so
           the text alternates with a trailing non-breaking space to count as a change. */}
-      <span role="status" className={cn("text-[13px]", message?.failed ? "text-danger" : "text-ink-muted")}>
+      <span role="status" className={cn("text-sm", message?.failed ? "text-danger" : "text-ink-muted")}>
         {message ? `${message.text}${message.count % 2 === 0 ? NO_BREAK_SPACE : ""}` : ""}
       </span>
     </span>

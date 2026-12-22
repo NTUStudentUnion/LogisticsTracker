@@ -119,7 +119,7 @@ export function TelegramCard() {
             Link your Telegram account to look things up and act from Telegram as yourself, and to get
             reminders there. The bot can only look things up until you switch on “Read and act” here.
           </p>
-          <p className="text-[13px] text-ink-muted">
+          <p className="text-sm text-ink-muted">
             Changes it makes are recorded under your name, marked “via Telegram”. Messages to and from the bot
             travel through Telegram.
           </p>
@@ -177,7 +177,7 @@ export function TelegramCard() {
 function ReturnNote({ notice }: { notice: ReturnNotice }) {
   if (notice.tone === "error") return <ErrorNote error={notice.text} />;
   return (
-    <p className="flex items-start gap-2 text-[13px]">
+    <p className="flex items-start gap-2 text-sm">
       <CircleCheck className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden />
       <span>{notice.text}</span>
     </p>
@@ -231,7 +231,7 @@ function LinkedAccount({
             </span>
             {verified && <Badge tone="teal">Verified</Badge>}
           </p>
-          <p className="mt-1 text-[13px] text-ink-muted">{linkedSummary(account)}</p>
+          <p className="mt-1 text-sm text-ink-muted">{linkedSummary(account)}</p>
         </div>
 
         {!status.available && (
@@ -273,7 +273,7 @@ function LinkedAccount({
         ) : (
           line && (
             <div className="space-y-2">
-              <p className="text-[13px] text-ink-muted">{line}</p>
+              <p className="text-sm text-ink-muted">{line}</p>
               {mismatch && (
                 <>
                   <Button
@@ -295,7 +295,7 @@ function LinkedAccount({
       <AccessChoice account={account} />
 
       <div className="flex flex-wrap items-center justify-between gap-3 p-5">
-        <p className="text-[13px] text-ink-muted">
+        <p className="text-sm text-ink-muted">
           Unlinking stops the bot answering {accountName(account.username)}. You can link again later.
         </p>
         <Button variant="secondary" onClick={onUnlink}>
@@ -343,7 +343,7 @@ function HandleChoice({
           {copy.keepLabel}
         </Button>
       </div>
-      <p className="mt-2 text-[13px]">{copy.keepNote}</p>
+      <p className="mt-2 text-sm">{copy.keepNote}</p>
       {error ? <ErrorNote error={error} className="mt-3" /> : null}
     </Notice>
   );
@@ -398,7 +398,7 @@ function AccessChoice({ account }: { account: TelegramAccount }) {
                 {choice.value === DEFAULT_ACCESS && (
                   <span className="ml-2 text-xs font-normal text-ink-muted">Default</span>
                 )}
-                <span className="mt-0.5 block text-[13px] text-ink-muted">{choice.description}</span>
+                <span className="mt-0.5 block text-sm text-ink-muted">{choice.description}</span>
               </span>
             </label>
           ))}

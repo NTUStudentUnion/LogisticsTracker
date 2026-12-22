@@ -73,7 +73,7 @@ export function AccessKeysSection() {
           <h3 id={headingId} ref={heading} tabIndex={-1} className="font-medium">
             Access keys
           </h3>
-          <p className="mt-0.5 text-[13px] text-ink-muted">
+          <p className="mt-0.5 text-sm text-ink-muted">
             A key is a long password you paste into an assistant’s settings. Like a connection, it acts as you
             and you can revoke it at any time.
           </p>
@@ -83,7 +83,7 @@ export function AccessKeysSection() {
         </Button>
       </div>
       {atLimit && (
-        <p className="text-[13px] text-ink-muted">
+        <p className="text-sm text-ink-muted">
           You have {MAX_ACTIVE_KEYS} active keys, which is the most allowed. Revoke one to make another.
         </p>
       )}
@@ -101,7 +101,7 @@ export function AccessKeysSection() {
               <KeyRow key={key.id} accessKey={key} now={now} onRevoke={() => setRevoking(key)} />
             ))}
           </ul>
-          <p className="text-[13px] text-ink-muted">{LAST_USED_NOTE}</p>
+          <p className="text-sm text-ink-muted">{LAST_USED_NOTE}</p>
         </>
       )}
 
@@ -150,10 +150,10 @@ function KeyRow({
           <Badge tone={SCOPE_TONE[key.scope]}>{scopeLabel(key.scope)}</Badge>
           <Badge tone={STATUS_TONE[status]}>{statusLabel(status)}</Badge>
         </div>
-        <p className="font-mono text-[13px] text-ink-muted">{displayPrefix(key.prefix)}</p>
+        <p className="font-mono text-sm text-ink-muted">{displayPrefix(key.prefix)}</p>
         <dl
           className={cn(
-            "grid grid-cols-2 gap-x-6 gap-y-2 text-[13px]",
+            "grid grid-cols-2 gap-x-6 gap-y-2 text-sm",
             facts.length > 3 ? "sm:grid-cols-4" : "sm:grid-cols-3",
           )}
         >
@@ -182,7 +182,7 @@ function KeyRow({
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
-      <dt className="text-xs font-semibold tracking-wide text-ink-muted uppercase">{label}</dt>
+      <dt className="text-xs font-semibold text-ink-muted">{label}</dt>
       <dd className="mt-0.5">{children}</dd>
     </div>
   );

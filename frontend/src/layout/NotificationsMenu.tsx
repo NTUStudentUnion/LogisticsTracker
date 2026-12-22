@@ -80,7 +80,7 @@ export function NotificationsMenu() {
         {count > 0 && (
           <span
             aria-hidden
-            className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-sidebar-marker px-1 text-[11px] leading-none font-bold text-sidebar"
+            className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-sidebar-marker px-1 text-xs leading-none font-bold text-sidebar"
           >
             {badgeText(count)}
           </span>
@@ -96,7 +96,7 @@ export function NotificationsMenu() {
         >
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <h2 className="section-title">Notifications</h2>
-            <span className="text-[13px] text-ink-muted">
+            <span className="text-sm text-ink-muted">
               {notifications.length === 0 ? "" : `${notifications.length} to look at`}
             </span>
           </div>
@@ -112,7 +112,7 @@ export function NotificationsMenu() {
               <div className="px-6 py-10 text-center">
                 <Bell className="mx-auto size-8 text-ink-subtle" aria-hidden />
                 <p className="mt-3 font-medium">You are all caught up</p>
-                <p className="mt-1 text-[13px] text-ink-muted">
+                <p className="mt-1 text-sm text-ink-muted">
                   Overdue loans, requests waiting for a decision and low stock show up here.
                 </p>
               </div>
@@ -138,7 +138,7 @@ export function NotificationsMenu() {
                               {notification.title}
                               {isNew && <span className="sr-only"> (new)</span>}
                             </span>
-                            <span className="block text-[13px] text-ink-muted">{notification.detail}</span>
+                            <span className="block text-sm text-ink-muted">{notification.detail}</span>
                           </span>
                           {isNew && (
                             <span aria-hidden className="mt-2 size-2 shrink-0 rounded-full bg-danger" />
@@ -156,7 +156,7 @@ export function NotificationsMenu() {
             <Popover.Close asChild>
               <Link
                 to="/settings/notifications"
-                className="inline-flex items-center gap-2 text-[13px] font-medium text-brand hover:underline"
+                className="inline-flex items-center gap-2 text-sm font-medium text-brand hover:underline"
               >
                 <Settings className="size-4" aria-hidden /> Email notification settings
               </Link>

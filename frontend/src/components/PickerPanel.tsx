@@ -331,7 +331,7 @@ export function PickerPanel({
                   if (event.detail > 0) input.current?.focus(); // a click: carry on typing
                 }}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[13px] transition-colors",
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm transition-colors",
                   checked
                     ? "border-brand-solid bg-brand-solid font-medium text-on-brand"
                     : "border-line-strong bg-surface text-ink hover:bg-surface-hover",

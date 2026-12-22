@@ -121,14 +121,14 @@ export function ItemGallery({ item, manage }: { item: ItemDetail; manage: boolea
         <h2 ref={heading} tabIndex={-1} className="section-title">
           Photos
         </h2>
-        <p className="text-[13px] text-ink-muted">
+        <p className="text-sm text-ink-muted">
           {images.length} of {MAX_IMAGES_PER_ITEM}
         </p>
       </div>
 
       <div ref={card} className="space-y-5 p-5">
         {manage && images.length > 1 && (
-          <p className="text-[13px] text-ink-muted">
+          <p className="text-sm text-ink-muted">
             The first photo is the cover, shown in lists. To change it, move another photo to the front.
           </p>
         )}
@@ -175,7 +175,7 @@ export function ItemGallery({ item, manage }: { item: ItemDetail; manage: boolea
                     {(image.caption || manage) && (
                       <figcaption
                         className={cn(
-                          "mt-1.5 text-[13px] break-words",
+                          "mt-1.5 text-sm break-words",
                           image.caption ? "text-ink-muted" : "text-ink-subtle italic",
                         )}
                       >

@@ -118,7 +118,7 @@ export function WelcomePage({ user }: { user: Me }) {
               Save and continue
             </Button>
           </form>
-          <p className="mt-4 text-center text-[13px] text-ink-muted">
+          <p className="mt-4 text-center text-sm text-ink-muted">
             Not you?{" "}
             <button
               type="button"

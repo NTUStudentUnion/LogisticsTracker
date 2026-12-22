@@ -272,7 +272,7 @@ export function ReturnDialog({ loan, open, onClose }: DialogProps) {
             <div key={line.id} className="rounded-lg border border-line p-3">
               <div className="mb-2 flex items-center justify-between">
                 <span className="font-medium">{line.item_name}</span>
-                <span className="text-[13px] text-ink-muted">{line.outstanding} still out</span>
+                <span className="text-sm text-ink-muted">{line.outstanding} still out</span>
               </div>
               <div className="grid gap-2 sm:grid-cols-[6rem_1fr_1fr]">
                 <Input

@@ -38,7 +38,7 @@ const ENTITY_TYPES = [
 /** "from → to" for each changed field, so a row can be expanded to show exactly what changed. */
 function ChangeList({ changes }: { changes: unknown }) {
   if (!changes || typeof changes !== "object" || Object.keys(changes).length === 0) {
-    return <p className="text-[13px] text-ink-muted">No field-level details were recorded.</p>;
+    return <p className="text-sm text-ink-muted">No field-level details were recorded.</p>;
   }
   const show = (value: unknown) =>
     value === null || value === undefined || value === ""
@@ -47,7 +47,7 @@ function ChangeList({ changes }: { changes: unknown }) {
         ? JSON.stringify(value)
         : String(value);
   return (
-    <dl className="grid gap-x-4 gap-y-1 text-[13px] sm:grid-cols-[10rem_1fr]">
+    <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[10rem_1fr]">
       {Object.entries(changes as Record<string, unknown>).map(([field, change]) => {
         const pair = Array.isArray(change) && change.length === 2 ? change : null;
         return (
@@ -135,7 +135,7 @@ export function AuditPage() {
               </option>
             ))}
           </Select>
-          <label className="text-[13px] text-ink-muted">
+          <label className="text-sm text-ink-muted">
             From
             <Input
               type="date"
@@ -144,7 +144,7 @@ export function AuditPage() {
               onChange={(event) => set({ after: event.target.value })}
             />
           </label>
-          <label className="text-[13px] text-ink-muted">
+          <label className="text-sm text-ink-muted">
             To
             <Input
               type="date"

@@ -33,7 +33,7 @@ function Stat({
 }) {
   return (
     <div className="rounded-lg bg-surface-sunken px-3 py-2">
-      <dt className="text-xs font-semibold tracking-wide text-ink-muted uppercase">{label}</dt>
+      <dt className="text-xs font-semibold text-ink-muted">{label}</dt>
       <dd className={cn("mt-0.5 text-xl", strong && "font-semibold", warn && value > 0 && "text-danger")}>
         {value}
       </dd>
@@ -53,7 +53,7 @@ function StockCard({ item }: { item: ItemDetail }) {
         <Stat label="Reserved" value={item.reserved} />
         <Stat label="Damaged" value={item.damaged_qty ?? 0} warn />
       </dl>
-      <p className="mt-3 text-[13px] text-ink-muted">
+      <p className="mt-3 text-sm text-ink-muted">
         Available is what is in the room, less what is already promised to approved loans.
       </p>
     </Card>
@@ -74,7 +74,7 @@ export function ItemPage() {
   return (
     <>
       <p className="mb-2">
-        <Link to="/inventory" className="text-[13px] font-medium text-brand hover:underline">
+        <Link to="/inventory" className="text-sm font-medium text-brand hover:underline">
           ← All equipment
         </Link>
       </p>
@@ -92,6 +92,7 @@ export function ItemPage() {
           {item && (
             <>
               <PageHeader
+                record
                 title={item.name}
                 subtitle={
                   <span className="inline-flex flex-wrap items-center gap-2">

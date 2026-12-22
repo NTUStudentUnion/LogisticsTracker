@@ -104,9 +104,7 @@ export function Combobox({
             {/* The full name gives way first: the abbreviation is short and is what people say. */}
             <span id={valueId} className="flex min-w-0 flex-1 items-baseline gap-2">
               <span className="truncate">{text}</span>
-              {selected?.short && (
-                <span className="shrink-0 text-[13px] text-ink-muted">{selected.short}</span>
-              )}
+              {selected?.short && <span className="shrink-0 text-sm text-ink-muted">{selected.short}</span>}
             </span>
             <ChevronDown className="size-4 shrink-0 text-ink-muted" aria-hidden />
           </button>
@@ -184,7 +182,7 @@ export function MultiPicker({
   return (
     <div role="group" aria-label={label} className={className}>
       <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
-        <p aria-live="polite" className="text-[13px] text-ink-muted">
+        <p aria-live="polite" className="text-sm text-ink-muted">
           {values.length === 0 ? "None chosen" : `${values.length} chosen`}
         </p>
         {values.length > 0 && (
@@ -205,7 +203,7 @@ export function MultiPicker({
                   onClick={() => toggle(value)}
                   aria-label={`Remove ${full}`}
                   title={full}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-tone-blue py-1 pr-2 pl-3 text-[13px] font-medium text-tone-blue-ink hover:underline"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-tone-blue py-1 pr-2 pl-3 text-sm font-medium text-tone-blue-ink hover:underline"
                 >
                   {option?.short ?? full}
                   <X className="size-3.5" aria-hidden />

@@ -93,7 +93,7 @@ function useRecordSearch(query: string, sources: RecordSource[]) {
           const id = `items-${item.id}`;
           extras.set(id, {
             lead: <ItemThumb src={item.cover} name="" size="sm" />,
-            aside: <span className="text-[13px] text-ink-muted">{item.available} available</span>,
+            aside: <span className="text-sm text-ink-muted">{item.available} available</span>,
           });
           return {
             id,
@@ -165,7 +165,7 @@ function useRecordSearch(query: string, sources: RecordSource[]) {
 
 function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="rounded border border-line bg-surface-sunken px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-muted">
+    <kbd className="rounded border border-line bg-surface-sunken px-1.5 py-0.5 font-sans text-xs font-medium text-ink-muted">
       {children}
     </kbd>
   );
@@ -329,7 +329,7 @@ export function MasterSearch() {
               >
                 <p
                   id={`${listId}-${section.key}`}
-                  className="px-4 pt-2 pb-1 text-[11px] font-semibold tracking-widest text-ink-muted uppercase"
+                  className="px-4 pt-2 pb-1 text-xs font-semibold text-ink-muted"
                 >
                   {typed ? section.title : "Go to"}
                 </p>
@@ -362,7 +362,7 @@ export function MasterSearch() {
                           {row.label}
                         </span>
                         {row.detail && (
-                          <span className="block truncate text-[13px] text-ink-muted">{row.detail}</span>
+                          <span className="block truncate text-sm text-ink-muted">{row.detail}</span>
                         )}
                       </span>
                       {extra?.aside && <span className="hidden shrink-0 sm:block">{extra.aside}</span>}
@@ -384,9 +384,7 @@ export function MasterSearch() {
               </p>
             )}
             {failed && (
-              <p className="px-4 py-2 text-[13px] text-danger">
-                Some results could not be loaded. Try again.
-              </p>
+              <p className="px-4 py-2 text-sm text-danger">Some results could not be loaded. Try again.</p>
             )}
           </div>
 

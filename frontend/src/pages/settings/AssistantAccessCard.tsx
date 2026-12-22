@@ -47,7 +47,7 @@ export function AssistantAccessCard() {
             Let an AI assistant, such as Claude, look things up in the tracker and make requests for you. It
             acts as you: your role and your committees, and nothing more.
           </p>
-          <p className="text-[13px] text-ink-muted">
+          <p className="text-sm text-ink-muted">
             Changes it makes are recorded under your name, marked “via MCP”. What it looks up is sent to the
             AI service you use it with.
           </p>
@@ -84,7 +84,7 @@ function ConnectClaude() {
         </li>
       </ol>
       <div>
-        <label htmlFor="connector-address" className="mb-1 block text-[13px] font-medium">
+        <label htmlFor="connector-address" className="mb-1 block text-sm font-medium">
           Connector address
         </label>
         <div className="flex flex-wrap items-center gap-2">
@@ -93,13 +93,13 @@ function ConnectClaude() {
             readOnly
             value={address}
             spellCheck={false}
-            className="min-w-0 flex-1 font-mono text-[13px]"
+            className="min-w-0 flex-1 font-mono text-sm"
             onFocus={(event) => event.currentTarget.select()}
           />
           <CopyButton text={address} label="Copy address" what="Address" />
         </div>
         {isLocalOrigin(origin) && (
-          <p className="mt-2 text-[13px] text-ink-muted">
+          <p className="mt-2 text-sm text-ink-muted">
             You are on a development site. Claude adds connectors from its own servers, so it cannot reach
             this address: it only works on the live site.
           </p>
@@ -174,7 +174,7 @@ function Connections() {
               />
             ))}
           </ul>
-          <p className="text-[13px] text-ink-muted">{CONNECTION_NOTE}</p>
+          <p className="text-sm text-ink-muted">{CONNECTION_NOTE}</p>
         </>
       )}
       {ending && (
@@ -213,7 +213,7 @@ function ConnectionRow({
           <Badge tone={SCOPE_TONE[connection.scope]}>{scopeLabel(connection.scope)}</Badge>
           <Badge tone={STATUS_TONE[status]}>{statusLabel(status)}</Badge>
         </div>
-        <dl className={cn("grid grid-cols-2 gap-x-6 gap-y-2 text-[13px] sm:grid-cols-3")}>
+        <dl className={cn("grid grid-cols-2 gap-x-6 gap-y-2 text-sm sm:grid-cols-3")}>
           {connectionFacts(connection).map((fact) => (
             <Fact key={fact.label} label={fact.label}>
               {fact.value}
@@ -243,11 +243,11 @@ function MoreWays() {
       <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 p-5 marker:hidden">
         <span>
           <span className="font-medium">Use an access key instead</span>
-          <span className="ml-2 text-[13px] text-ink-muted">
+          <span className="ml-2 text-sm text-ink-muted">
             For Claude Code, editors and scripts, which cannot sign in
           </span>
         </span>
-        <span className="text-[13px] text-ink-muted">
+        <span className="text-sm text-ink-muted">
           {active > 0 ? `${active} active · ` : ""}
           <span className="group-open:hidden">Show</span>
           <span className="hidden group-open:inline">Hide</span>

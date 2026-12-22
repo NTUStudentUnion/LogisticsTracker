@@ -127,8 +127,8 @@ function RequestsTab({ showCommittee }: { showCommittee: boolean }) {
             onClick={() => set({ view: value })}
             className={
               view === value
-                ? "rounded-full border border-brand-solid bg-brand-solid px-3 py-1 text-[13px] font-medium text-on-brand"
-                : "rounded-full border border-line-strong bg-surface px-3 py-1 text-[13px] font-medium text-ink-muted hover:bg-surface-hover"
+                ? "rounded-full border border-brand-solid bg-brand-solid px-3 py-1 text-sm font-medium text-on-brand"
+                : "rounded-full border border-line-strong bg-surface px-3 py-1 text-sm font-medium text-ink-muted hover:bg-surface-hover"
             }
           >
             {VIEW_LABELS[value]}
@@ -281,7 +281,7 @@ function StoredTab({ showCommittee, canRequest }: { showCommittee: boolean; canR
                     <Td align="right">
                       <Link
                         to={`/storage/new?${preset.toString()}`}
-                        className="text-[13px] font-medium text-brand hover:underline"
+                        className="text-sm font-medium text-brand hover:underline"
                       >
                         Request take-out
                       </Link>

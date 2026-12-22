@@ -95,7 +95,7 @@ export function AppearanceCard() {
                   {label}
                   {value === "system" && <span className="text-xs font-normal text-ink-muted">Default</span>}
                 </span>
-                <span className="mt-0.5 block text-[13px] text-ink-muted">{describe(systemTheme)}</span>
+                <span className="mt-0.5 block text-sm text-ink-muted">{describe(systemTheme)}</span>
               </span>
             </label>
           ))}

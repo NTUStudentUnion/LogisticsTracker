@@ -46,7 +46,7 @@ export function LoanDetailPage() {
   return (
     <>
       <p className="mb-2">
-        <Link to="/loans" className="text-[13px] font-medium text-brand hover:underline">
+        <Link to="/loans" className="text-sm font-medium text-brand hover:underline">
           ← All loans
         </Link>
       </p>
@@ -212,13 +212,13 @@ export function LoanDetailPage() {
                   <Detail label="Requested">
                     {formatDateTime(loan.created_at)}
                     {loan.requested_by_name && (
-                      <span className="block text-[13px] text-ink-muted">by {loan.requested_by_name}</span>
+                      <span className="block text-sm text-ink-muted">by {loan.requested_by_name}</span>
                     )}
                   </Detail>
                   <Detail label="Decided">
                     {loan.decided_at ? formatDateTime(loan.decided_at) : null}
                     {loan.decided_by_name && (
-                      <span className="block text-[13px] text-ink-muted">by {loan.decided_by_name}</span>
+                      <span className="block text-sm text-ink-muted">by {loan.decided_by_name}</span>
                     )}
                   </Detail>
                   <Detail label="Handed over by">{loan.issued_by_name}</Detail>

@@ -24,7 +24,7 @@ export function AccountAvatar({ user, className }: AccountAvatarProps) {
       aria-hidden
       className={cn(
         "grid h-8 min-w-8 place-items-center rounded-full border border-sidebar-ink-muted bg-sidebar-active leading-none font-semibold whitespace-nowrap",
-        label.length > 1 && "text-[11px] tracking-tight",
+        label.length > 1 && "text-xs tracking-tight",
         label.length > 3 && "px-1.5",
         className,
       )}

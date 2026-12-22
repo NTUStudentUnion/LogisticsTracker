@@ -168,7 +168,7 @@ export function PhotoLightbox({
             aria-atomic
             className="min-h-16 border-t border-line px-4 py-3"
           >
-            <span className="block text-[13px] font-medium text-ink-muted">
+            <span className="block text-sm font-medium text-ink-muted">
               Photo {index + 1} of {total}
               {index === 0 && total > 1 ? " (cover)" : ""}
             </span>{" "}

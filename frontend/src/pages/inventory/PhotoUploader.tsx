@@ -39,11 +39,9 @@ function EntryRow({ entry, onDismiss }: { entry: UploadEntry; onDismiss: () => v
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium" title={entry.name}>
           {entry.name}{" "}
-          <span className="text-[13px] font-normal text-ink-muted">({formatFileSize(entry.size)})</span>
+          <span className="text-sm font-normal text-ink-muted">({formatFileSize(entry.size)})</span>
         </p>
-        <p className={cn("text-[13px]", entry.status === "error" ? "text-danger" : "text-ink-muted")}>
-          {status}
-        </p>
+        <p className={cn("text-sm", entry.status === "error" ? "text-danger" : "text-ink-muted")}>{status}</p>
         {entry.status === "uploading" && (
           // A determinate bar once the browser reports progress. A screen reader is told in steps of ten
           // per cent (`coarsePercent`), not at every one, and the bar is a pulse while the server is
@@ -132,7 +130,7 @@ export function PhotoUploader({ item }: { item: ItemDetail }) {
                 ? "No photos yet. Drag photos here to add them"
                 : "Drag photos here to add them"}
         </p>
-        <p className="mt-1 text-[13px] text-ink-muted">
+        <p className="mt-1 text-sm text-ink-muted">
           {full
             ? "Delete a photo to make room for another."
             : `You can add ${plural(uploads.remaining, "more photo")}. JPEG, PNG or WebP, up to ${formatFileSize(MAX_UPLOAD_BYTES)} each.`}

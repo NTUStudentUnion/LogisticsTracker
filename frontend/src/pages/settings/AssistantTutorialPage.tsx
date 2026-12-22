@@ -58,7 +58,7 @@ export function AssistantTutorialPage() {
     <div className="mx-auto max-w-4xl">
       <Link
         to="/settings/profile"
-        className="mb-4 inline-flex items-center gap-1 text-[13px] font-medium text-brand hover:underline"
+        className="mb-4 inline-flex items-center gap-1 text-sm font-medium text-brand hover:underline"
       >
         <ArrowLeft className="size-4" aria-hidden />
         Back to your profile
@@ -72,7 +72,7 @@ export function AssistantTutorialPage() {
       </header>
 
       {isLocalOrigin(window.location.origin) && (
-        <p className="mb-4 rounded-lg border border-line bg-surface-sunken px-4 py-3 text-[13px] text-ink-muted">
+        <p className="mb-4 rounded-lg border border-line bg-surface-sunken px-4 py-3 text-sm text-ink-muted">
           You are on a development copy of the tracker. Claude adds connectors from its own servers, so it
           cannot reach this address: the steps work on the live site.
         </p>
@@ -123,7 +123,7 @@ export function AssistantTutorialPage() {
             <ArrowLeft className="size-4" aria-hidden />
             Back
           </Button>
-          <span className="text-[13px] text-ink-muted">
+          <span className="text-sm text-ink-muted">
             Step {current + 1} of {TUTORIAL_STEPS.length}
           </span>
           {last || !next ? (
@@ -179,7 +179,7 @@ function Progress({ current, onGo }: { current: number; onGo: (index: number) =>
               <span
                 aria-hidden
                 className={cn(
-                  "hidden text-[13px] sm:inline",
+                  "hidden text-sm sm:inline",
                   here ? "font-semibold text-ink" : "text-ink-muted group-hover:text-ink",
                 )}
               >
@@ -250,7 +250,7 @@ function CopyAddress() {
   const address = connectorAddress(window.location.origin);
   return (
     <div className="rounded-lg border border-line bg-surface-sunken p-4">
-      <label htmlFor={addressId} className="mb-1 block text-[13px] font-medium">
+      <label htmlFor={addressId} className="mb-1 block text-sm font-medium">
         Server URL
       </label>
       <div className="flex flex-wrap items-center gap-2">
@@ -259,7 +259,7 @@ function CopyAddress() {
           readOnly
           value={address}
           spellCheck={false}
-          className="min-w-48 flex-1 font-mono text-[13px]"
+          className="min-w-48 flex-1 font-mono text-sm"
           onFocus={(event) => event.currentTarget.select()}
         />
         <CopyButton text={address} label="Copy address" what="Address" />
@@ -277,7 +277,7 @@ function Screenshot({ file, alt, caption }: { file: string; alt: string; caption
       <div className="rounded-lg border border-line-strong bg-surface-sunken p-2">
         <img src={src} alt={alt} className="mx-auto h-auto max-h-[36rem] w-auto max-w-full rounded-md" />
       </div>
-      <figcaption className="text-[13px] text-ink-muted">{caption}</figcaption>
+      <figcaption className="text-sm text-ink-muted">{caption}</figcaption>
     </figure>
   );
 }

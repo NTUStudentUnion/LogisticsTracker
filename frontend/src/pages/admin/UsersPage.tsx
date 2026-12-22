@@ -158,8 +158,8 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
           </Field>
         </div>
         <div>
-          <p className="mb-1 text-[13px] font-medium">Committees</p>
-          <p className="mb-2 text-[13px] text-ink-muted">
+          <p className="mb-1 text-sm font-medium">Committees</p>
+          <p className="mb-2 text-sm text-ink-muted">
             People see loans and storage for their own committees, unless their role lets them see everyone's.
           </p>
           <CommitteeMultiPicker
@@ -334,11 +334,11 @@ export function UsersPage() {
                     <Td>
                       <span className="font-medium">{user.display_name}</span>
                       {user.id === me?.id && <span className="ml-1 text-xs text-ink-muted">(you)</span>}
-                      <span className="block text-[13px] text-ink-muted">{user.email}</span>
+                      <span className="block text-sm text-ink-muted">{user.email}</span>
                     </Td>
                     <Td>{user.role_name}</Td>
                     <Td className="max-w-56">{committeeNames(user)}</Td>
-                    <Td className="text-[13px]">
+                    <Td className="text-sm">
                       {user.phone || user.telegram || user.telegram_linked ? (
                         <>
                           {user.phone && <span className="block">{user.phone}</span>}

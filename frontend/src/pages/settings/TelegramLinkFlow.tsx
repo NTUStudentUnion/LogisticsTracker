@@ -167,7 +167,7 @@ export function TelegramLinkFlow({
           {copy.title}
         </h3>
         <p>{copy.body}</p>
-        <p className="text-[13px] text-ink-muted">{copy.caution}</p>
+        <p className="text-sm text-ink-muted">{copy.caution}</p>
         <ErrorNote error={confirm.error} />
         <div className="flex flex-wrap gap-2">
           <Button
@@ -219,7 +219,7 @@ export function TelegramLinkFlow({
       {status.oidc_available && (
         <div className="space-y-2">
           <Button onClick={() => setAsking(true)}>Log in with Telegram</Button>
-          <p className="text-[13px] text-ink-muted">
+          <p className="text-sm text-ink-muted">
             You go to Telegram to say yes, then come straight back here.
           </p>
         </div>
@@ -268,11 +268,11 @@ export function TelegramLinkFlow({
                 className="mx-auto h-auto w-full max-w-md rounded-md"
               />
             </div>
-            <figcaption className="text-[13px] text-ink-muted">{ALLOW_MESSAGES_STEP.caption}</figcaption>
+            <figcaption className="text-sm text-ink-muted">{ALLOW_MESSAGES_STEP.caption}</figcaption>
           </figure>
-          <p className="text-[13px] text-ink-muted">{ALLOW_MESSAGES_STEP.why}</p>
+          <p className="text-sm text-ink-muted">{ALLOW_MESSAGES_STEP.why}</p>
           <ErrorNote error={oidc.error} />
-          <p role="status" className="text-[13px] text-ink-muted">
+          <p role="status" className="text-sm text-ink-muted">
             {redirecting ? "Taking you to Telegram…" : ""}
           </p>
         </Modal>
@@ -308,7 +308,7 @@ export function TelegramLinkFlow({
                 Get a new link
               </Button>
             </div>
-            <p className="text-[13px] text-ink-muted">
+            <p className="text-sm text-ink-muted">
               Press <strong className="font-medium">Start</strong> in Telegram, and the bot sends you a code
               of {CODE_LENGTH} digits. Type it below. The link and the code work for {CODE_LIFETIME_MINUTES}{" "}
               minutes{expiresLabel(started.expiresAt) && ` (${expiresLabel(started.expiresAt)})`}. You can
@@ -331,7 +331,7 @@ export function TelegramLinkFlow({
               >
                 Open the bot to get a code
               </Button>
-              <p className="text-[13px] text-ink-muted">
+              <p className="text-sm text-ink-muted">
                 You get a link to open in Telegram. Press Start there and the bot sends you a code to type
                 here.
               </p>
@@ -340,13 +340,13 @@ export function TelegramLinkFlow({
             <details className="group rounded-lg border border-line">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 p-3 marker:hidden">
                 <span className="font-medium">I already have a code</span>
-                <span className="text-[13px] text-ink-muted">
+                <span className="text-sm text-ink-muted">
                   <span className="group-open:hidden">Show</span>
                   <span className="hidden group-open:inline">Hide</span>
                 </span>
               </summary>
               <div className="space-y-3 px-3 pb-3">
-                <p className="text-[13px] text-ink-muted">
+                <p className="text-sm text-ink-muted">
                   For example from sending <code className="font-mono">/link</code> to{" "}
                   <span className="font-medium">{atName(status.bot_username)}</span> in Telegram.
                 </p>
@@ -405,7 +405,7 @@ function CodeForm({
           className="max-w-48 font-mono tracking-widest"
         />
       </Field>
-      <p id={hintId} className="text-[13px] text-ink-muted">
+      <p id={hintId} className="text-sm text-ink-muted">
         Never give this code to anyone else, and never enter one that someone else sent you.
       </p>
       <ErrorNote error={error} />

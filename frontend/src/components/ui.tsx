@@ -34,7 +34,11 @@ const buttonVariants: Record<ButtonVariant, string> = {
   danger: "bg-danger-solid text-on-danger hover:bg-danger-solid-hover",
   ghost: "text-brand hover:bg-surface-hover",
 };
-const buttonSizes = { sm: "px-3 py-1.5 text-[13px]", md: "px-4 py-2" };
+// A finger needs a bigger target than a pointer: 44px for a button on its own, 36px for one in a row.
+const buttonSizes = {
+  sm: "px-3 py-1.5 text-sm pointer-coarse:min-h-[36px]",
+  md: "px-4 py-2 pointer-coarse:min-h-[44px]",
+};
 
 export function buttonClass(variant: ButtonVariant = "primary", size: "sm" | "md" = "md") {
   return cn(buttonBase, buttonVariants[variant], buttonSizes[size]);
@@ -90,7 +94,7 @@ export function LinkButton({
 // --- Form controls -------------------------------------------------------------------------------
 export const controlClass =
   "w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-ink placeholder:text-ink-subtle " +
-  "focus-visible:border-brand disabled:bg-surface-sunken disabled:text-ink-muted";
+  "focus-visible:border-brand disabled:bg-surface-sunken disabled:text-ink-muted pointer-coarse:min-h-[44px]";
 
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(function Input(
   { className, ...rest },
@@ -142,7 +146,7 @@ export function Field({
   const labelId = useId();
   return (
     <label className={cn("block", className)}>
-      <span id={labelId} className="mb-1 block text-[13px] font-medium text-ink">
+      <span id={labelId} className="mb-1 block text-sm font-medium text-ink">
         {label}
         {required && (
           <span className="text-danger" aria-hidden>
@@ -178,7 +182,7 @@ export function Checkbox({
       />
       <label htmlFor={id} className="cursor-pointer">
         <span className="block font-medium">{label}</span>
-        {description && <span className="block text-[13px] text-ink-muted">{description}</span>}
+        {description && <span className="block text-sm text-ink-muted">{description}</span>}
       </label>
     </div>
   );
@@ -205,15 +209,18 @@ export function PageHeader({
   title,
   subtitle,
   actions,
+  record = false,
 }: {
   title: string;
   subtitle?: ReactNode;
   actions?: ReactNode;
+  /** The title names one record, so it is set as written instead of in upper case. */
+  record?: boolean;
 }) {
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="page-title">{title}</h1>
+      <div className="min-w-0">
+        <h1 className={record ? "record-title" : "page-title"}>{title}</h1>
         {subtitle && <p className="mt-1 text-ink-muted">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -237,7 +244,7 @@ export function Badge({ tone = "neutral", children }: { tone?: Tone; children: R
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
+        "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap",
         toneClass[tone],
       )}
     >
@@ -275,14 +282,7 @@ export function Notice({
   return (
     <div role={role} className={cn("rounded-lg border px-4 py-3", noticeClass[tone], className)}>
       {title && (
-        <p
-          className={cn(
-            "mb-1 text-xs font-semibold tracking-wide uppercase",
-            tone === "danger" && "text-danger",
-          )}
-        >
-          {title}
-        </p>
+        <p className={cn("mb-1 text-xs font-semibold", tone === "danger" && "text-danger")}>{title}</p>
       )}
       {children}
     </div>
@@ -326,8 +326,8 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="px-6 py-12 text-center">
-      <p className="section-title">{title}</p>
+    <div className="px-6 py-10 text-center">
+      <p className="font-semibold">{title}</p>
       {children && <p className="mx-auto mt-1 max-w-md text-ink-muted">{children}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
@@ -353,7 +353,7 @@ export function Detail({ label, children }: { label: string; children: ReactNode
   if (shown.length === 0) return null;
   return (
     <div>
-      <dt className="text-xs font-semibold tracking-wide text-ink-muted uppercase">{label}</dt>
+      <dt className="text-sm text-ink-muted">{label}</dt>
       <dd className="mt-0.5 whitespace-pre-line">{shown}</dd>
     </div>
   );
@@ -381,7 +381,7 @@ export function Th({
     <th
       scope="col"
       className={cn(
-        "border-b border-line bg-surface-sunken px-4 py-2.5 text-xs font-semibold tracking-wide text-ink-muted uppercase",
+        "border-b border-line bg-surface-sunken px-4 py-2.5 text-xs font-semibold text-ink-muted",
         align === "right" && "text-right",
         className,
       )}
@@ -429,14 +429,14 @@ export function Pagination({
   const last = Math.min(page * pageSize, count);
   return (
     <nav aria-label="Pagination" className="flex items-center justify-between gap-3 px-4 py-3">
-      <p className="text-[13px] text-ink-muted">
+      <p className="text-sm text-ink-muted">
         {first}-{last} of {count}
       </p>
       <div className="flex items-center gap-2">
         <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
           <ChevronLeft className="size-4" aria-hidden /> Previous
         </Button>
-        <span className="text-[13px] text-ink-muted">
+        <span className="text-sm text-ink-muted">
           Page {page} of {pages}
         </span>
         <Button variant="secondary" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>

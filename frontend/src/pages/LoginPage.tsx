@@ -71,10 +71,10 @@ function DevSignIn({ next }: { next: string }) {
 
   return (
     <section aria-labelledby="dev-sign-in" className="mt-6 border-t border-line pt-5">
-      <h2 id="dev-sign-in" className="text-[13px] font-semibold tracking-wide text-ink-muted uppercase">
+      <h2 id="dev-sign-in" className="text-sm font-semibold text-ink-muted">
         Development sign-in
       </h2>
-      <p className="mt-1 text-[13px] text-ink-muted">Only available while the site runs in debug mode.</p>
+      <p className="mt-1 text-sm text-ink-muted">Only available while the site runs in debug mode.</p>
       {users.isPending && <Spinner />}
       {users.isError && <ErrorNote className="mt-3" error={users.error} />}
       {error && <ErrorNote className="mt-3" error={error} />}

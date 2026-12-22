@@ -86,21 +86,17 @@ export function ConsentPage() {
                 </p>
               </div>
 
-              <dl className="grid gap-x-6 gap-y-3 rounded-lg border border-line bg-surface-sunken p-4 text-[13px] sm:grid-cols-2">
+              <dl className="grid gap-x-6 gap-y-3 rounded-lg border border-line bg-surface-sunken p-4 text-sm sm:grid-cols-2">
                 <div>
-                  <dt className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
-                    Signed in as
-                  </dt>
+                  <dt className="text-xs font-semibold text-ink-muted">Signed in as</dt>
                   <dd className="mt-0.5 break-words">{user?.email}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-semibold tracking-wide text-ink-muted uppercase">
-                    You will be sent back to
-                  </dt>
+                  <dt className="text-xs font-semibold text-ink-muted">You will be sent back to</dt>
                   <dd className="mt-0.5 break-words">{destinationLabel(request.data)}</dd>
                 </div>
                 <div className="sm:col-span-2">
-                  <dt className="text-xs font-semibold tracking-wide text-ink-muted uppercase">Lasts</dt>
+                  <dt className="text-xs font-semibold text-ink-muted">Lasts</dt>
                   <dd className="mt-0.5">
                     Until {endsOn(request.data.lasts_days)}, or until you disconnect it on your profile page.
                   </dd>
@@ -123,7 +119,7 @@ export function ConsentPage() {
                 )}
 
               {request.data.asked_to_act && (
-                <p className="text-[13px] text-ink-muted">
+                <p className="text-sm text-ink-muted">
                   This assistant asked to make changes as well as look things up. What it may do is your
                   choice.
                 </p>
@@ -160,7 +156,7 @@ export function ConsentPage() {
                 </Button>
               </div>
 
-              <p role="status" className="text-center text-[13px] text-ink-muted">
+              <p role="status" className="text-center text-sm text-ink-muted">
                 {leaving === "allow" && `Taking you back to ${request.data.client.name}…`}
                 {leaving === "deny" && "Telling the assistant you said no…"}
               </p>
@@ -189,7 +185,7 @@ function CannotContinue({ error }: { error: unknown }) {
           <Button onClick={() => leaveFor(returnUrl)}>Go back to the assistant</Button>
         </div>
       ) : (
-        <p className="text-center text-[13px] text-ink-muted">
+        <p className="text-center text-sm text-ink-muted">
           Nothing has been connected. Start again from the assistant, or{" "}
           <Link to="/" className="font-medium text-brand hover:underline">
             go to the dashboard

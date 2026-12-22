@@ -27,7 +27,7 @@ export function AccessScopeChoice({
   const canChange = canAny(...CHANGING_PERMISSIONS);
   return (
     <fieldset>
-      <legend className="mb-1 text-[13px] font-medium text-ink">What the assistant may do</legend>
+      <legend className="mb-1 text-sm font-medium text-ink">What the assistant may do</legend>
       <div className="grid gap-2">
         {SCOPE_CHOICES.map((choice) => (
           <label
@@ -50,7 +50,7 @@ export function AccessScopeChoice({
               {choice.value === DEFAULT_SCOPE && (
                 <span className="ml-2 text-xs font-normal text-ink-muted">Recommended</span>
               )}
-              <span className="mt-0.5 block text-[13px] text-ink-muted">{choice.description}</span>
+              <span className="mt-0.5 block text-sm text-ink-muted">{choice.description}</span>
             </span>
           </label>
         ))}

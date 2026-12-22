@@ -118,7 +118,7 @@ export function EmailsPage() {
                     <Td>
                       {email.to_name || email.to_email}
                       {email.to_name && (
-                        <span className="block text-[13px] text-ink-muted">{email.to_email}</span>
+                        <span className="block text-sm text-ink-muted">{email.to_email}</span>
                       )}
                     </Td>
                     <Td className="max-w-80">

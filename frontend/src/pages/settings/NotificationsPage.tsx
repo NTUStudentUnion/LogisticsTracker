@@ -93,7 +93,7 @@ export function NotificationsPage() {
           {linked && telegramPrefs.isError && (
             <div className="border-b border-line p-5">
               <ErrorNote error={telegramPrefs.error} />
-              <p className="mt-2 text-[13px] text-ink-muted">
+              <p className="mt-2 text-sm text-ink-muted">
                 Your Telegram choices could not be loaded, so only the email choices are shown. Reload the
                 page to try again.
               </p>
@@ -119,7 +119,7 @@ export function NotificationsPage() {
                         className="border-b border-line px-4 py-3 text-left align-top font-normal"
                       >
                         <span className="block font-medium">{preference.label}</span>
-                        <span className="block text-[13px] text-ink-muted">{preference.description}</span>
+                        <span className="block text-sm text-ink-muted">{preference.description}</span>
                       </th>
                       <Td className="text-center">
                         <ChoiceBox
@@ -165,7 +165,7 @@ export function NotificationsPage() {
                       />
                       <span>
                         <span className="block font-medium">{preference.label}</span>
-                        <span className="block text-[13px] text-ink-muted">{preference.description}</span>
+                        <span className="block text-sm text-ink-muted">{preference.description}</span>
                       </span>
                     </label>
                   </li>
@@ -174,7 +174,7 @@ export function NotificationsPage() {
             </ul>
           )}
           {status.data?.available && !linked && (
-            <p className="border-t border-line px-5 py-3 text-[13px] text-ink-muted">
+            <p className="border-t border-line px-5 py-3 text-sm text-ink-muted">
               Want these on Telegram as well?{" "}
               <Link to="/settings/profile" className="font-medium text-brand underline">
                 Link your Telegram account

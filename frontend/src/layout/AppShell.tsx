@@ -61,9 +61,7 @@ function NavSection({
             <p className="sr-only">{title}</p>
           </>
         ) : (
-          <p className="px-3 pt-5 pb-1 text-[11px] font-semibold tracking-widest text-sidebar-ink-muted uppercase">
-            {title}
-          </p>
+          <p className="px-3 pt-5 pb-1 text-xs font-semibold text-sidebar-ink-muted">{title}</p>
         ))}
       <ul className="space-y-0.5">
         {visible.map(({ to, label, icon: Icon, end }) => (
@@ -130,8 +128,8 @@ function UserMenu() {
         >
           <div className="px-3 pt-2 pb-3">
             <p className="truncate font-medium">{user.display_name}</p>
-            <p className="truncate text-[13px] text-ink-muted">{user.email}</p>
-            <p className="truncate text-[13px] text-ink-muted">{user.role.name}</p>
+            <p className="truncate text-sm text-ink-muted">{user.email}</p>
+            <p className="truncate text-sm text-ink-muted">{user.role.name}</p>
           </div>
           <DropdownMenu.Separator className="my-1 h-px bg-line" />
           <DropdownMenu.Item asChild>
@@ -207,7 +205,7 @@ export function AppShell() {
             >
               {/* The logo is used as supplied: the white lockup on the header's blue, never recoloured. */}
               <Logo on="sidebar" alt="" className="h-7 w-auto sm:h-8" />
-              <span className="hidden border-l border-sidebar-line pl-3 text-[11px] font-semibold tracking-widest whitespace-nowrap text-sidebar-ink-muted uppercase sm:block">
+              <span className="hidden border-l border-sidebar-line pl-3 text-xs font-medium whitespace-nowrap text-sidebar-ink-muted sm:block">
                 Logistics Tracker
               </span>
             </Link>
@@ -260,7 +258,7 @@ export function AppShell() {
             aria-controls={SIDEBAR_ID}
             title={collapsed ? "Expand menu" : undefined}
             className={cn(
-              "flex w-full items-center gap-3 rounded-lg py-2 text-[13px] font-medium text-sidebar-ink-muted hover:bg-sidebar-hover hover:text-sidebar-ink focus-visible:outline-sidebar-ink",
+              "flex w-full items-center gap-3 rounded-lg py-2 text-sm font-medium text-sidebar-ink-muted hover:bg-sidebar-hover hover:text-sidebar-ink focus-visible:outline-sidebar-ink",
               collapsed ? "justify-center" : "px-3",
             )}
           >

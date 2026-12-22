@@ -116,9 +116,7 @@ function RoleDialog({ role, onClose }: { role: Role | null; onClose: () => void 
           <div className="space-y-4">
             {groups.map((group) => (
               <fieldset key={group.name} className="rounded-lg border border-line p-3">
-                <legend className="px-1 text-xs font-semibold tracking-wide text-ink-muted uppercase">
-                  {group.name}
-                </legend>
+                <legend className="px-1 text-xs font-semibold text-ink-muted">{group.name}</legend>
                 <div className="space-y-2">
                   {group.items.map((permission) => (
                     <label key={permission.code} className="flex cursor-pointer items-start gap-3">
@@ -131,7 +129,7 @@ function RoleDialog({ role, onClose }: { role: Role | null; onClose: () => void 
                       />
                       <span>
                         <span className="block font-medium">{permission.label}</span>
-                        <span className="block text-[13px] text-ink-muted">{permission.description}</span>
+                        <span className="block text-sm text-ink-muted">{permission.description}</span>
                       </span>
                     </label>
                   ))}
@@ -190,7 +188,7 @@ export function RolesPage() {
                       </span>
                     )}
                     {role.description && (
-                      <span className="block text-[13px] text-ink-muted">{role.description}</span>
+                      <span className="block text-sm text-ink-muted">{role.description}</span>
                     )}
                   </Td>
                   <Td>{role.grants_all ? "Everything" : `${role.permissions?.length ?? 0} allowed`}</Td>

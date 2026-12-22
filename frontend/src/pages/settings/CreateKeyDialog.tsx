@@ -212,7 +212,7 @@ function KeyReveal({ secret, onCopied }: { secret: string; onCopied: () => void 
             value={secret}
             spellCheck={false}
             autoComplete="off"
-            className="font-mono text-[13px]"
+            className="font-mono text-sm"
             onFocus={(event) => event.currentTarget.select()}
             onCopy={onCopied}
           />
@@ -236,7 +236,7 @@ function KeyReveal({ secret, onCopied }: { secret: string; onCopied: () => void 
             readOnly
             value={url}
             spellCheck={false}
-            className="font-mono text-[13px]"
+            className="font-mono text-sm"
             onFocus={(e) => e.currentTarget.select()}
           />
         </Field>
@@ -248,7 +248,7 @@ function KeyReveal({ secret, onCopied }: { secret: string; onCopied: () => void 
       <div className="space-y-4 border-t border-line pt-4">
         <div>
           <h3 className="font-medium">Set up your assistant</h3>
-          <p className="mt-0.5 text-[13px] text-ink-muted">
+          <p className="mt-0.5 text-sm text-ink-muted">
             Each of these already has your key in it, so keep them out of shared documents, chat and version
             control.
           </p>
@@ -331,7 +331,7 @@ function Snippet({
           onCopied={onCopied}
         />
       </div>
-      <p className="mt-0.5 mb-2 text-[13px] text-ink-muted">{hint}</p>
+      <p className="mt-0.5 mb-2 text-sm text-ink-muted">{hint}</p>
       <pre
         onCopy={onCopied}
         className="rounded-lg border border-line bg-surface-sunken p-3 font-mono text-[12.5px] leading-relaxed break-all whitespace-pre-wrap text-ink select-all"

@@ -44,7 +44,7 @@ export function LinesEditor({
 
   return (
     <fieldset>
-      <legend className="mb-1 text-[13px] font-medium">
+      <legend className="mb-1 text-sm font-medium">
         Items <span className="text-danger">*</span>
       </legend>
       <div className="space-y-2">

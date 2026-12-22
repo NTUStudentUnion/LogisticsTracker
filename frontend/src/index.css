@@ -98,8 +98,102 @@
   --font-heading: Garet, Poppins, sans-serif;
   --font-sans: Poppins, ui-sans-serif, system-ui, sans-serif;
 
-  --radius-card: 0.75rem;
+  /* Corners nest: a card is rounder than the controls in it, and a chip or a badge is a full pill. */
+  --radius-card: 1rem;
+  --radius-lg: 0.7rem;
   --shadow-card: 0 1px 2px rgb(23 27 96 / 0.06), 0 1px 3px rgb(23 27 96 / 0.08);
+}
+
+/*
+ * Type and motion. The root size is a share of the browser's own (`html` below), so every rem-based size
+ * follows a person who has asked for larger text. At the default that root is 14px, and `text-xs`, the
+ * smallest size in the app, is 12px: nothing that has to be read is set smaller.
+ */
+@theme {
+  --text-xs: 0.857143rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.928571rem;
+  --text-sm--line-height: 1.45;
+
+  /* Things that arrive start fast and settle softly; things that leave are quicker than they came. */
+  --ease-settle: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --animate-fade-in: fade-in 200ms ease-out;
+  --animate-fade-out: fade-out 150ms ease-in forwards;
+  --animate-dialog-in: dialog-in 260ms var(--ease-settle);
+  --animate-dialog-out: dialog-out 150ms ease-in forwards;
+  --animate-sheet-in: sheet-in 340ms var(--ease-settle);
+  --animate-sheet-out: sheet-out 200ms ease-in forwards;
+  --animate-drawer-in: drawer-in 300ms var(--ease-settle);
+  --animate-drawer-out: drawer-out 180ms ease-in forwards;
+  --animate-menu-in: menu-in 180ms var(--ease-settle);
+  --animate-menu-out: fade-out 120ms ease-in forwards;
+  --animate-toast-in: toast-in 320ms var(--ease-settle);
+  --animate-toast-out: toast-out 180ms ease-in forwards;
+
+  /* `scale` and `translate` are their own properties, so these compose with the utilities that place a
+     dialog in the middle of the screen. */
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes dialog-in {
+    from {
+      opacity: 0;
+      scale: 0.96;
+    }
+  }
+  @keyframes dialog-out {
+    to {
+      opacity: 0;
+      scale: 0.98;
+    }
+  }
+  @keyframes sheet-in {
+    from {
+      translate: 0 100%;
+    }
+  }
+  @keyframes sheet-out {
+    to {
+      translate: 0 100%;
+    }
+  }
+  @keyframes drawer-in {
+    from {
+      translate: -100% 0;
+    }
+  }
+  @keyframes drawer-out {
+    to {
+      translate: -100% 0;
+    }
+  }
+  @keyframes menu-in {
+    from {
+      opacity: 0;
+      scale: 0.95;
+    }
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      translate: 0 0.75rem;
+      scale: 0.96;
+    }
+  }
+  @keyframes toast-out {
+    to {
+      opacity: 0;
+      translate: 0 0.5rem;
+    }
+  }
 }
 
 @layer base {
@@ -168,7 +262,7 @@
 
   html {
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: 87.5%;
     line-height: 1.5;
     color: var(--color-ink);
     background: var(--color-canvas);
@@ -208,9 +302,29 @@
   .section-title {
     font-family: var(--font-heading);
     font-weight: 700;
-    font-size: 1.25rem;
+    font-size: 1.214286rem;
+    line-height: 1.25;
+    color: var(--color-brand);
+  }
+  /* The name of one record (an item, a person): a heading, as written. The brand keeps the upper-case
+     "Title" for titles of six words or fewer, which a record's name need not be. */
+  .record-title {
+    font-family: var(--font-heading);
+    font-weight: 700;
+    font-size: 1.714286rem;
     line-height: 1.2;
     color: var(--color-brand);
+    overflow-wrap: anywhere;
+  }
+}
+
+/* A phone browser zooms into a field whose text is under 16px and leaves the page zoomed. Not in a
+   layer, so that it also beats the size utilities some fields carry. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: max(16px, 1.142857rem);
   }
 }
 
@@ -244,6 +358,8 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
   }
 }
