@@ -129,20 +129,20 @@ export function AuditPage() {
               </option>
             ))}
           </Select>
-          <label className="flex items-center gap-2 text-sm text-ink-muted">
+          <label className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
             From
             <Input
               type="date"
-              className="w-40"
+              className="w-40 max-w-full"
               value={state.after}
               onChange={(event) => set({ after: event.target.value })}
             />
           </label>
-          <label className="flex items-center gap-2 text-sm text-ink-muted">
+          <label className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
             To
             <Input
               type="date"
-              className="w-40"
+              className="w-40 max-w-full"
               value={state.before}
               onChange={(event) => set({ before: event.target.value })}
             />
@@ -167,6 +167,7 @@ export function AuditPage() {
                   <p className="text-sm text-ink-muted">
                     {entry.actor_label || "System"}, {formatDateTime(entry.created_at)}
                   </p>
+                  <p className="text-xs break-all text-ink-muted">{entry.action}</p>
                   <ViaMarker via={entry.via} />
                   <Button
                     variant="ghost"
