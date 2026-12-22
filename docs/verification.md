@@ -162,3 +162,11 @@ The first time anything here ran against Telegram and Google Cloud together, by 
 - **Replies reaching a phone.** The site handed the Bot API one reply for each message it handled; nobody looked at what arrived, and a refusal would be a WARNING that was not searched for.
 - **Telegram's retry, ordering and delivery-timeout behaviour,** and what revoking the bot token does to the webhook. Unchanged from the entry above.
 
+## The interface revamp (22 Dec 2026)
+
+In headless Chromium (Playwright) against the development stack run without Docker, with made-up data, signed in as an administrator.
+
+**Seen to work.** `typecheck`, `lint`, `format:check`, the Vitest suite and `build`. Screens looked at by eye at 390px and 1366px, light and dark. axe-core 4 (WCAG 2.0 to 2.2 A and AA, and its best practices) reported nothing on 22 routes and the sign-in page at both widths and both themes, nor on the return dialog, the notifications panel and the More sheet. No page was wider than its window at 320px, or with the browser's default font size set to 32px at 390px and 1280px. With reduced motion no animation ran; with reduced transparency the tab bar was solid; focus returned to the button that opened a dialog or the More sheet. The production build served by Django with `SPA_DIST_DIR`, under its Content-Security-Policy, logged no error on the pages tried.
+
+**Not seen.** No real phone or tablet, no Safari or Firefox, and no screen reader. No person other than an administrator was signed in for the screenshots (what each role is shown is covered only by the unit tests of the menu and the dashboard's words). The backend's tests were not run: no backend code changed.
+

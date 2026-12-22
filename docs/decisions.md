@@ -1071,3 +1071,16 @@ The owner asked for an alternative to Telegram Serverless. Two were on offer: **
 - **Leaving a mode clears its secrets.** Going to the webhook for good, the operator puts a placeholder over the gateway secret (and its previous value) so the gateway answers `503`; going back to Serverless, over the webhook secrets, so a leaked old value stops mattering.
 
 **The road not taken: long polling in the worker.** The worker would call `getUpdates` itself: no public endpoint, no webhook secret, the token in the worker alone and nothing new on the web service, which is the better posture of the three. It was not chosen because it needs a process that is always running, and this deployment has none (the web service scales to zero and the worker is a short job started on demand and by a scheduler).
+
+## The interface revamp (22 Dec 2026)
+
+The owner asked for the interface to be reviewed and revamped for usability and looks, with animation where it fits. The choices below were made while doing it. The review used Apple's Human Interface Guidelines as a source of principles for a web app; their text was not to hand, so none is quoted or checked. The NTUSU brand (colours, Garet and Poppins, logos) is unchanged.
+
+- **Type follows the browser.** The root size was a fixed `14px`, which ignored a person's text-size setting and made the smallest labels `10.5px`. It is now `87.5%` (the same 14px at the default), with nothing below 12px. Labels, table headings and notices are sentence case; upper case is kept for page and section titles, as the brand's "Title" style has it.
+- **Phones get their own layout, not a squeezed one.** A bottom tab bar replaced the drawer (the sections are one tap away and visible), with administration behind **More**. Lists are rows: a table there hid the due date, the status and how many were available off the side. Dialogs are sheets from the bottom edge.
+- **Motion only where something opens, moves or changes** (dialogs, menus, toasts, the tab marker, a record's rail and the stock bar), short, and gone for a person who asks for reduced motion. No page-load sequence and no hover lifts.
+- **A record's rail claims only what the server records.** A cancelled loan or storage request shows no approval step, because the stored decision time may be the approval's or the cancellation's.
+- **The dashboard's "Needs attention" list is the bell's list** without low stock, so the two cannot disagree. The counts became one loan flow (waiting, to hand over, out) instead of nine cards of equal weight.
+- **The stock bar uses four new colour tokens**, not the status tones: they sit side by side as fills, so they were checked against each other for colour-vision deficiency, and every part is also listed by name and number.
+- **Buttons may wrap their label.** With text following the browser setting, a one-line button could be wider than a phone.
+

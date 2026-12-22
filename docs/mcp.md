@@ -88,7 +88,7 @@ access* card). The same card lists what is connected, when it was last used and 
 
 For an assistant that cannot sign in (Claude Code, an editor, a script).
 
-1. Sign in to the tracker, open the menu at the bottom of the sidebar (your name) and choose **My
+1. Sign in to the tracker, open the account menu at the top right (your initial) and choose **My
    profile**.
 2. In the **AI assistant access** card, open **Use an access key instead**, then choose **Create key**.
 3. Give it a **Name** that says where it will be used, such as "Laptop assistant". You will see it in
