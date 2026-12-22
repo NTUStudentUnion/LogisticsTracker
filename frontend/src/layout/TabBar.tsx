@@ -15,7 +15,7 @@ function TabIcon({ active, children }: { active: boolean; children: ReactNode })
   return (
     <span
       className={cn(
-        "grid h-7 w-14 place-items-center rounded-full transition-colors",
+        "grid h-7 w-14 max-w-full place-items-center rounded-full transition-colors",
         active && "bg-tone-blue text-tone-blue-ink",
       )}
     >

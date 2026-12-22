@@ -19,6 +19,11 @@ block for the dark ones).
   Black. To switch, drop the files and a CSS file declaring `@font-face` into `frontend/src/fonts/garet/`
   (see the README there); `src/fonts/index.ts` loads them automatically and the `--font-heading`
   stack already names Garet first.
+- **Text at twice the size fits a 390px phone.** Text follows the browser's setting, so nothing may hold a fixed
+  width that the text inside it can outgrow: grids state `grid-cols-1` (an implicit column is as wide as its
+  longest word), rows of buttons wrap, button labels wrap rather than overflow, and long titles and addresses
+  break. A box that scrolls sideways is `relative`, or a visually hidden label inside it widens the page. Check
+  with the browser's default font size set to 32px, which moves the `rem` breakpoints too.
 - **Type scale and corners.** `html` is `font-size: 87.5%`, so the root is 14px at the browser's default and
   grows with a person who has asked for larger text; **never set a `px` font size** on the root or a component.
   `text-xs` is 12px and is the smallest size in the app (`text-sm` is 13px). Labels, table headings and group

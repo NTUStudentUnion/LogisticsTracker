@@ -209,6 +209,11 @@
     color-scheme: light;
   }
 
+  /* A fieldset is otherwise as wide as its longest unbroken content, and pushes the page sideways. */
+  fieldset {
+    min-inline-size: 0;
+  }
+
   /* Dark theme: deep blue-tinted neutrals rather than black, and lighter tints of the brand colours. */
   .dark {
     color-scheme: dark;
@@ -310,6 +315,8 @@
     letter-spacing: 0.01em;
     text-transform: uppercase;
     color: var(--color-brand);
+    /* A long word in large text breaks rather than running off a phone's screen. */
+    overflow-wrap: anywhere;
   }
   /* Brand "Heading": Garet Bold. */
   .section-title {

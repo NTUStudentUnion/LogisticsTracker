@@ -43,7 +43,7 @@ export function LinesEditor({
   const chosen = new Set(lines.map((line) => line.item));
 
   return (
-    <fieldset>
+    <fieldset className="min-w-0">
       <legend className="mb-1 text-sm font-medium">
         Items <span className="text-danger">*</span>
       </legend>
@@ -52,7 +52,7 @@ export function LinesEditor({
           const item = items.find((candidate) => String(candidate.id) === line.item);
           const available = item ? (availableByItem?.[item.id] ?? item.available) : undefined;
           return (
-            <div key={line.key} className="flex items-start gap-2">
+            <div key={line.key} className="flex flex-wrap items-start gap-2">
               {/* Hidden on a phone, where the row has no room to spare: the name matters more there. */}
               <ItemThumb
                 src={item?.cover}
@@ -60,7 +60,7 @@ export function LinesEditor({
                 size="sm"
                 className="hidden sm:inline-flex"
               />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-40">
                 <ItemCombobox
                   label={`Item ${index + 1}`}
                   items={items}

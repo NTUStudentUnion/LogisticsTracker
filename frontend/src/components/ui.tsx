@@ -36,7 +36,7 @@ export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
 type ButtonVariant = "primary" | "secondary" | "danger" | "ghost";
 
 const buttonBase =
-  "inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap " +
+  "inline-flex items-center justify-center gap-2 rounded-lg text-center font-medium " +
   "transition-[color,background-color,border-color,scale] duration-150 active:scale-[0.97] " +
   "disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100";
 const buttonVariants: Record<ButtonVariant, string> = {
@@ -139,7 +139,7 @@ export function SearchInput({
   ...rest
 }: { label: string } & InputHTMLAttributes<HTMLInputElement>) {
   return (
-    <div className={cn("relative min-w-56 flex-1", className)}>
+    <div className={cn("relative min-w-[min(14rem,100%)] flex-1", className)}>
       <Search
         className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-muted"
         aria-hidden
@@ -408,7 +408,7 @@ export function Detail({ label, children }: { label: string; children: ReactNode
   return (
     <div>
       <dt className="text-sm text-ink-muted">{label}</dt>
-      <dd className="mt-0.5 whitespace-pre-line">{shown}</dd>
+      <dd className="mt-0.5 [overflow-wrap:anywhere] whitespace-pre-line">{shown}</dd>
     </div>
   );
 }
@@ -430,7 +430,8 @@ export function Table({
   from?: TableFrom;
 }) {
   return (
-    <div className={cn("overflow-x-auto", from && tableOnly[from])}>
+    // `relative` keeps a visually hidden label inside the scrolling box, so it cannot widen the page.
+    <div className={cn("relative overflow-x-auto", from && tableOnly[from])}>
       <table className={cn("w-full border-collapse text-left", className)}>{children}</table>
     </div>
   );
@@ -471,9 +472,10 @@ export function Row({ to, leading, children }: { to?: string; leading?: ReactNod
 /** The first line of a row: what it is on the left, its status or key number on the right. */
 export function RowHeading({ title, aside }: { title: ReactNode; aside?: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-3">
-      <span className="min-w-0 font-semibold">{title}</span>
-      {aside && <span className="shrink-0">{aside}</span>}
+    // The aside drops to a line of its own when there is no room beside the title.
+    <div className="flex flex-wrap items-start justify-between gap-x-3">
+      <span className="min-w-0 flex-1 basis-32 font-semibold">{title}</span>
+      {aside && <span className="ml-auto">{aside}</span>}
     </div>
   );
 }
@@ -538,11 +540,11 @@ export function Pagination({
   const first = (page - 1) * pageSize + 1;
   const last = Math.min(page * pageSize, count);
   return (
-    <nav aria-label="Pagination" className="flex items-center justify-between gap-3 px-4 py-3">
+    <nav aria-label="Pagination" className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
       <p className="text-sm text-ink-muted">
         {first}-{last} of {count}
       </p>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
           <ChevronLeft className="size-4" aria-hidden /> Previous
         </Button>

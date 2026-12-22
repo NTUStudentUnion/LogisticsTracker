@@ -182,7 +182,7 @@ export function LoanFormPage() {
           </Card>
 
           <ErrorNote error={create.error} />
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button type="submit" loading={create.isPending} disabled={!committee}>
               {issueNow ? "Record loan" : "Submit request"}
             </Button>

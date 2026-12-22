@@ -84,7 +84,7 @@ export function AssistantTutorialPage() {
         {/* Keyed by the step, so the whole step is new each time and animates in (see .step-in). */}
         <div
           key={current}
-          className="step-in grid gap-6 p-5 sm:p-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-8"
+          className="step-in grid grid-cols-1 gap-6 p-5 sm:p-7 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-8"
         >
           <div className="min-w-0 space-y-4">
             <h2 ref={heading} tabIndex={-1} className="section-title text-[1.5rem]">
@@ -117,7 +117,7 @@ export function AssistantTutorialPage() {
 
         <nav
           aria-label="Tutorial steps"
-          className="sticky bottom-0 z-10 max-lg:bottom-[57px] flex items-center justify-between gap-3 rounded-b-card border-t border-line bg-surface-sunken px-5 py-3 sm:px-7"
+          className="sticky bottom-0 z-10 max-lg:bottom-[57px] flex flex-wrap items-center justify-between gap-3 rounded-b-card border-t border-line bg-surface-sunken px-5 py-3 sm:px-7"
         >
           <Button variant="secondary" disabled={current === 0} onClick={() => go(current - 1)}>
             <ArrowLeft className="size-4" aria-hidden />
@@ -148,7 +148,7 @@ export function AssistantTutorialPage() {
  */
 function Progress({ current, onGo }: { current: number; onGo: (index: number) => void }) {
   return (
-    <ol className="flex items-center" aria-label="Steps">
+    <ol className="flex flex-wrap items-center gap-y-2" aria-label="Steps">
       {TUTORIAL_STEPS.map((step, index) => {
         const done = index < current;
         const here = index === current;

@@ -110,7 +110,7 @@ export function StorageFormPage() {
         <Card className="space-y-4">
           <fieldset>
             <legend className="mb-2 text-sm font-medium">What do you want to do?</legend>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               {(
                 [
                   ["put_in", "Put items in storage"],
@@ -275,7 +275,7 @@ export function StorageFormPage() {
         </Card>
 
         <ErrorNote error={create.error} />
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button type="submit" loading={create.isPending} disabled={!committee || !name || !location}>
             {recordNow ? "Record" : "Submit request"}
           </Button>

@@ -105,7 +105,7 @@ export function ItemPage() {
               />
               {/* On a phone the order is stock, photos, details. On a wide screen the photos take the left
                   two thirds and stock and details stack on the right. */}
-              <div className="grid items-start gap-6 lg:grid-cols-3 lg:grid-rows-[auto_1fr]">
+              <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3 lg:grid-rows-[auto_1fr]">
                 <div className="lg:col-start-3 lg:row-start-1">
                   <StockCard item={item} />
                 </div>

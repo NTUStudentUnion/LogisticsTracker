@@ -195,7 +195,7 @@ export function DashboardPage() {
           <div className="space-y-6">
             {data.loans && <LoanFlow loans={data.loans} />}
 
-            <div className="grid items-start gap-6 lg:grid-cols-3">
+            <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
               {main && (
                 <div className="lg:col-span-2">
                   <NeedsAttention data={data} />

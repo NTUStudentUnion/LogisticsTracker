@@ -125,7 +125,7 @@ export function LoanDetailPage() {
               <Lifecycle label="Progress of this loan" steps={loanSteps(loan)} />
             </Card>
 
-            <div className="grid gap-6 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
               <div className="space-y-6 lg:col-span-2">
                 <Card padded={false}>
                   <h2 className="section-title border-b border-line px-5 py-3">Items</h2>

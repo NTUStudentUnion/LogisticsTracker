@@ -74,7 +74,7 @@ export function AppearanceCard() {
           role="radiogroup"
           aria-labelledby={headingId}
           aria-describedby={hintId}
-          className="mt-4 grid gap-3 sm:grid-cols-3"
+          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3"
         >
           {CHOICES.map(({ value, label, icon: Icon, describe }) => (
             <label
