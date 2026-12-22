@@ -26,8 +26,9 @@ export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
 type ButtonVariant = "primary" | "secondary" | "danger" | "ghost";
 
 const buttonBase =
-  "inline-flex items-center justify-center gap-2 rounded-lg font-medium transition-colors " +
-  "disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap";
+  "inline-flex items-center justify-center gap-2 rounded-lg font-medium whitespace-nowrap " +
+  "transition-[color,background-color,border-color,scale] duration-150 active:scale-[0.97] " +
+  "disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100";
 const buttonVariants: Record<ButtonVariant, string> = {
   primary: "bg-brand-solid text-on-brand hover:bg-brand-solid-hover",
   secondary: "border border-line-strong bg-surface text-ink hover:bg-surface-hover",
@@ -518,6 +519,11 @@ export function useRestoreFocus(initialFocus?: { current: HTMLElement | null }) 
   };
 }
 
+/** What a floating surface does as it opens and closes (Radix sets `data-state` and waits for the end). */
+export const overlayClass =
+  "fixed inset-0 z-40 bg-scrim data-[state=closed]:animate-fade-out data-[state=open]:animate-fade-in";
+export const menuMotionClass = "data-[state=closed]:animate-menu-out data-[state=open]:animate-menu-in";
+
 export function Modal({
   open,
   onOpenChange,
@@ -546,14 +552,20 @@ export function Modal({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
+        <Dialog.Overlay className={overlayClass} />
         <Dialog.Content
           {...restoreFocus}
           onInteractOutside={closeOnOutsideClick ? undefined : (event) => event.preventDefault()}
           className={cn(
-            "fixed top-1/2 left-1/2 z-50 max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto",
-            "rounded-card border border-line bg-surface-raised p-6 text-ink shadow-xl",
-            wide === "xl" ? "max-w-4xl" : wide ? "max-w-2xl" : "max-w-lg",
+            // On a phone it is a sheet from the bottom edge, within reach of a thumb; from `sm` a dialog
+            // in the middle of the screen.
+            "fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] overflow-y-auto rounded-t-2xl",
+            "border border-line bg-surface-raised p-5 text-ink shadow-xl",
+            "data-[state=closed]:animate-sheet-out data-[state=open]:animate-sheet-in",
+            "sm:inset-x-auto sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:max-h-[90vh] sm:w-[calc(100vw-2rem)]",
+            "sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-card sm:p-6",
+            "sm:data-[state=closed]:animate-dialog-out sm:data-[state=open]:animate-dialog-in",
+            wide === "xl" ? "sm:max-w-4xl" : wide ? "sm:max-w-2xl" : "sm:max-w-lg",
           )}
         >
           <div className="mb-4 flex items-start justify-between gap-4">
@@ -567,13 +579,18 @@ export function Modal({
             </div>
             <Dialog.Close
               aria-label="Close"
-              className="rounded-lg p-1 text-ink-muted hover:bg-surface-hover hover:text-brand"
+              className="rounded-lg p-1 text-ink-muted hover:bg-surface-hover hover:text-brand pointer-coarse:p-2.5"
             >
               <X className="size-5" aria-hidden />
             </Dialog.Close>
           </div>
           <div className="space-y-4">{children}</div>
-          {footer && <div className="mt-6 flex flex-wrap justify-end gap-2">{footer}</div>}
+          {/* Stacked on a phone with the main action on top; in a row, on the right, from `sm`. */}
+          {footer && (
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
+              {footer}
+            </div>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -631,7 +648,11 @@ interface ToastItem {
   id: number;
   tone: ToastTone;
   message: string;
+  /** On its way out: it is drawn a moment longer so that it can be seen to leave. */
+  leaving?: boolean;
 }
+const TOAST_MS = 5000;
+const TOAST_EXIT_MS = 200;
 const ToastContext = createContext<(tone: ToastTone, message: string) => void>(() => {});
 
 export function useToast() {
@@ -647,7 +668,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((tone: ToastTone, message: string) => {
     const id = Date.now() + Math.random();
     setToasts((current) => [...current, { id, tone, message }]);
-    window.setTimeout(() => setToasts((current) => current.filter((t) => t.id !== id)), 5000);
+    window.setTimeout(
+      () => setToasts((current) => current.map((t) => (t.id === id ? { ...t, leaving: true } : t))),
+      TOAST_MS,
+    );
+    window.setTimeout(
+      () => setToasts((current) => current.filter((t) => t.id !== id)),
+      TOAST_MS + TOAST_EXIT_MS,
+    );
   }, []);
 
   return (
@@ -663,6 +691,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             role={toast.tone === "error" ? "alert" : "status"}
             className={cn(
               "pointer-events-auto flex items-start gap-2 rounded-lg px-4 py-3 shadow-lg",
+              toast.leaving ? "animate-toast-out" : "animate-toast-in",
               toast.tone === "error" ? "bg-danger-solid text-on-danger" : "bg-brand-solid text-on-brand",
             )}
           >

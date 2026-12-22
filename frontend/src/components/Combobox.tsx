@@ -2,7 +2,7 @@ import * as Popover from "@radix-ui/react-popover";
 import { ChevronDown, X } from "lucide-react";
 import { useContext, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { PickerPanel } from "@/components/PickerPanel";
-import { Button, FieldLabelContext, cn, controlClass } from "@/components/ui";
+import { Button, FieldLabelContext, cn, controlClass, menuMotionClass } from "@/components/ui";
 import type { PickerGroup, PickerOption } from "@/lib/picker";
 
 interface PickerBaseProps {
@@ -136,7 +136,11 @@ export function Combobox({
             width: "max(var(--radix-popover-trigger-width), min(28rem, calc(100vw - 1rem)))",
             maxHeight: "var(--radix-popover-content-available-height)",
           }}
-          className="z-[70] flex flex-col overflow-hidden rounded-card border border-line bg-surface-raised text-ink shadow-xl"
+          className={cn(
+            "z-[70] flex origin-[var(--radix-popover-content-transform-origin)] flex-col overflow-hidden",
+            "rounded-card border border-line bg-surface-raised text-ink shadow-xl",
+            menuMotionClass,
+          )}
         >
           <PickerPanel
             {...base}

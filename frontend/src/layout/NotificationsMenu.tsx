@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, call } from "@/api/client";
 import { useAuth } from "@/auth/AuthContext";
-import { cn } from "@/components/ui";
+import { cn, menuMotionClass } from "@/components/ui";
 import {
   badgeText,
   bellLabel,
@@ -92,7 +92,12 @@ export function NotificationsMenu() {
           sideOffset={8}
           collisionPadding={8}
           aria-label="Notifications"
-          className="z-50 flex max-h-[min(32rem,calc(100dvh-5rem))] w-[min(24rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-card border border-line bg-surface-raised text-ink shadow-xl"
+          className={cn(
+            "z-50 flex max-h-[min(32rem,calc(100dvh-5rem))] w-[min(24rem,calc(100vw-1rem))] flex-col",
+            "origin-[var(--radix-popover-content-transform-origin)] overflow-hidden rounded-card",
+            "border border-line bg-surface-raised text-ink shadow-xl",
+            menuMotionClass,
+          )}
         >
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <h2 className="section-title">Notifications</h2>

@@ -6,7 +6,7 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "@/auth/AuthContext";
 import { AccountAvatar } from "@/components/AccountAvatar";
 import { Logo } from "@/components/Logo";
-import { cn } from "@/components/ui";
+import { cn, menuMotionClass, overlayClass } from "@/components/ui";
 import { MasterSearch } from "./MasterSearch";
 import { ADMIN_NAV, MAIN_NAV, type NavItem } from "./navigation";
 import { NotificationsMenu } from "./NotificationsMenu";
@@ -124,7 +124,11 @@ function UserMenu() {
           align="end"
           sideOffset={8}
           collisionPadding={8}
-          className="z-50 min-w-64 rounded-card border border-line bg-surface-raised p-1 text-ink shadow-xl"
+          className={cn(
+            "z-50 min-w-64 origin-[var(--radix-dropdown-menu-content-transform-origin)] rounded-card",
+            "border border-line bg-surface-raised p-1 text-ink shadow-xl",
+            menuMotionClass,
+          )}
         >
           <div className="px-3 pt-2 pb-3">
             <p className="truncate font-medium">{user.display_name}</p>
@@ -222,10 +226,13 @@ export function AppShell() {
         </header>
 
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim lg:hidden" />
+          <Dialog.Overlay className={cn(overlayClass, "lg:hidden")} />
           <Dialog.Content
             aria-describedby={undefined}
-            className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-sidebar text-sidebar-ink lg:hidden"
+            className={cn(
+              "fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col bg-sidebar text-sidebar-ink lg:hidden",
+              "data-[state=closed]:animate-drawer-out data-[state=open]:animate-drawer-in",
+            )}
           >
             <Dialog.Title className="sr-only">Menu</Dialog.Title>
             <div className="flex h-16 shrink-0 items-center justify-between border-b border-sidebar-line px-4">
@@ -276,7 +283,7 @@ export function AppShell() {
         {/* The page sits in a panel with a rounded corner against the header and sidebar, as in the console. */}
         <main
           key={location.pathname}
-          className="min-h-[calc(100dvh-4rem)] bg-canvas lg:rounded-tl-2xl lg:border-t lg:border-l lg:border-line"
+          className="min-h-[calc(100dvh-4rem)] animate-fade-in bg-canvas lg:rounded-tl-2xl lg:border-t lg:border-l lg:border-line"
         >
           <div className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8">
             <Outlet />

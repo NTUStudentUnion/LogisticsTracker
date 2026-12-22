@@ -8,7 +8,7 @@ import type { LoanStatus, StorageStatus } from "@/api/types";
 import { useAuth } from "@/auth/AuthContext";
 import { ItemThumb } from "@/components/ItemThumb";
 import { LoanStatusBadge, StorageStatusBadge } from "@/components/StatusBadge";
-import { cn } from "@/components/ui";
+import { cn, overlayClass } from "@/components/ui";
 import { formatDate } from "@/lib/format";
 import {
   RESULTS_PER_GROUP,
@@ -271,7 +271,7 @@ export function MasterSearch() {
       </Dialog.Trigger>
 
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
+        <Dialog.Overlay className={overlayClass} />
         <Dialog.Content
           aria-describedby={undefined}
           onOpenAutoFocus={(event) => {
@@ -281,6 +281,7 @@ export function MasterSearch() {
           className={cn(
             "fixed top-2 left-1/2 z-50 flex max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] max-w-2xl -translate-x-1/2 flex-col",
             "overflow-hidden rounded-card border border-line bg-surface-raised text-ink shadow-xl sm:top-3",
+            "data-[state=closed]:animate-dialog-out data-[state=open]:animate-dialog-in",
           )}
         >
           <Dialog.Title className="sr-only">Search</Dialog.Title>

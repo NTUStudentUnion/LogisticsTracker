@@ -2,7 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { ItemImage } from "@/api/types";
-import { cn, useRestoreFocus } from "@/components/ui";
+import { cn, overlayClass, useRestoreFocus } from "@/components/ui";
 import { lightboxStep, photoAlt } from "@/lib/images";
 
 const arrowButton =
@@ -84,7 +84,7 @@ export function PhotoLightbox({
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-scrim" />
+        <Dialog.Overlay className={overlayClass} />
         <Dialog.Content
           {...restoreFocus}
           onKeyDown={onKeyDown}
@@ -92,6 +92,7 @@ export function PhotoLightbox({
             "fixed top-1/2 left-1/2 z-50 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden",
             "h-[calc(100dvh-1.5rem)] max-h-[56rem] w-[calc(100vw-1.5rem)] max-w-6xl",
             "rounded-card border border-line bg-surface-raised text-ink shadow-xl",
+            "data-[state=closed]:animate-dialog-out data-[state=open]:animate-dialog-in",
           )}
         >
           <div className="flex items-start justify-between gap-4 border-b border-line px-4 py-3">
